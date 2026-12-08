@@ -77,6 +77,8 @@ function register(): void {
   });
   ipcMain.handle("terminal-start", (event, id, action, cols, rows) => {
     check(event);
+    // A terminal started now would not be waited for.
+    if (quitting) throw new Error("The app is quitting");
     return startTerminal(id, action, folder, cols, rows, {
       data: (n, data) => send("terminal-data", n, data),
       exit: (n, code) => send("terminal-exit", n, code),

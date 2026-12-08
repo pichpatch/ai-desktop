@@ -56,14 +56,18 @@ function shellPath(): Promise<string> {
       } catch {
         // already gone
       }
-      resolve("");
+      resolve(extractPath(output));
     }, 10_000);
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => (output += chunk));
     const done = () => {
       clearTimeout(timer);
       resolve(extractPath(output));
     };
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      output += chunk;
+      // Do not wait for the pipe to close: a background job in a shell file can hold it open.
+      if (extractPath(output)) done();
+    });
     child.on("close", done);
     child.on("error", done);
   });

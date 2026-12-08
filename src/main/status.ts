@@ -29,11 +29,20 @@ export function ask(cli: Cli, binary: string, path: string): Promise<Verdict> {
 }
 
 /**
- * The login state of all four CLIs. Side effects: asks the shell for PATH again (unless one
- * is given) and runs each installed CLI's status command. Test: test/status.test.ts
+ * The PATH to check in. The shell is asked again only when a CLI is missing, so that a new
+ * install is found without running the shell files on every check. Checked by: pnpm smoke.
+ */
+async function currentPath(): Promise<string> {
+  const path = await searchPath();
+  return CLIS.every((cli) => findBinary(cli.id, path)) ? path : searchPath(true);
+}
+
+/**
+ * The login state of all four CLIs. Side effects: may ask the shell for PATH, and runs each
+ * installed CLI's status command. Test: test/status.test.ts
  */
 export async function allStatuses(searchIn?: string): Promise<CliStatus[]> {
-  const path = searchIn ?? (await searchPath(true));
+  const path = searchIn ?? (await currentPath());
   return Promise.all(
     CLIS.map(async (cli) => {
       const binary = findBinary(cli.id, path);
