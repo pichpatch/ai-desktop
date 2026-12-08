@@ -67,6 +67,11 @@ describe("/implement (AC-18, AC-19, AC-20)", () => {
     expect(h.view()).toMatchObject({ status: "done", pr: 11 });
     expect(h.events.filter((e) => e === "pr ready 11")).toHaveLength(1);
     const dev = h.calls.find((c) => c.role === "dev")!;
+    // The builders run in the branch checkout; the leads stay in the project folder and are not told to push.
+    expect(dev.cwd).toBe(join(h.sessionDir, "worktrees", "run-1-work"));
+    const lead = h.calls.find((c) => c.role === "tech-lead")!;
+    expect(lead.cwd).toBe(h.root);
+    expect(lead.prompt).not.toContain("git push");
     expect(dev.prompt).toContain(`git push origin HEAD:${h.pr.branch}`);
     expect(dev.prompt).toContain("Closes #7");
     // The recheck resumes each code reviewer's own session with what changed.
@@ -120,6 +125,40 @@ describe("/implement (AC-18, AC-19, AC-20)", () => {
     expect(h.chat()).toContain("is kept at");
   });
 
+  it("sends a commit a lead pushed back to code-reviewer before marking ready", async () => {
+    let h!: ReturnType<typeof harness>;
+    let pushed = false;
+    h = harness((spec, nth) => {
+      if (spec.role === "qa-lead" && reviewTask(spec) && !pushed) {
+        pushed = true;
+        h.pr.head = "ccccccc3";
+      }
+      return team()(spec, nth);
+    }, READY);
+    await type(h, "implement", "#7");
+    expect(h.roles().filter((r) => r === "code-reviewer")).toHaveLength(4);
+    expect(h.view().status).toBe("done");
+    expect(h.events).toContain("pr ready 11");
+  });
+
+  it("leaves the PR a draft when it changed after the last review", async () => {
+    let h!: ReturnType<typeof harness>;
+    h = harness((spec, nth) => {
+      if (spec.role === "pm" && spec.prompt.includes("Changed files")) h.pr.head = "ddddddd4";
+      return team()(spec, nth);
+    }, READY);
+    await type(h, "implement", "#7");
+    expect(h.events).not.toContain("pr ready 11");
+    expect(h.chat()).toContain("so it stays a draft");
+  });
+
+  it("waits when the PR was not opened as a draft", async () => {
+    const h = harness(team(), { ...READY, pr: { draft: false } });
+    await type(h, "implement", "#7");
+    expect(h.view().why).toContain("is not a draft");
+    expect(h.roles()).not.toContain("code-reviewer");
+  });
+
   it("removes no checkout that an edited state file names outside the session", async () => {
     const h = harness(team(), { ...READY, pr: { closes: [] } });
     await type(h, "implement", "#7");
@@ -158,6 +197,15 @@ describe("/review-pr (AC-21, AC-22)", () => {
     expect(lead).toContain("The pull request is #11");
     // The checkout is ensured before each step and removed at the end.
     expect([...new Set(h.events)]).toEqual(["open branch", "remove work"]);
+  });
+
+  it("refuses a PR from the default branch, so nothing is pushed there", async () => {
+    const h = harness(team(), { pr: { branch: "main" } });
+    await type(h, "review-pr", "#11");
+    expect(h.view()).toMatchObject({ status: "stopped" });
+    expect(h.view().why).toContain("default branch main");
+    expect(h.calls).toEqual([]);
+    expect(h.events).toEqual([]);
   });
 
   it("asks for a missing PR number and refuses a fork", async () => {
