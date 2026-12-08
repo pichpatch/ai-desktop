@@ -1,5 +1,5 @@
 // How much of each subscription is left, read only from what the CLI itself reports.
-// Codex and agy answer for free. Claude reports it only during a run, so reading it costs quota.
+// Claude, Codex and agy answer for free: no model request is sent. OpenCode has no known way.
 import { type ChildProcess, spawn } from "node:child_process";
 import { homedir } from "node:os";
 
@@ -24,16 +24,17 @@ export function codexWindows(message: any): UsageWindow[] | undefined {
     .map((l) => usageWindow(span(l.windowDurationMins), 100 - l.usedPercent, l.resetsAt));
 }
 
-/** One line of a Claude `stream-json` run to its usage windows. Test: test/usage.test.ts */
-export function claudeWindows(event: any): UsageWindow[] | undefined {
-  if (event?.type !== "rate_limit_event") return undefined;
-  const all = event.rate_limit_info?.unifiedWindows ?? {};
-  return [
-    ["five_hour", "5h"],
-    ["seven_day", "weekly"],
-  ]
-    .filter(([key]) => typeof all[key]?.utilization === "number")
-    .map(([key, label]) => usageWindow(label, 100 - all[key].utilization * 100, all[key].resetsAt));
+/**
+ * The answer of `claude -p /usage` to its usage windows: the 5 hour one, the weekly one, and
+ * a weekly one per model that has its own limit. Test: test/usage.test.ts
+ */
+export function claudeWindows(answer: any): UsageWindow[] | undefined {
+  if (answer?.type !== "result" || typeof answer.result !== "string") return undefined;
+  const lines = answer.result.matchAll(/^Current (session|week)(?: \((.+?)\))?: ([\d.]+)% used(?: · resets (.+))?$/gm);
+  return [...lines].map(([, kind, model, used, resets]) => {
+    const label = kind === "session" ? "5h" : model === "all models" ? "weekly" : `weekly ${model}`;
+    return { ...usageWindow(label, 100 - Number(used)), ...(resets ? { resets } : {}) };
+  });
 }
 
 // Usage programs still running, so that quitting can end them.
@@ -117,34 +118,18 @@ export async function codexUsage(binary: string, env: NodeJS.ProcessEnv): Promis
   return { windows, note: windows.length ? "" : "Usage unknown" };
 }
 
-// A one-word run on the smallest model. Safe mode leaves out CLAUDE.md, hooks, plugins and
-// MCP servers; the rest turns off tools and skills and saves no session.
+// `/usage` is answered by the CLI itself. The small model is named so that a CLI which took it
+// for a prompt would cost very little; safe mode loads no CLAUDE.md, hook, plugin or MCP server.
 const CLAUDE_ARGS = [
-  "-p", "reply ok", "--safe-mode", "--model", "haiku", "--output-format", "stream-json", "--verbose",
-  "--no-session-persistence", "--disable-slash-commands", "--strict-mcp-config", "--tools", "",
+  "-p", "/usage", "--safe-mode", "--model", "haiku", "--output-format", "json",
+  "--no-session-persistence", "--strict-mcp-config", "--tools", "",
 ];
 
-let claudeLast: CliUsage = { windows: [], note: "Usage not read yet" };
-
-/** What the last Claude read in this app session found. Test: test/usage.test.ts */
-export function lastClaudeUsage(): CliUsage {
-  return claudeLast;
-}
-
-let claudeReading: Promise<CliUsage> | undefined;
-
 /**
- * Reads Claude usage. Side effect: sends one tiny request, which uses a little quota, so it
- * runs only when the user asks. A second ask while one runs shares its answer. The result is
- * kept in memory only. Test: test/usage.test.ts
+ * Claude usage from its own `/usage` command. Side effect: starts Claude, then ends it. Sends
+ * no model request, so it uses no quota. Test: test/status.test.ts
  */
-export function claudeUsage(binary: string, env: NodeJS.ProcessEnv): Promise<CliUsage> {
-  claudeReading ??= readLines(binary, CLAUDE_ARGS, env, "", claudeWindows, 90_000)
-    .then((windows) => {
-      const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      claudeLast = { windows, note: windows.length ? `Read at ${time}` : "Could not read usage" };
-      return claudeLast;
-    })
-    .finally(() => (claudeReading = undefined));
-  return claudeReading;
+export async function claudeUsage(binary: string, env: NodeJS.ProcessEnv): Promise<CliUsage> {
+  const windows = await readLines(binary, CLAUDE_ARGS, env, "", claudeWindows);
+  return { windows, note: windows.length ? "" : "Usage unknown" };
 }

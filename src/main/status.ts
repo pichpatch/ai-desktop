@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { CLIS, type Cli, type Verdict } from "./clis";
 import { childEnv, findBinary, searchPath } from "./env";
-import { claudeUsage, codexUsage, lastClaudeUsage } from "./usage";
+import { claudeUsage, codexUsage } from "./usage";
 
 /**
  * Runs one CLI's own status command and reads the answer. Side effect: starts that CLI, for
@@ -38,23 +38,12 @@ async function currentPath(): Promise<string> {
   return CLIS.every((cli) => findBinary(cli.id, path)) ? path : searchPath(true);
 }
 
-/** The usage to show for a CLI. Side effect: for Codex, starts its app server. Checked by: pnpm smoke. */
+/** The usage to show for a CLI. Side effect: for Claude and Codex, starts it. Test: test/status.test.ts */
 async function usageOf(cli: Cli, binary: string | undefined, path: string, verdict: Verdict): Promise<CliUsage> {
   if (!binary || verdict.state !== "logged-in") return { windows: [], note: "" };
   if (cli.id === "codex") return codexUsage(binary, childEnv(process.env, path));
-  if (cli.id === "claude") return lastClaudeUsage();
+  if (cli.id === "claude") return claudeUsage(binary, childEnv(process.env, path));
   return verdict.usage ?? { windows: [], note: "Usage not available" };
-}
-
-/**
- * Reads Claude usage when the user asks for it. Side effect: one tiny Claude request.
- * Checked by hand.
- */
-export async function readClaudeUsage(): Promise<CliUsage> {
-  const path = await searchPath();
-  const binary = findBinary("claude", path);
-  if (!binary) return { windows: [], note: "Claude is not installed" };
-  return claudeUsage(binary, childEnv(process.env, path));
 }
 
 /**
@@ -63,16 +52,12 @@ export async function readClaudeUsage(): Promise<CliUsage> {
  */
 export async function allStatuses(searchIn?: string): Promise<CliStatus[]> {
   const path = searchIn ?? (await currentPath());
-  const rows = await Promise.all(
+  return Promise.all(
     CLIS.map(async (cli) => {
       const binary = findBinary(cli.id, path);
       const verdict: Verdict = binary ? await ask(cli, binary, path) : { state: "not-installed", detail: "" };
       const usage = await usageOf(cli, binary, path, verdict);
       return { id: cli.id, name: cli.name, state: verdict.state, detail: verdict.detail, usage };
     }),
-  );
-  // A Claude read may have finished while the slower checks ran.
-  return rows.map((row) =>
-    row.id === "claude" && row.state === "logged-in" ? { ...row, usage: lastClaudeUsage() } : row,
   );
 }

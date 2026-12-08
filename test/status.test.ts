@@ -42,4 +42,11 @@ describe("status runner", () => {
     const rows = await allStatuses(dir);
     expect(rows.find((r) => r.id === "codex")?.usage.windows).toEqual([{ label: "5h", leftPercent: 90 }]);
   });
+
+  it("shows Claude usage from its /usage command when signed in", async () => {
+    const answer = JSON.stringify({ type: "result", result: "Current session: 25% used" });
+    standIn("claude", `if [ "$1" = -p ]; then echo '${answer}'; else echo '{"loggedIn":true}'; fi`);
+    const rows = await allStatuses(dir);
+    expect(rows.find((r) => r.id === "claude")?.usage.windows).toEqual([{ label: "5h", leftPercent: 75 }]);
+  });
 });

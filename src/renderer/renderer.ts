@@ -5,8 +5,8 @@ declare const Terminal: typeof import("@xterm/xterm").Terminal;
 declare const FitAddon: { FitAddon: typeof import("@xterm/addon-fit").FitAddon };
 
 const LABELS: Record<CliState, string> = {
-  "logged-in": "logged in",
-  "logged-out": "not logged in",
+  "logged-in": "Signed in",
+  "logged-out": "Not signed in",
   "not-installed": "not installed",
   unknown: "unknown",
 };
@@ -97,9 +97,6 @@ async function open(cli: CliStatus, action: TerminalAction): Promise<void> {
   }
 }
 
-// Rows are redrawn during a Claude read, so its state is kept here and not in the button.
-let readingUsage = false;
-
 /** The usage lines of one row: a bar per window, then the note. */
 function usageBlock(usage: CliUsage): HTMLElement {
   const block = element("div", "usage");
@@ -113,28 +110,12 @@ function usageBlock(usage: CliUsage): HTMLElement {
     bar.optimum = 100;
     bar.value = w.leftPercent;
     line.append(element("span", "", w.label), bar, element("span", "", `${w.leftPercent}% left`));
-    if (w.resetsAt) line.title = `Resets ${new Date(w.resetsAt * 1000).toLocaleString()}`;
+    const resets = w.resetsAt ? new Date(w.resetsAt * 1000).toLocaleString() : w.resets;
+    if (resets) line.title = `Resets ${resets}`;
     block.append(line);
   }
   if (usage.note) block.append(element("div", "note", usage.note));
   return block;
-}
-
-/** Reads Claude usage, after the user agrees to spend a little quota on it. */
-async function readUsage(): Promise<void> {
-  if (readingUsage || !confirm("Reading Claude usage sends one tiny request and uses a little quota. Continue?")) return;
-  readingUsage = true;
-  render();
-  let usage: CliUsage;
-  try {
-    usage = await desktop.claudeUsage();
-  } catch {
-    usage = { windows: [], note: "Could not read usage" };
-  }
-  readingUsage = false;
-  const current = statuses.find((s) => s.id === "claude");
-  if (current?.state === "logged-in") current.usage = usage;
-  render();
 }
 
 /** Redraws the four CLI rows. */
@@ -149,15 +130,9 @@ function render(): void {
       if (cli.state === "not-installed") {
         actions.append(button("Get it", () => void desktop.openSite(cli.id)));
       } else {
-        actions.append(
-          button("Open", () => void open(cli, "run")),
-          button("Sign in", () => void open(cli, "signin")),
-        );
-        if (cli.id === "claude" && cli.state === "logged-in") {
-          const press = button(readingUsage ? "Reading…" : "Read usage", () => void readUsage());
-          press.disabled = readingUsage;
-          actions.append(press);
-        }
+        actions.append(button("Open", () => void open(cli, "run")));
+        // A signed-in CLI shows that in green at the top of its row instead.
+        if (cli.state !== "logged-in") actions.append(button("Sign in", () => void open(cli, "signin")));
       }
       row.append(name, element("div", "detail", cli.detail), usageBlock(cli.usage), actions);
       return row;

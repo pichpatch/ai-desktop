@@ -10,10 +10,11 @@ const result = { startPath, failed: [], consoleErrors: [] };
 require("../dist/main/main.js");
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+// The login and usage checks that follow a Stop are claude children too, so they are not counted.
 const childPids = () => {
   try {
     return execFileSync("/usr/bin/pgrep", ["-P", String(process.pid), "-lf", "claude"], { encoding: "utf8" })
-      .trim().split("\n").filter((line) => !/Electron|Helper/.test(line)).map((line) => Number.parseInt(line, 10));
+      .trim().split("\n").filter((line) => !/Electron|Helper|auth status|\/usage/.test(line)).map((line) => Number.parseInt(line, 10));
   } catch {
     return [];
   }
@@ -45,10 +46,12 @@ async function main() {
   result.usage = await page(
     "[...document.querySelectorAll('#clis li')].map(li => li.dataset.id + ': ' + li.querySelector('.usage').textContent)",
   );
-  // Only a logged-in Codex has numbers to show.
-  const codex = "document.querySelector('li[data-id=codex]')";
-  if (await page(`${codex}.classList.contains('logged-in') && !${codex}.querySelector('.usage meter')`)) {
-    result.failed.push("Codex usage is shown");
+  // Only a signed-in Claude or Codex has numbers to show.
+  for (const id of ["claude", "codex"]) {
+    const row = `document.querySelector('li[data-id=${id}]')`;
+    if (await page(`${row}.classList.contains('logged-in') && !${row}.querySelector('.usage meter')`)) {
+      result.failed.push(`${id} usage is shown`);
+    }
   }
   result.noNodeInPage = await page("typeof require === 'undefined' && typeof process === 'undefined'");
   if (!result.noNodeInPage) result.failed.push("page has no Node access");

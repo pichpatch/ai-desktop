@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { findCli } from "./clis";
 import { isOwnPage } from "./page";
-import { allStatuses, readClaudeUsage } from "./status";
+import { allStatuses } from "./status";
 import { stopUsage } from "./usage";
 import { hasTerminal, resizeTerminal, startTerminal, stopAllTerminals, stopTerminal, writeTerminal } from "./terminal";
 
@@ -63,12 +63,6 @@ function register(): void {
     // A check started now would start programs that nothing ends.
     if (quitting) throw new Error("The app is quitting");
     return allStatuses();
-  });
-  ipcMain.handle("claude-usage", (event) => {
-    check(event);
-    // A read started now would not be ended.
-    if (quitting) throw new Error("The app is quitting");
-    return readClaudeUsage();
   });
   ipcMain.handle("open-site", (event, id) => {
     check(event);

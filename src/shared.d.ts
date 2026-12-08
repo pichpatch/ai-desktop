@@ -9,11 +9,13 @@ interface UsageWindow {
   leftPercent: number;
   /** Epoch seconds. */
   resetsAt?: number;
+  /** The reset time in the CLI's own words, when it gives no number. */
+  resets?: string;
 }
 
 interface CliUsage {
   windows: UsageWindow[];
-  /** Why there is no window, or when it was read. Empty when there is nothing to say. */
+  /** Why there is no window. Empty when there is nothing to say. */
   note: string;
 }
 
@@ -27,7 +29,6 @@ interface CliStatus {
 
 interface DesktopApi {
   status(): Promise<CliStatus[]>;
-  claudeUsage(): Promise<CliUsage>;
   openSite(id: CliId): Promise<void>;
   chooseFolder(): Promise<string>;
   folder(): Promise<string>;

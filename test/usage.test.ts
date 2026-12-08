@@ -1,21 +1,7 @@
 // Usage parsing and the line reader, with stand-in programs.
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
-import {
-  claudeUsage,
-  claudeWindows,
-  codexWindows,
-  lastClaudeUsage,
-  readLines,
-  stopUsage,
-  usageWindow,
-} from "../src/main/usage";
-
-const dir = mkdtempSync(join(tmpdir(), "ai-desktop-usage-"));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+import { describe, expect, it } from "vitest";
+import { claudeWindows, codexWindows, readLines, stopUsage, usageWindow } from "../src/main/usage";
 
 describe("usage", () => {
   it("keeps the share left between 0 and 100 and drops a bad reset time", () => {
@@ -36,12 +22,22 @@ describe("usage", () => {
     ]);
   });
 
-  it("reads the Claude rate limit event", () => {
-    const unifiedWindows = { five_hour: { utilization: 0.57, resetsAt: 1 }, seven_day: { utilization: 0.13 } };
-    expect(claudeWindows({ type: "result" })).toBeUndefined();
-    expect(claudeWindows({ type: "rate_limit_event", rate_limit_info: { unifiedWindows } })).toEqual([
-      { label: "5h", leftPercent: 43, resetsAt: 1 },
-      { label: "weekly", leftPercent: 87 },
+  it("reads the windows from Claude's /usage answer", () => {
+    const result = [
+      "You are currently using your subscription",
+      "",
+      "Current session: 66% used · resets Dec 8 at 1:49pm (Asia/Bangkok)",
+      "Current week (all models): 14% used",
+      "Current week (Fable): 19.5% used · resets Dec 13",
+      "Last 24h · 616 requests",
+      "  91%  Give subagents a cheaper model",
+    ].join("\n");
+    expect(claudeWindows({ type: "system" })).toBeUndefined();
+    expect(claudeWindows({ type: "result", result: "API Error" })).toEqual([]);
+    expect(claudeWindows({ type: "result", result })).toEqual([
+      { label: "5h", leftPercent: 34, resets: "Dec 8 at 1:49pm (Asia/Bangkok)" },
+      { label: "weekly", leftPercent: 86 },
+      { label: "weekly Fable", leftPercent: 81, resets: "Dec 13" },
     ]);
   });
 
@@ -82,16 +78,5 @@ describe("usage", () => {
     await new Promise((done) => setTimeout(done, 500));
     // pgrep exits with 1 when nothing matches.
     expect(() => execFileSync("/usr/bin/pgrep", ["-f", "^/bin/sleep 7[.]31"])).toThrow();
-  });
-
-  it("shares one Claude read between two asks and keeps the result", async () => {
-    const binary = join(dir, "claude");
-    const event = { type: "rate_limit_event", rate_limit_info: { unifiedWindows: { five_hour: { utilization: 0.5 } } } };
-    writeFileSync(binary, `#!/bin/sh\necho '${JSON.stringify(event)}'\n`);
-    chmodSync(binary, 0o755);
-    const [first, second] = [claudeUsage(binary, {}), claudeUsage(binary, {})];
-    expect(second).toBe(first);
-    expect((await first).windows).toEqual([{ label: "5h", leftPercent: 50 }]);
-    expect(lastClaudeUsage()).toBe(await first);
   });
 });

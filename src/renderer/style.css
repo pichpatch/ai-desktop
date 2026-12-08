@@ -31,9 +31,10 @@ li { padding: 12px; border-bottom: 1px solid var(--line); }
 .logged-in .dot { background: var(--green); }
 .logged-out .dot { background: var(--red); }
 .state { margin-left: auto; font-weight: 400; color: var(--muted); }
+.logged-in .state { color: var(--green); font-weight: 600; }
 .detail { color: var(--muted); margin: 4px 0 0 17px; overflow-wrap: anywhere; }
 .usage { color: var(--muted); margin: 4px 0 0 17px; }
-.window { display: grid; grid-template-columns: 48px 1fr 64px; align-items: center; gap: 8px; }
+.window { display: grid; grid-template-columns: 82px 1fr 64px; align-items: center; gap: 8px; }
 .window meter { width: 100%; }
 .window span:last-child { text-align: right; }
 .actions { display: flex; gap: 6px; margin: 8px 0 0 17px; }

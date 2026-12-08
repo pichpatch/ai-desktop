@@ -155,6 +155,7 @@ Inside one run, later model calls did reuse the cache on all four. Claude wrote 
 
 - **Claude usage is readable from headless runs:** the stream has a `rate_limit_event` with `status` and, per window (`five_hour`, `seven_day`), `utilization` and `resetsAt`. Seen on 2.1.311. No settings change needed.
 - Codex and OpenCode run events carry token counts but no remaining limit (Codex: use the app server).
+- **Later the same day:** `claude -p "/usage" --output-format json` answers with the session and weekly percentages for free (`local_command` "usage", zero tokens and cost, seen on 2.1.311, also with `--safe-mode`). The app uses this; the text format is not a documented interface and may change.
 - agy events: `init`, `step_update` (with token usage), `result`.
 - Each Claude run loaded the user's hooks, 5 MCP servers and 66 skills.
 - No limit was hit, so the limit error shape is still unseen.
