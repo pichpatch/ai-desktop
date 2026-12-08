@@ -33,7 +33,7 @@ Keep working when one AI hits its limit: another AI picks up the same task from 
 | Claude Opus | `po`, `tech-lead`, `design-lead`, `qa-lead`, `cyber-security` |
 | Claude Fable | `code-reviewer`, `issue-reviewer`, `pentest` |
 | Claude Sonnet | `dev`, `qa`, `design`, `devops` |
-| Claude Haiku | `design-tester`, `junior-developer`, `junior-qa`, `junior-designer` |
+| Claude Haiku | `design-tester`, `junior-dev`, `junior-qa`, `junior-design` |
 
 Free models are not blocked.
 
@@ -63,6 +63,8 @@ Flags come from `--help` and docs. **No agent run has been tested yet.**
 ```text
 settings.yaml            default models, skills folder
 skills/{role}.md         one complete file per role, no links
+skills/index.md          other installed skills, one line per plugin
+skills/index/{plugin}.md that plugin's skills and where each file is
 {project}/project.yaml   name, directory, brief
 {project}/{session}/
   config.yaml            roles, AI, model, effort, members
@@ -78,7 +80,20 @@ Agents can open all of these files.
 - Each role keeps its own saved CLI session. A call resumes it and sends only what is new since that role's last call. The process ends after the answer.
 - A role's first call, and any call after a change of AI or model, a compression or deletion of the chat, or a lost session, starts a new session from the files: role file, project brief, conversation (compressed at a size limit), that role's own file, the new message.
 - `config.yaml` records each role's session id.
+- **Reviewers are the exception:** `code-reviewer` and `issue-reviewer` start a new session every time, with only their role file, the project brief and their assignment. They never get the conversation, earlier sessions or another reviewer's report.
 - Measured reuse on one resumed call (research.md section 9): Codex 99%, `agy` 82%, Claude 51%, OpenCode 39%. The app records these numbers per call, and step 2 looks into why Claude's is low.
+
+**What a role run loads**
+
+A test run of Claude loaded your hooks, 5 MCP servers and 66 skills. Role runs load less, to make every call cheaper:
+
+- **MCP servers:** off by default, turned on per role in settings (Claude: `--strict-mcp-config`, plus `--mcp-config` for the allowed ones).
+- **Global skills and slash commands:** off (Claude and `agy`: `--disable-slash-commands`). The role file replaces them and says so, because your global instructions point to dev-team skills. Other skills stay reachable through the skill index below.
+- **Global instructions (`CLAUDE.md`) and hooks:** kept, as guardrails for full-permission runs. Check later what each hook adds.
+- **Not used:** `--bare` and `--safe-mode`, which drop instructions and hooks; `--bare` also skips Keychain reads, which would likely break the subscription login.
+- **Other CLIs:** `codex --ignore-user-config` and `opencode --pure` (no external plugins) are candidates. What else they drop is unchecked.
+
+Step 2 compares one role call before and after. The saving is not measured yet.
 
 **Who talks to whom**
 
@@ -87,6 +102,8 @@ Agents can open all of these files.
 - `pm` may `@` any role. `dev`, `qa` and `design` may `@` their junior. Others report back. At most 3 levels deep and 10 runs per message of yours, then the app asks you.
 - Main chat members: `pm`, plus `po`, `tech-lead`, `design-lead`, `qa-lead`, `devops`, `cyber-security` when you or `pm` bring them in. Any other role answers once and does not join.
 - Team discussion (on demand): each member gives one view, then `pm` summarizes and asks you to decide.
+- Brainstorm (when you say `brainstorm`): the app runs the models in the skills' participants table on the role for that topic, shows and logs them, and `pm` moderates until they agree.
+- Juniors are started with `@junior-dev`, `@junior-qa` or `@junior-design`, never as a sub-agent or CLI command of the senior's own, so they show in the app and use your models.
 - A message to a busy role queues, with an Interrupt button.
 
 **Handoff after a limit**
@@ -100,11 +117,21 @@ Agents can open all of these files.
 - Several agents can change files at once, each in its own git worktree, as the skills direct.
 - A folder without git has no worktrees, so the app runs one agent at a time there.
 
-**Skills**
+**Role skills**
 
-- Built from your dev-team folder (configurable) into one file per role, plus a short app section: how to `@` and how to report.
-- `issue-reviewer` uses `my-review-issue`, `code-reviewer` uses `my-review-pr`, `pentest` uses `my-pentest`.
-- Until the rewrite there is finished, build from the current files.
+- Source: your dev-team skills folder (configurable). Each of the 17 roles has its own skill, with shared rules under `shared/`. The rewrite there is still being edited.
+- The app builds one file per role: the role's skill plus the shared skills it loads. Links to other roles become role names. `code-reviewer` also gets `cyber-security`.
+- `devops` also has a health-check script and example files, which are copied beside its role file.
+- A short app section overrides how the host works: you are this role, ask other roles with `@` (juniors too), report in the skills' own report format.
+- The dev-team installer adds "load the `pm` skill" to each CLI's global instructions. Role runs keep those, so the app's first message names the role.
+
+**Skill index** (other installed skills, since global skills are off)
+
+- `index.md` is about 100 to 200 tokens: one line per plugin, with what it is for and which file to read. `index/{plugin}.md` lists that plugin's skills and the path of each `SKILL.md`. An agent reads them only when it needs something.
+- Each role file has one fixed line pointing to `index.md`, so adding or removing a plugin does not change the cached start of a session.
+- The app writes the index, with no agent or model: it checks the installed plugins at startup and before a new role session, and rewrites it if anything changed.
+- Settings choose which plugins agents may see. The old `my-*` skills are left out.
+- Skills only: a plugin's MCP servers, slash commands and hooks do not come with it, and a skill that needs them may not work.
 
 ## 6. Build order
 
@@ -113,7 +140,7 @@ Agents can open all of these files.
 | 0. Spikes | Tiny real runs per CLI. Uses some quota; I ask before each. | research.md records, per CLI: event format, login check, session-folder access, full-permission run, cache reuse on a second call, and the limit error (captured when one happens; until then, from docs) |
 | 1. Prototype | One window and one terminal pane | Four CLIs show logged in, logged out, not installed or `unknown`; one CLI can be signed in and used in the pane; started from Finder it still finds them |
 | 2. Core test | `pm` (OpenCode) and `dev` (Claude), one project and session, files, `@` routing | `pm` assigns a fixed small task; a fake limit stops `dev` halfway; you switch `dev` to Codex; it finishes and the tests pass without you explaining again |
-| 3. Team | All roles, members, discussion, queue, logs, compression, juniors, skills; each CLI status appears as it arrives | Each line under "Screens" (except usage and popup) and "Who talks to whom" passes a check |
+| 3. Team | All roles, members, discussion, queue, logs, compression, juniors, role skills, skill index, brainstorm; each CLI status appears as it arrives | Each line under "Screens" (except usage and popup) and "Who talks to whom" passes a check |
 | 4. Rest | `agy`, usage header, limit popup, API accounts, settings | All of section 2 passes |
 
 If step 2 fails, stop and rethink.
