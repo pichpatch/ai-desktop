@@ -47,7 +47,8 @@ function appSection(role: string): string {
     `- You are \`${role}\`, running as your own program inside the AI Desktop app. Everything you need from your skills is in this text.`,
     "- Do not load skills, start sub-agents for other roles, or run another AI's command line.",
     asks.length
-      ? `- To ask another role, end your reply with one line per request: \`@role: request\`. You may ask: ${asks.join(", ")}. The app runs them and calls you again with their answers.`
+      ? `- To ask another role, end your reply with one line per request: \`@role: request\`. You may ask: ${asks.join(", ")}.` +
+        " The app runs them and calls you again with their answers."
       : "- You ask no other role. Finish your work and report; whoever asked you reads your reply.",
     "- Report in your skill's own report format. The app shows your reply to the owner.",
     "- You may push a branch and open a pull request. Never push to the default branch, merge or deploy.",

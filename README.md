@@ -39,6 +39,14 @@ pnpm smoke:team
 
 `pnpm smoke:team` drives the Team view with stand-in CLIs in a temporary folder: no model, quota or real project is used.
 
+## Real handoff check
+
+This one uses your subscriptions (OpenCode Go, Claude, Codex) and runs agents with all permissions in a temporary folder, which is not a sandbox. It sends one message to `pm`, fakes a limit while `dev` is on Claude, and checks that Codex finishes the task.
+
+```bash
+pnpm build && pnpm exec electron scripts/real-handoff.cjs <your dev-team skills folder>
+```
+
 ## Code
 
 | File | What it does |
