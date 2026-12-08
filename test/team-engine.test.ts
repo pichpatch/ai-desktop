@@ -419,3 +419,29 @@ describe("review findings on PR #10", () => {
     expect(saved.jobs[1].blocked).toBe("interrupted");
   });
 });
+
+describe("agent-to-agent logs", () => {
+  const log = (h: ReturnType<typeof harness>, name: string) => parse(readFileSync(join(h.deps.sessionDir, `${name}.yaml`), "utf8"));
+
+  it("logs the answer a role gives after its own @, not the request it made on the way", async () => {
+    const replies = ["@dev: build it", "@junior-dev: part one", "part one done", "dev finished", "pm done"];
+    const h = harness((_spec, nth) => say(replies[nth - 1]));
+    h.engine.send("go");
+    await h.engine.settled();
+    expect(log(h, "pm-to-dev")).toMatchObject([{ request: "build it", answer: "dev finished" }]);
+    expect(log(h, "pm-to-dev")).toHaveLength(1);
+    expect(log(h, "dev-to-junior-dev")).toMatchObject([{ request: "part one", answer: "part one done" }]);
+  });
+
+  it("takes no log name from a saved queue that is not a role", async () => {
+    const h = harness(() => say("ok"));
+    const asked = { from: "../../outside", request: "r" };
+    const jobs = [{ id: 1, msg: 1, role: "dev", from: "junior-dev", request: "r", level: 2, report: true, asked }];
+    writeFileSync(join(h.deps.sessionDir, "queue.yaml"), stringify({ next: 2, jobs, counts: {} }));
+    const again = new Engine(h.deps);
+    again.retry();
+    await again.settled();
+    expect(parse(readFileSync(join(h.deps.sessionDir, "queue.yaml"), "utf8")).jobs).toEqual([]);
+    expect(again.view().waiting).toBeUndefined();
+  });
+});

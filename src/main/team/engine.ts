@@ -76,6 +76,8 @@ interface Job {
   request: string;
   level: number;
   report?: boolean;
+  /** On a report call: the request another role made that this role is still answering. */
+  asked?: { from: string; request: string };
   handoff?: boolean;
   blocked?: Waiting["kind"];
   why?: string;
@@ -139,6 +141,8 @@ export class Engine {
     );
     const next = Math.max(Number(saved.next) || 1, ...jobs.map((j) => Math.max(j.id, j.msg) + 1));
     for (const job of jobs) if (job.blocked && !BLOCKED.includes(job.blocked)) delete job.blocked;
+    // `asked` names a log file, so it is kept only when it names a role.
+    for (const job of jobs) if (job.asked && !(isRole(String(job.asked.from)) && typeof job.asked.request === "string")) delete job.asked;
     const counts = Object.fromEntries(
       Object.entries(saved.counts ?? {}).filter(([msg, n]) => Number.isInteger(n) && n >= 0 && jobs.some((j) => String(j.msg) === msg)),
     );
@@ -393,6 +397,21 @@ export class Engine {
     this.finish(job, outcome);
   }
 
+  /**
+   * Writes one `@` and its answer. A role that asked others on the way answers again later, and
+   * that answer replaces the earlier one. Side effect: writes {from}-to-{to}.yaml.
+   * Test: test/team-engine.test.ts
+   */
+  private logAnswer({ from, request }: NonNullable<Job["asked"]>, to: string, answer: string, again?: boolean): void {
+    const file = this.file(`${from}-to-${to}.yaml`);
+    const entries = this.deps.store.read<{ request: string }[]>(file, []);
+    const earlier = again ? entries.findLastIndex((e) => e.request === request) : -1;
+    const entry = { at: new Date().toISOString(), request, answer };
+    if (earlier < 0) entries.push(entry);
+    else entries[earlier] = entry;
+    this.deps.store.write(file, entries);
+  }
+
   /** Records a reply and queues what it asks for. Side effects: writes the chat, queue and logs. Test: test/team-engine.test.ts */
   private finish(job: Job, { reply, choice, sessionId, seen }: Exclude<Outcome, string>): void {
     const { role } = job;
@@ -400,13 +419,9 @@ export class Engine {
     this.append({ from: role, text: reply, kind: "message", model: choiceLabel(choice), api: this.deps.api(choice) });
     // What arrived while it ran is sent next time.
     if (sessionId) this.setSession(role, { key: choiceKey(choice), id: sessionId, seen });
-    if (job.from !== "you" && !job.report) {
-      const log = this.file(`${job.from}-to-${role}.yaml`);
-      this.deps.store.write(log, [
-        ...this.deps.store.read<object[]>(log, []),
-        { at: new Date().toISOString(), request: job.request, answer: reply },
-      ]);
-    }
+    // Whose request this reply answers, if a role asked.
+    const asked = job.report ? job.asked : job.from === "you" ? undefined : { from: job.from, request: job.request };
+    if (asked) this.logAnswer(asked, role, reply, job.report);
 
     let requests = agentRequests(reply);
     if (requests.length && job.level >= MAX_LEVELS) {
@@ -429,7 +444,7 @@ export class Engine {
     }));
     if (next.length) {
       const from = allowed.map((r) => r.role).join(", ");
-      next.push({ id: this.queue.next++, msg: job.msg, role, from, request: REPORT, level: job.level, report: true });
+      next.push({ id: this.queue.next++, msg: job.msg, role, from, request: REPORT, level: job.level, report: true, asked });
     }
     this.queue.jobs.splice(this.queue.jobs.indexOf(job), 1, ...next);
     if (!this.queue.jobs.some((j) => j.msg === job.msg)) delete this.queue.counts[job.msg];
