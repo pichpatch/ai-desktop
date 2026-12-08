@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { findCli } from "./clis";
 import { isOwnPage } from "./page";
-import { allStatuses } from "./status";
+import { allStatuses, readClaudeUsage } from "./status";
 import { hasTerminal, resizeTerminal, startTerminal, stopAllTerminals, stopTerminal, writeTerminal } from "./terminal";
 
 const PAGE = join(__dirname, "../renderer/index.html");
@@ -60,6 +60,10 @@ function register(): void {
   ipcMain.handle("status", (event) => {
     check(event);
     return allStatuses();
+  });
+  ipcMain.handle("claude-usage", (event) => {
+    check(event);
+    return readClaudeUsage();
   });
   ipcMain.handle("open-site", (event, id) => {
     check(event);

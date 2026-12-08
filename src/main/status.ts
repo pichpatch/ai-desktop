@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { CLIS, type Cli, type Verdict } from "./clis";
 import { childEnv, findBinary, searchPath } from "./env";
+import { claudeUsage, codexUsage, lastClaudeUsage } from "./usage";
 
 /**
  * Runs one CLI's own status command and reads the answer. Side effect: starts that CLI, for
@@ -37,9 +38,28 @@ async function currentPath(): Promise<string> {
   return CLIS.every((cli) => findBinary(cli.id, path)) ? path : searchPath(true);
 }
 
+/** The usage to show for a CLI. Side effect: for Codex, starts its app server. Checked by: pnpm smoke. */
+async function usageOf(cli: Cli, binary: string | undefined, path: string, verdict: Verdict): Promise<CliUsage> {
+  if (!binary || verdict.state !== "logged-in") return { windows: [], note: "" };
+  if (cli.id === "codex") return codexUsage(binary, childEnv(process.env, path));
+  if (cli.id === "claude") return lastClaudeUsage();
+  return verdict.usage ?? { windows: [], note: "Usage not available" };
+}
+
 /**
- * The login state of all four CLIs. Side effects: may ask the shell for PATH, and runs each
- * installed CLI's status command. Test: test/status.test.ts
+ * Reads Claude usage when the user asks for it. Side effect: one tiny Claude request.
+ * Checked by hand.
+ */
+export async function readClaudeUsage(): Promise<CliUsage> {
+  const path = await searchPath();
+  const binary = findBinary("claude", path);
+  if (!binary) return { windows: [], note: "Claude is not installed" };
+  return claudeUsage(binary, childEnv(process.env, path));
+}
+
+/**
+ * The login state and usage of all four CLIs. Side effects: may ask the shell for PATH, and
+ * runs each installed CLI's status command. Uses no quota. Test: test/status.test.ts
  */
 export async function allStatuses(searchIn?: string): Promise<CliStatus[]> {
   const path = searchIn ?? (await currentPath());
@@ -47,7 +67,8 @@ export async function allStatuses(searchIn?: string): Promise<CliStatus[]> {
     CLIS.map(async (cli) => {
       const binary = findBinary(cli.id, path);
       const verdict: Verdict = binary ? await ask(cli, binary, path) : { state: "not-installed", detail: "" };
-      return { id: cli.id, name: cli.name, ...verdict };
+      const usage = await usageOf(cli, binary, path, verdict);
+      return { id: cli.id, name: cli.name, state: verdict.state, detail: verdict.detail, usage };
     }),
   );
 }

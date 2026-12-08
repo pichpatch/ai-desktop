@@ -4,6 +4,7 @@
 export interface Verdict {
   state: CliState;
   detail: string;
+  usage?: CliUsage;
 }
 
 export interface Cli {
@@ -14,6 +15,8 @@ export interface Cli {
   site: string;
   parse(output: string, exitCode: number): Verdict;
 }
+
+import { window } from "./usage";
 
 const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g;
 const UNKNOWN: Verdict = { state: "unknown", detail: "Could not read the status" };
@@ -66,12 +69,11 @@ export function parseAgy(output: string): Verdict {
   // What a logged-out agy prints has not been seen, so anything else stays unknown.
   if (data?.status !== "SUCCESS") return UNKNOWN;
   const groups: any[] = data.command?.data?.groups ?? [];
-  const detail = groups
+  const windows = groups
     .flatMap((group) => group.buckets ?? [])
     .filter((bucket) => typeof bucket.remaining_fraction === "number" && typeof bucket.window === "string")
-    .map((bucket) => `${Math.round(bucket.remaining_fraction * 100)}% ${bucket.window} left`)
-    .join(", ");
-  return detail ? { state: "logged-in", detail } : UNKNOWN;
+    .map((bucket) => window(bucket.window, bucket.remaining_fraction * 100, Date.parse(bucket.reset_time) / 1000));
+  return windows.length ? { state: "logged-in", detail: "", usage: { windows, note: "" } } : UNKNOWN;
 }
 
 export const CLIS: Cli[] = [

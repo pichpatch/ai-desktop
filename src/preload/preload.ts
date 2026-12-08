@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from "electron";
 
 const api: DesktopApi = {
   status: () => ipcRenderer.invoke("status"),
+  claudeUsage: () => ipcRenderer.invoke("claude-usage"),
   openSite: (id) => ipcRenderer.invoke("open-site", id),
   folder: () => ipcRenderer.invoke("folder"),
   chooseFolder: () => ipcRenderer.invoke("choose-folder"),
