@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "target": "es2023",
+    "module": "preserve",
+    "lib": ["es2023", "dom"],
+    "rootDir": "src",
+    "outDir": "dist",
+    "strict": true,
+    "types": [],
+    "skipLibCheck": true
+  },
+  "include": ["src/renderer", "src/shared.d.ts"]
+}

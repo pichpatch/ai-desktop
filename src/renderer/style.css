@@ -1,0 +1,47 @@
+:root {
+  --bg: #14161a;
+  --panel: #1b1e24;
+  --line: #2c313a;
+  --text: #e8eaed;
+  --muted: #9aa3b2;
+  --green: #3fb950;
+  --red: #f85149;
+  --gray: #6e7681;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  display: grid;
+  grid-template-columns: 300px 1fr;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
+}
+aside { display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--line); min-height: 0; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px; border-bottom: 1px solid var(--line); }
+h1 { margin: 0; font-size: 14px; }
+button { background: #2a2f38; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; font: inherit; cursor: pointer; }
+button:hover { background: #343a45; }
+button:disabled { opacity: 0.5; cursor: default; }
+ul { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; }
+li { padding: 12px; border-bottom: 1px solid var(--line); }
+.name { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--gray); }
+.logged-in .dot { background: var(--green); }
+.logged-out .dot { background: var(--red); }
+.state { margin-left: auto; font-weight: 400; color: var(--muted); }
+.logged-in .state { color: var(--green); font-weight: 600; }
+.detail { color: var(--muted); margin: 4px 0 0 17px; overflow-wrap: anywhere; }
+.usage { color: var(--muted); margin: 4px 0 0 17px; }
+.window { display: grid; grid-template-columns: 82px 1fr 64px; align-items: center; gap: 8px; }
+.window meter { width: 100%; }
+.window span:last-child { text-align: right; }
+.actions { display: flex; gap: 6px; margin: 8px 0 0 17px; }
+.folder { padding: 12px; border-top: 1px solid var(--line); display: grid; gap: 6px; justify-items: start; }
+.label { color: var(--muted); }
+#folder { overflow-wrap: anywhere; }
+main { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
+#terminal { flex: 1; min-height: 0; padding: 8px; }
+#empty { position: absolute; inset: 0; display: grid; place-content: center; grid-auto-flow: column; gap: 4px; color: var(--muted); pointer-events: none; }
+#empty[hidden] { display: none; }

@@ -1,0 +1,4 @@
+# Dependency build scripts stay blocked. node-pty ships prebuilt binaries for macOS;
+# scripts/fix-node-pty.mjs does the one thing still needed.
+allowBuilds:
+  node-pty: false
