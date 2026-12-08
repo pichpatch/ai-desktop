@@ -22,20 +22,20 @@ Keep working when one AI hits its limit: another AI picks up the same task from 
 - Left panel (show/hide): projects and sessions. A project has a name, a local directory (required, fixed) and an editable brief. git is not required; the app recommends a GitHub repository so changes can be tracked.
 - Right panel (show/hide): roles, with dots (green free, red working, gray needs fixing). Add from a searchable fixed list. Edit AI, then model, then effort, then Confirm. A role on an API account shows `[api]`. `pm` cannot be removed.
 - Center: main chat, a working log per role, and agent-to-agent logs. Chat and logs can be compressed or deleted.
-- Limit popup: project, role and task; wait or switch model (any AI). Idle roles are ignored. With no reset time, "wait" means a Retry button. Picking an API account needs no second confirmation.
+- Limits: the app moves to the role's next model by itself and says so in the chat; a running role has `Switch model`. With no model left it names the role and offers `Try again` and `Change models`. Fallback may move to an `[api]` account without asking.
 - Deleting a project or session moves its app data to the Trash. Your directory is not touched.
 
-**Default models** (editable in settings; a new session gets all 17 roles)
+**Default models** (a new session gets all 16 roles). Each role holds an ordered list of models, edited in the app: the first is used, the next when it is not available. The table is the first model; the second is Codex `gpt-6.2-astra` at medium effort (`gpt-6-luna` for juniors).
 
 | Default | Roles |
 | --- | --- |
 | OpenCode `opencode-go/deepseek-v4.1-flash` | `pm` |
 | Claude Opus | `po`, `tech-lead`, `design-lead`, `qa-lead`, `cyber-security` |
-| Claude Fable | `code-reviewer`, `issue-reviewer`, `pentest` |
+| Claude Fable | `code-reviewer`, `issue-reviewer` |
 | Claude Sonnet | `dev`, `qa`, `design`, `devops` |
 | Claude Haiku | `design-tester`, `junior-dev`, `junior-qa`, `junior-design` |
 
-Free models are not blocked.
+Free models are not blocked. `pentest` is a command, not a role ([§5](#5-how-work-flows)).
 
 ## 3. App framework: Electron
 
@@ -57,6 +57,8 @@ Flags come from `--help` and docs. **No agent run has been tested yet.**
 - **Account per run:** subscription runs have API-key variables removed. API-key runs get the key from the macOS Keychain as an environment variable. Commands the agent runs can see it. Keys are never logged. How `codex` and `opencode` accept a key this way is untested.
 
 ## 5. How work flows
+
+**Commands** (agreed in [Issue #2](https://github.com/pichpatch/ai-desktop/issues/2), which holds the full rules; built by #4 to #6). Work is started with `/brainstorm`, `/issue`, `/implement`, `/review-issue`, `/review-pr` and `/pentest`. Each is a readable file of steps and roles that you can change. The app's own code runs the steps, counts rounds and applies model fallback. Only your own message starts a command.
 
 **Files**, in `~/.ai-desktop/` (readable by you only). Folder names are made safe and unique.
 
@@ -80,7 +82,7 @@ Agents can open all of these files.
 - Each role keeps its own saved CLI session. A call resumes it and sends only what is new since that role's last call. The process ends after the answer.
 - A role's first call, and any call after a change of AI or model, a compression or deletion of the chat, or a lost session, starts a new session from the files: role file, project brief, conversation (compressed at a size limit), that role's own file, the new message.
 - `config.yaml` records each role's session id.
-- **Reviewers are the exception:** `code-reviewer` and `issue-reviewer` start a new session every time, with only their role file, the project brief and their assignment. They never get the conversation, earlier sessions or another reviewer's report.
+- **Reviewers are the exception:** `code-reviewer` and `issue-reviewer` start without the building conversation, with only their role file, the project brief and their assignment. Inside one command they resume their own session across its rounds; outside a command every call is new. They never see another reviewer's report.
 - Measured reuse on one resumed call (research.md section 9): Codex 99%, `agy` 82%, Claude 51%, OpenCode 39%. The app records these numbers per call, and step 2 looks into why Claude's is low.
 
 **What a role run loads**
@@ -104,7 +106,14 @@ Step 2 compares one role call before and after. The saving is not measured yet.
 - Team discussion (on demand): each member gives one view, then `pm` summarizes and asks you to decide.
 - Brainstorm (when you say `brainstorm`): the app runs the models in the skills' participants table on the role for that topic, shows and logs them, and `pm` moderates until they agree.
 - Juniors are started with `@junior-dev`, `@junior-qa` or `@junior-design`, never as a sub-agent or CLI command of the senior's own, so they show in the app and use your models.
-- A message to a busy role queues, with an Interrupt button.
+- A message to a busy role queues, with an Interrupt button (build step 3; until then one message runs at a time).
+- The called role's answer goes back to the role that asked, which runs again with it. These runs count toward the 10.
+- Only you call `devops`: an agent's `@devops` runs nothing.
+
+**When a model is not available**
+
+- Not available: the CLI is missing or signed out, a recognized limit signal, or the CLI process failing twice without a final reply. A reply that reports a failed task is not.
+- The model stays unavailable until its reset time, 15 minutes if unknown, or `Try again`. Real limit messages have not been seen for any CLI yet, so detection is best effort.
 
 **Handoff after a limit**
 
@@ -119,7 +128,7 @@ Step 2 compares one role call before and after. The saving is not measured yet.
 
 **Role skills**
 
-- Source: your dev-team skills folder (configurable). Each of the 17 roles has its own skill, with shared rules under `shared/`. The rewrite there is still being edited.
+- Source: your dev-team skills folder (configurable). Each of the 16 roles has its own skill, with shared rules under `shared/`. The rewrite there is still being edited.
 - The app builds one file per role: the role's skill plus the shared skills it loads. Links to other roles become role names. `code-reviewer` also gets `cyber-security`.
 - `devops` also has a health-check script and example files, which are copied beside its role file.
 - A short app section overrides how the host works: you are this role, ask other roles with `@` (juniors too), report in the skills' own report format.
@@ -139,9 +148,10 @@ Step 2 compares one role call before and after. The saving is not measured yet.
 | --- | --- | --- |
 | 0. Spikes | Tiny real runs per CLI. Uses some quota; I ask before each. | research.md records, per CLI: event format, login check, session-folder access, full-permission run, cache reuse on a second call, and the limit error (captured when one happens; until then, from docs) |
 | 1. Prototype | One window and one terminal pane | Four CLIs show logged in, logged out, not installed or `unknown`; one CLI can be signed in and used in the pane; started from Finder it still finds them |
-| 2. Core test | `pm` (OpenCode) and `dev` (Claude), one project and session, files, `@` routing | `pm` assigns a fixed small task; a fake limit stops `dev` halfway; you switch `dev` to Codex; it finishes and the tests pass without you explaining again |
-| 3. Team | All roles, members, discussion, queue, logs, compression, juniors, role skills, skill index, brainstorm; each CLI status appears as it arrives | Each line under "Screens" (except usage and popup) and "Who talks to whom" passes a check |
-| 4. Rest | `agy`, usage header, limit popup, API accounts, settings | All of section 2 passes |
+| 2. Core test (Issue [#3](https://github.com/pichpatch/ai-desktop/issues/3)) | Project and session files, the 16 roles and their skill files, `@` routing, ordered model lists and fallback | `pm` assigns a fixed small task; a fake limit stops `dev` halfway; the app moves `dev` to Codex; it finishes and the tests pass without you explaining again |
+| 2b. Commands ([#4](https://github.com/pichpatch/ai-desktop/issues/4), [#5](https://github.com/pichpatch/ai-desktop/issues/5), [#6](https://github.com/pichpatch/ai-desktop/issues/6)) | Command engine, `/issue`, `/review-issue`, `/implement`, `/review-pr`, `/brainstorm`, `/pentest`, Commands screen | The acceptance criteria of each Issue pass |
+| 3. Team | Members, discussion, queue, logs, compression, juniors, skill index; each CLI status appears as it arrives | Each line under "Screens" (except usage) and "Who talks to whom" passes a check |
+| 4. Rest | `agy`, usage header, API accounts, settings | All of section 2 passes |
 
 If step 2 fails, stop and rethink.
 
@@ -155,7 +165,7 @@ If step 2 fails, stop and rethink.
 | Delete a project or session with running agents | Confirm, stop them, move to Trash |
 | Limit during a run | Role turns gray; others keep working |
 
-**Needed:** Node 22 and pnpm. Added after a trust check, at exact versions: `electron`, `node-pty`, `@xterm/xterm`, `@xterm/addon-fit`, `typescript`, `vitest`. `node-pty` ships ready-built binaries, so `@electron/rebuild` is not needed. Step 2 needs a YAML library; I ask then.
+**Needed:** Node 22 and pnpm. Added after a trust check, at exact versions: `electron`, `node-pty`, `@xterm/xterm`, `@xterm/addon-fit`, `typescript`, `vitest`. `node-pty` ships ready-built binaries, so `@electron/rebuild` is not needed. `yaml` 2.9.1 was added in step 2 after a trust check and your yes.
 
 ## 7. Risks
 
@@ -172,4 +182,4 @@ If step 2 fails, stop and rethink.
 
 ## 8. Out of scope
 
-Windows and Linux, mobile, cloud sync, multiple users; reading or reusing login tokens; acting as a model proxy; several subscription accounts for one CLI; automatic model switching; App Store, signing, auto-update; a built-in code editor.
+Windows and Linux, mobile, cloud sync, multiple users; reading or reusing login tokens; acting as a model proxy; several subscription accounts for one CLI; App Store, signing, auto-update; a built-in code editor.
