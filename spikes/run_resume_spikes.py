@@ -4,6 +4,9 @@ Run: python3 -I spikes/run_resume_spikes.py <claude|codex|opencode|agy> <empty w
 
 Two runs per CLI, with all permissions skipped, in a throwaway git folder. API-key
 variables are never passed to the child.
+
+The throwaway folder is NOT a sandbox: with permissions skipped, a CLI can do anything
+your user account can. Run this only when you accept that.
 """
 import json
 import os

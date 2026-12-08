@@ -10,12 +10,12 @@ const result = { startPath, failed: [], consoleErrors: [] };
 require("../dist/main/main.js");
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-const children = () => {
+const childPids = () => {
   try {
     return execFileSync("/usr/bin/pgrep", ["-P", String(process.pid), "-lf", "claude"], { encoding: "utf8" })
-      .trim().split("\n").filter((line) => !/Electron|Helper/.test(line)).length;
+      .trim().split("\n").filter((line) => !/Electron|Helper/.test(line)).map((line) => Number.parseInt(line, 10));
   } catch {
-    return 0;
+    return [];
   }
 };
 
@@ -47,10 +47,11 @@ async function main() {
   await shot("status.png");
 
   // Open the interactive Claude CLI. Only an arrow key is pressed: nothing is accepted or sent.
+  // Never add a screenshot of a sign-in terminal: its output must not be kept.
   await page("[...document.querySelector('li[data-id=claude]').querySelectorAll('button')][0].click()");
   await until("document.querySelector('.xterm-rows').innerText.trim().length > 40", "terminal shows output");
   await sleep(2500);
-  result.childrenWhileOpen = children();
+  result.childrenWhileOpen = childPids().length;
   const screen = "document.querySelector('.xterm-rows').innerText";
   const before = await page(screen);
   window.webContents.focus();
@@ -63,9 +64,16 @@ async function main() {
   await page("document.getElementById('stop').click()");
   await until("document.getElementById('stop').hidden", "terminal stops", 10_000);
   await sleep(1500);
-  result.childrenAfterStop = children();
+  result.childrenAfterStop = childPids().length;
   if (result.childrenWhileOpen < 1) result.failed.push("a child process was seen");
   if (result.childrenAfterStop !== 0) result.failed.push("child process gone after Stop");
+
+  // Open it again and quit with it running; smoke.mjs then checks that it is gone.
+  await page("[...document.querySelector('li[data-id=claude]').querySelectorAll('button')][0].click()");
+  await until("document.querySelector('.xterm-rows').innerText.trim().length > 40", "terminal reopens");
+  await sleep(2500);
+  result.openAtQuit = childPids();
+  if (!result.openAtQuit.length) result.failed.push("a child process was running at quit");
 }
 
 main()

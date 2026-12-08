@@ -24,4 +24,4 @@ pnpm test
 pnpm smoke
 ```
 
-`pnpm smoke` opens the app as Finder would, reads the four statuses, opens the Claude terminal, presses an arrow key and stops it. It signs in to nothing and sends no prompt.
+`pnpm smoke` opens the app as Finder would, reads the four statuses, opens the Claude terminal, presses an arrow key, stops it, then quits with a terminal open and checks that nothing is left running. It signs in to nothing and sends no prompt. It saves screenshots, which can show your account name, to a private temporary folder that it prints.

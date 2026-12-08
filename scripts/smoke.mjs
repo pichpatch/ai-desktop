@@ -3,7 +3,7 @@
 //
 // Run: pnpm smoke [output folder]
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -11,8 +11,9 @@ import { join, resolve } from "node:path";
 const require = createRequire(import.meta.url);
 const binary = require("electron");
 const bundle = binary.slice(0, binary.indexOf(".app/") + 4);
-const out = resolve(process.argv[2] ?? join(tmpdir(), "ai-desktop-smoke"));
-mkdirSync(out, { recursive: true });
+// Private to you: the terminal screenshot can show your account name.
+const out = resolve(process.argv[2] ?? mkdtempSync(join(tmpdir(), "ai-desktop-smoke-")));
+mkdirSync(out, { recursive: true, mode: 0o700 });
 rmSync(join(out, "result.json"), { force: true });
 
 const run = spawnSync(
@@ -23,6 +24,16 @@ const run = spawnSync(
 if (run.status !== 0) process.exit(run.status ?? 1);
 
 const result = JSON.parse(readFileSync(join(out, "result.json"), "utf8"));
+const running = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+result.leftAfterQuit = (result.openAtQuit ?? []).filter(running).length;
+if (result.leftAfterQuit) result.failed.push("no CLI left running after quit");
 console.log(JSON.stringify(result, null, 2));
 console.log(`Screenshots in ${out}`);
 process.exit(result.failed.length ? 1 : 0);

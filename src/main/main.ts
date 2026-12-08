@@ -1,28 +1,36 @@
-import { app, BrowserWindow, dialog, ipcMain, session, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { findCli } from "./clis";
+import { isOwnPage } from "./page";
 import { allStatuses } from "./status";
-import { resizeTerminal, startTerminal, stopTerminal, writeTerminal } from "./terminal";
+import { hasTerminal, resizeTerminal, startTerminal, stopAllTerminals, stopTerminal, writeTerminal } from "./terminal";
 
 const PAGE = join(__dirname, "../renderer/index.html");
-const PAGE_URL = pathToFileURL(PAGE).href;
 
 let window: BrowserWindow | undefined;
 let folder = homedir();
+let quitting = false;
 
-// Only our own page may talk to the main process.
-function check(event: IpcMainEvent | IpcMainInvokeEvent): void {
-  if (!window || event.sender !== window.webContents || event.senderFrame?.url !== PAGE_URL) {
-    throw new Error("Message from an unexpected page");
-  }
+/** Only our own page may talk to the main process. Checked by: pnpm smoke; isOwnPage in test/main.test.ts */
+function allowed(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
+  return !!window && event.sender === window.webContents && isOwnPage(event.senderFrame?.url, PAGE);
 }
 
+/** Refuses a request from anywhere else; the caller gets the error. Checked by: pnpm smoke. */
+function check(event: IpcMainInvokeEvent): void {
+  if (!allowed(event)) throw new Error("Message from an unexpected page");
+}
+
+/** Sends a message to the window, if it is still there. Checked by: pnpm smoke. */
 function send(channel: string, ...args: unknown[]): void {
   if (window && !window.isDestroyed()) window.webContents.send(channel, ...args);
 }
 
+/**
+ * Opens the one window: sandboxed, no Node access, no navigation, no developer tools.
+ * Side effect: closing it or a page crash stops the terminal. Checked by: pnpm smoke.
+ */
 function createWindow(): void {
   window = new BrowserWindow({
     width: 1100,
@@ -34,17 +42,20 @@ function createWindow(): void {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
+      devTools: false,
     },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
+  window.webContents.on("render-process-gone", () => void stopTerminal());
   window.on("closed", () => {
-    stopTerminal();
+    void stopTerminal();
     window = undefined;
   });
   void window.loadFile(PAGE);
 }
 
+/** Connects the window's requests to the main process. Checked by: pnpm smoke. */
 function register(): void {
   ipcMain.handle("status", (event) => {
     check(event);
@@ -71,22 +82,23 @@ function register(): void {
       exit: (n, code) => send("terminal-exit", n, code),
     });
   });
+  // One-way messages are ignored quietly: an error here would stop the main process.
   ipcMain.on("terminal-input", (event, n, data) => {
-    check(event);
-    writeTerminal(n, data);
+    if (allowed(event)) writeTerminal(n, data);
   });
   ipcMain.on("terminal-resize", (event, n, cols, rows) => {
-    check(event);
-    resizeTerminal(n, cols, rows);
+    if (allowed(event)) resizeTerminal(n, cols, rows);
   });
   ipcMain.on("terminal-stop", (event, n) => {
-    check(event);
-    stopTerminal(typeof n === "number" ? n : -1);
+    if (allowed(event) && typeof n === "number") void stopTerminal(n);
   });
 }
 
 void app.whenReady().then(() => {
+  // No Reload (it would leave the CLI running unseen). Edit is needed for copy and paste.
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }, { role: "windowMenu" }]));
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, allow) => allow(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
   register();
   createWindow();
   app.on("activate", () => {
@@ -94,7 +106,13 @@ void app.whenReady().then(() => {
   });
 });
 
-app.on("before-quit", () => stopTerminal());
+// Wait for the CLIs to end before quitting, so that none is left running.
+app.on("before-quit", (event) => {
+  if (quitting || !hasTerminal()) return;
+  event.preventDefault();
+  quitting = true;
+  void stopAllTerminals().finally(() => app.quit());
+});
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });

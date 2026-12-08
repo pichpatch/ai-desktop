@@ -18,6 +18,7 @@ export interface Cli {
 const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g;
 const UNKNOWN: Verdict = { state: "unknown", detail: "Could not read the status" };
 
+/** The JSON object inside the output, or undefined. Test: test/main.test.ts */
 function json(output: string): any {
   const start = output.indexOf("{");
   const end = output.lastIndexOf("}");
@@ -29,6 +30,7 @@ function json(output: string): any {
   }
 }
 
+/** `claude auth status` to a verdict; keeps no personal field. Test: test/main.test.ts */
 export function parseClaude(output: string): Verdict {
   const data = json(output);
   if (typeof data?.loggedIn !== "boolean") return UNKNOWN;
@@ -38,6 +40,7 @@ export function parseClaude(output: string): Verdict {
   return { state: "logged-in", detail };
 }
 
+/** `codex login status` to a verdict. Test: test/main.test.ts */
 export function parseCodex(output: string): Verdict {
   const text = output.replace(ANSI, "");
   if (/^\s*not logged in/im.test(text)) return { state: "logged-out", detail: "" };
@@ -47,6 +50,7 @@ export function parseCodex(output: string): Verdict {
   return UNKNOWN;
 }
 
+/** `opencode auth list` to a verdict, with provider names only. Test: test/main.test.ts */
 export function parseOpencode(output: string, exitCode: number): Verdict {
   const text = output.replace(ANSI, "");
   const total = /(\d+)\s+credentials?/.exec(text);
@@ -56,6 +60,7 @@ export function parseOpencode(output: string, exitCode: number): Verdict {
   return { state: "logged-in", detail: providers.join(", ") || `${total[1]} providers` };
 }
 
+/** `agy usage --json` to a verdict; logged in only when it shows real usage. Test: test/main.test.ts */
 export function parseAgy(output: string): Verdict {
   const data = json(output);
   // What a logged-out agy prints has not been seen, so anything else stays unknown.
@@ -63,10 +68,10 @@ export function parseAgy(output: string): Verdict {
   const groups: any[] = data.command?.data?.groups ?? [];
   const detail = groups
     .flatMap((group) => group.buckets ?? [])
-    .filter((bucket) => typeof bucket.remaining_fraction === "number")
+    .filter((bucket) => typeof bucket.remaining_fraction === "number" && typeof bucket.window === "string")
     .map((bucket) => `${Math.round(bucket.remaining_fraction * 100)}% ${bucket.window} left`)
     .join(", ");
-  return { state: "logged-in", detail };
+  return detail ? { state: "logged-in", detail } : UNKNOWN;
 }
 
 export const CLIS: Cli[] = [
@@ -105,6 +110,7 @@ export const CLIS: Cli[] = [
   },
 ];
 
+/** The CLI with this id; throws for anything outside the fixed list. Test: test/main.test.ts */
 export function findCli(id: unknown): Cli {
   const cli = CLIS.find((c) => c.id === id);
   if (!cli) throw new Error("Unknown CLI");

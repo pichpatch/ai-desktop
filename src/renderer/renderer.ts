@@ -11,6 +11,9 @@ const LABELS: Record<CliState, string> = {
   unknown: "unknown",
 };
 
+// The window has no unit tests; every function here is checked by `pnpm smoke` or by hand.
+
+/** The element with this id. */
 function byId<T extends HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
 }
@@ -38,6 +41,7 @@ let starting = false;
 let early: [number, string][] = [];
 let earlyExits: [number, number][] = [];
 
+/** A new element holding plain text. */
 function element(tag: string, className: string, text = ""): HTMLElement {
   const node = document.createElement(tag);
   node.className = className;
@@ -45,6 +49,7 @@ function element(tag: string, className: string, text = ""): HTMLElement {
   return node;
 }
 
+/** A new button that runs `run` when pressed. */
 function button(label: string, run: () => void): HTMLButtonElement {
   const node = document.createElement("button");
   node.type = "button";
@@ -53,6 +58,7 @@ function button(label: string, run: () => void): HTMLButtonElement {
   return node;
 }
 
+/** Marks the terminal as ended and checks the logins again. */
 function ended(code: number): void {
   session = 0;
   stopButton.hidden = true;
@@ -61,6 +67,7 @@ function ended(code: number): void {
   void check();
 }
 
+/** Opens a CLI in the terminal pane, after asking when one is already running. */
 async function open(cli: CliStatus, action: TerminalAction): Promise<void> {
   if (starting) return;
   if (session && !confirm("Stop the running terminal and open another?")) return;
@@ -90,6 +97,7 @@ async function open(cli: CliStatus, action: TerminalAction): Promise<void> {
   }
 }
 
+/** Redraws the four CLI rows. */
 function render(): void {
   list.replaceChildren(
     ...statuses.map((cli) => {
@@ -112,12 +120,15 @@ function render(): void {
   );
 }
 
+/** Asks the main process for the login states and shows them, or says that it failed. */
 async function check(): Promise<void> {
   refresh.disabled = true;
   refresh.textContent = "Checking…";
   try {
     statuses = await desktop.status();
     render();
+  } catch {
+    list.replaceChildren(element("li", "", "Could not check the CLIs. Press Check again."));
   } finally {
     refresh.disabled = false;
     refresh.textContent = "Check again";

@@ -1,6 +1,6 @@
 # Plan: AI Desktop (macOS)
 
-Status: **approved 2026-12-08.** Step 0 done. Step 1 prototype built; signing in from the app is not yet tried. Findings and sources: [research.md](research.md). Screens: [clickable mockup](https://claude.ai/artifact/7TC1DKPmGr36tiPqfwmwd9) (older than this plan; where they differ, the plan wins).
+Status: **approved 2026-12-08.** Step 0 done. Step 1 prototype built but **open** until signing in from the app has been tried. Findings and sources: [research.md](research.md). Screens: [clickable mockup](https://claude.ai/artifact/7TC1DKPmGr36tiPqfwmwd9) (older than this plan; where they differ, the plan wins).
 
 ## 1. Goal
 
@@ -52,7 +52,7 @@ Flags come from `--help` and docs. **No agent run has been tested yet.**
 | opencode | `run --format json --dir -m --variant --auto` | `opencode auth list` | `opencode auth login` | Usage `unknown`. Limit from errors. |
 | agy | `-p --output-format stream-json --model --effort --add-dir --dangerously-skip-permissions` | Probably `agy usage --json`, else `unknown` | Interactive `agy` (unconfirmed) | `agy usage --json` |
 
-- **Finding the CLIs:** resolve each binary through an interactive login shell, then known folders. A plain login shell misses `claude` and `opencode` on this Mac.
+- **Finding the CLIs:** resolve each binary through an interactive login shell, then known folders. A plain login shell misses `claude` and `opencode` on this Mac. Only `PATH` is taken from the shell: config-folder or proxy variables set in shell files are not seen.
 - **Sign in:** in a terminal pane inside the app, so you can paste a code back. This pane is never recorded.
 - **Account per run:** subscription runs have API-key variables removed. API-key runs get the key from the macOS Keychain as an environment variable. Commands the agent runs can see it. Keys are never logged. How `codex` and `opencode` accept a key this way is untested.
 
@@ -113,7 +113,7 @@ Agents can open all of these files.
 | 0. Spikes | Tiny real runs per CLI. Uses some quota; I ask before each. | research.md records, per CLI: event format, login check, session-folder access, full-permission run, cache reuse on a second call, and the limit error (captured when one happens; until then, from docs) |
 | 1. Prototype | One window and one terminal pane | Four CLIs show logged in, logged out, not installed or `unknown`; one CLI can be signed in and used in the pane; started from Finder it still finds them |
 | 2. Core test | `pm` (OpenCode) and `dev` (Claude), one project and session, files, `@` routing | `pm` assigns a fixed small task; a fake limit stops `dev` halfway; you switch `dev` to Codex; it finishes and the tests pass without you explaining again |
-| 3. Team | All roles, members, discussion, queue, logs, compression, juniors, skills | Each line under "Screens" (except usage and popup) and "Who talks to whom" passes a check |
+| 3. Team | All roles, members, discussion, queue, logs, compression, juniors, skills; each CLI status appears as it arrives | Each line under "Screens" (except usage and popup) and "Who talks to whom" passes a check |
 | 4. Rest | `agy`, usage header, limit popup, API accounts, settings | All of section 2 passes |
 
 If step 2 fails, stop and rethink.

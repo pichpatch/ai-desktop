@@ -6,6 +6,9 @@ Each CLI runs with all permissions skipped, in a throwaway git folder, with a se
 "session" folder outside it. API-key variables are never passed to the child.
 Claude makes 4 runs (conversation as separate blocks, then as one block); the others 2.
 A failed run stops the rest for that CLI.
+
+The throwaway folder is NOT a sandbox: with permissions skipped, a CLI can do anything
+your user account can. Run this only when you accept that.
 """
 import json
 import os
