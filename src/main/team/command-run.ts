@@ -8,7 +8,7 @@ import { consult } from "./consult";
 import { needsOwner, numberOf, PART_OWNER, PARTS, partsOf, verdictOf, yesOrNo } from "./endings";
 import type { Deps, Engine, Tokens } from "./engine";
 import type { Hub } from "./github";
-import { choiceKey, choiceLabel } from "./roles";
+import { choiceKey, choiceLabel, isRole, validChoice } from "./roles";
 import type { Handle } from "./runner";
 
 export const MAX_COMMAND_RUNS = 60;
@@ -82,8 +82,8 @@ interface State {
   /** The owner's answer to the last question, given to the role that asked. */
   note?: string;
   tokens: { plan: number; api: number; unknown: boolean };
-  /** Session totals already counted, for CLIs that report running totals. */
-  totals: Record<string, number>;
+  /** The owner named an existing Issue whose finished parts are still to be read. */
+  draft?: boolean;
   worktrees: string[];
   unavailable: string[];
 }
@@ -99,6 +99,31 @@ export interface RunnerDeps {
 }
 
 const ENDED: CommandStatus[] = ["done", "stopped"];
+const STATUSES: CommandStatus[] = ["running", "waiting", "paused", "no-model", "too-few-answers", "round-limit", "stopped", "done"];
+
+/** Whether a saved command is one the app could have written: agents can edit the file. */
+function sound(state: State, folder: string): boolean {
+  const roleStep = (s: FlatStep) =>
+    s.kind !== "role" ||
+    (Array.isArray(s.roles) && s.roles.every((r) => isRole(r)) && (!s.review || s.fixer === "owner-of-part" || isRole(s.fixer ?? "")));
+  const reviewers = state.review?.who;
+  return (
+    typeof state.run === "string" &&
+    /^[A-Za-z0-9-]+$/.test(state.run) &&
+    STATUSES.includes(state.status) &&
+    Array.isArray(state.steps) &&
+    state.steps.every((s) => ["role", "ask", "discuss"].includes(s?.kind) && Array.isArray(s.conditions) && roleStep(s)) &&
+    Array.isArray(state.skipped) &&
+    Array.isArray(state.worktrees) &&
+    // The app removes the checkouts listed here, so only its own count.
+    state.worktrees.every((w) => typeof w === "string" && w.startsWith(join(folder, "worktrees", `${state.run}-`)) && !w.includes("..")) &&
+    (!state.work || (state.work.path === join(folder, "worktrees", `${state.run}-work`) && typeof state.work.branch === "string")) &&
+    (!state.gate || (Array.isArray(state.gate.otherwise) && state.gate.otherwise.every((s) => Array.isArray(s?.conditions) && roleStep(s)))) &&
+    typeof state.sessions === "object" &&
+    state.sessions !== null &&
+    (!reviewers || reviewers.every((r) => isRole(r.role) && (!r.choice || validChoice(r.choice))))
+  );
+}
 
 export class CommandRunner {
   private state: State | undefined;
@@ -106,20 +131,17 @@ export class CommandRunner {
   private running = new Set<Handle>();
   /** Raised by Stop, so that work started before it records nothing. */
   private generation = 0;
+  /** The running total each CLI session last reported, across commands and chats. */
+  private totals: Record<string, number>;
   private closed = false;
 
   /** Side effects: a command cut by a quit becomes paused; takes the engine's command hooks. Test: test/team-command-run.test.ts */
   constructor(private readonly deps: RunnerDeps) {
     const saved = deps.team.store.read<State | undefined>(this.file(), undefined);
-    if (saved && Array.isArray(saved.steps) && typeof saved.run === "string" && /^[A-Za-z0-9-]+$/.test(saved.run)) this.state = saved;
-    if (this.state) {
-      // Agents can edit this file, and the app removes the checkouts it names: only its own count.
-      const own = join(deps.team.sessionDir, "worktrees") + sep;
-      const mine = (path: unknown) => typeof path === "string" && resolve(path).startsWith(own);
-      this.state.worktrees = (this.state.worktrees ?? []).filter(mine);
-      if (this.state.work && !mine(this.state.work.path)) this.state.work = undefined;
-      this.state.sessions ??= {};
-    }
+    if (saved && sound(saved, deps.team.sessionDir)) this.state = saved;
+    else if (saved) deps.engine.notice("The saved command could not be read, so it is dropped.");
+    this.totals = deps.team.store.read<Record<string, number>>(this.totalsFile(), {});
+    if (this.state && ENDED.includes(this.state.status)) this.removeCheckouts(this.state);
     if (this.state?.status === "running" || this.state?.status === "no-model") {
       this.state.status = "paused";
       this.save();
@@ -127,11 +149,13 @@ export class CommandRunner {
     deps.engine.hooks = {
       mayRun: (msg) => this.mayRun(msg),
       ran: (msg, run) => {
-        if (this.state?.msg === msg) this.count(run.choice, run.sessionId, run.tokens);
+        const mine = this.state?.msg === msg && this.active();
+        if (mine) this.state!.runs++;
+        this.count(run.choice, run.sessionId, run.tokens, mine);
       },
       blocked: (msg, kind) => {
         if (this.state?.msg !== msg) return;
-        this.log("model.unavailable", { reason: kind });
+        this.log("model.unavailable", { role: this.deps.engine.view().waiting?.role, reason: kind });
         if (kind === "no-model" && this.state.status === "running") this.state.status = "no-model";
         this.deps.notify(kind === "no-model" ? `/${this.state.name}: no model is available` : `/${this.state.name} is waiting for you`);
         this.save();
@@ -142,6 +166,11 @@ export class CommandRunner {
   /** The state file of this session. */
   private file(): string {
     return join(this.deps.team.sessionDir, "command.yaml");
+  }
+
+  /** Where the sessions' running token totals are kept. */
+  private totalsFile(): string {
+    return join(this.deps.team.sessionDir, "tokens.yaml");
   }
 
   /** Writes the state. Side effect: command.yaml. */
@@ -172,7 +201,7 @@ export class CommandRunner {
    * Side effects: writes the state and starts runs. Test: test/team-command-run.test.ts
    */
   async start(name: string, input: string): Promise<void> {
-    const { engine, team, hub } = this.deps;
+    const { engine } = this.deps;
     engine.owner(`/${name}${input ? ` ${input}` : ""}`);
     const { commands, refused } = loadCommands(this.deps.commandsDir);
     const command = commands.get(name);
@@ -207,23 +236,13 @@ export class CommandRunner {
       done: [],
       skipped: [],
       tokens: { plan: 0, api: 0, unknown: false },
-      totals: {},
       worktrees: [],
       unavailable: [],
     };
     this.save();
     this.log("command.start");
     if (command.takes !== "none" && !this.state.input) return this.wait("input", this.inputQuestion(command));
-    if (this.state.issue) {
-      try {
-        const { body } = await hub.issue(team.project.directory, this.state.issue);
-        // On an existing draft, the parts already ticked are not written again.
-        this.state.done = [...body.matchAll(/^\s*- \[x\] (PO|Design|Technical|QA)\b/gim)].map((m) => m[1].toLowerCase());
-        if (/^## Security\b/m.test(body)) this.state.done.push("security");
-      } catch {
-        return this.end("stopped", `Issue #${this.state.issue} cannot be read.`);
-      }
-    }
+    this.state.draft = !!this.state.issue;
     this.go();
   }
 
@@ -281,10 +300,30 @@ export class CommandRunner {
     return generation === this.generation && !this.closed;
   }
 
+  /** On an existing draft, the parts already ticked are not written again. Side effect: runs gh. Test: test/team-command-run.test.ts */
+  private async readDraft(): Promise<boolean> {
+    const state = this.state!;
+    try {
+      const { body } = await this.deps.hub.issue(this.deps.team.project.directory, state.issue!);
+      state.done = [...body.matchAll(/^\s*- \[x\] (PO|Design|Technical|QA)\b/gim)].map((m) => m[1].toLowerCase());
+      if (/^## Security\b/m.test(body)) state.done.push("security");
+    } catch {
+      if (this.state === state && this.active()) this.end("stopped", `Issue #${state.issue} cannot be read.`);
+      return false;
+    }
+    state.draft = false;
+    this.save();
+    return true;
+  }
+
   /** Runs steps until one waits for the owner, or all are done. Test: test/team-command-run.test.ts */
   private async drive(generation: number): Promise<void> {
     const state = this.state!;
     while (this.current(generation) && state.status === "running") {
+      if (state.draft) {
+        if (!(await this.readDraft())) return;
+        continue;
+      }
       if (state.gate && state.at === state.gate.at) {
         if (!(await this.gate()) || !this.current(generation)) return;
         continue;
@@ -322,8 +361,10 @@ export class CommandRunner {
   private async gate(): Promise<boolean> {
     const state = this.state!;
     const gate = state.gate!;
+    const generation = this.generation;
     if (state.issue) {
       const { labels, body } = await this.deps.hub.issue(this.deps.team.project.directory, state.issue);
+      if (!this.current(generation)) return false;
       if (labels.includes(gate.label)) {
         if (/^## Security\b[\s\S]*?\bSEC-\d/m.test(body)) state.answers.sensitive = true;
         state.gate = undefined;
@@ -362,6 +403,7 @@ export class CommandRunner {
     const state = this.state!;
     const { hub, team, engine } = this.deps;
     const directory = team.project.directory;
+    const generation = this.generation;
     if (state.work) {
       const { path, branch, own } = state.work;
       await (own ? hub.newBranch(directory, path, branch) : hub.openBranch(directory, path, branch));
@@ -374,11 +416,13 @@ export class CommandRunner {
         return false;
       }
       const pr = await hub.pr(directory, state.pr);
+      if (!this.current(generation)) return false;
       if (pr.fork) {
         this.end("stopped", `PR #${pr.number} comes from a fork, which the agents cannot push to.`);
         return false;
       }
       await hub.openBranch(directory, path, pr.branch);
+      if (!this.current(generation)) return void hub.removeIfClean(directory, path).catch(() => {}), false;
       state.work = { path, branch: pr.branch, own: false };
       state.issue ??= pr.closes[0];
       if (!state.issue) engine.notice(`PR #${pr.number} names no Issue that it closes, so the leads are skipped.`);
@@ -389,6 +433,7 @@ export class CommandRunner {
       }
       const branch = `ai-desktop/issue-${state.issue}-${state.run.slice(0, 6)}`;
       await hub.newBranch(directory, path, branch);
+      if (!this.current(generation)) return void hub.removeIfClean(directory, path).catch(() => {}), false;
       state.work = { path, branch, own: true };
     }
     this.save();
@@ -399,7 +444,9 @@ export class CommandRunner {
   private async prHead(): Promise<string | undefined> {
     const state = this.state!;
     const { hub, team } = this.deps;
+    const generation = this.generation;
     await this.find();
+    if (!this.current(generation)) return undefined;
     if (!state.pr) {
       this.wait("pr", "No PR is known. Reply with its #number, or Stop.");
       return undefined;
@@ -413,6 +460,7 @@ export class CommandRunner {
     } else if (await hub.unpushed(work.path, work.branch)) {
       problem = `Commits in ${work.path} are not pushed to PR #${pr.number}.`;
     }
+    if (!this.current(generation)) return undefined;
     if (!problem) return pr.head;
     // A wrong number given by a role or by you is looked up again.
     if (pr.branch !== work.branch) state.pr = undefined;
@@ -431,6 +479,7 @@ export class CommandRunner {
       if (moved) engine.notice(`PR #${pr.number} changed after its last review, so it stays a draft.`);
       else {
         await hub.markReady(team.project.directory, pr.number);
+        if (!this.current(generation)) return;
         engine.notice(`PR #${pr.number} is marked ready for review. Merging it is yours.`);
       }
     }
@@ -502,6 +551,8 @@ export class CommandRunner {
   private async ask(role: string, request: string, generation: number): Promise<string | undefined> {
     const state = this.state!;
     const { engine } = this.deps;
+    // Stop or Pause may have come while the caller was waiting for git or gh.
+    if (!this.current(generation) || state.status !== "running") return undefined;
     if (state.msg !== undefined && engine.has(state.msg)) engine.resume(state.msg);
     else {
       state.msg = engine.request(role, request);
@@ -653,8 +704,8 @@ export class CommandRunner {
   /** Records that every reviewer accepted; for an Issue review, sets its label. Side effect: may run gh. Test: test/team-command-run.test.ts */
   private async passed(step: FlatStep & RoleStep): Promise<boolean> {
     const state = this.state!;
-    if (step.roles.includes("code-reviewer") && step.branch) state.codeReviewed = true;
-    if (step.roles.includes("issue-reviewer") && state.issue) {
+    if (step.all && step.roles.includes("code-reviewer") && step.branch) state.codeReviewed = true;
+    if (step.all && step.roles.includes("issue-reviewer") && state.issue) {
       await this.deps.hub.setReady(this.deps.team.project.directory, state.issue);
       this.deps.engine.notice(`Issue #${state.issue} is now "ready to implement".`);
     }
@@ -741,15 +792,16 @@ export class CommandRunner {
       if (!state.worktrees.includes(path)) state.worktrees.push(path);
       this.save();
       await hub.worktree(team.project.directory, path, review.head);
+      // Stop during the checkout would otherwise leave it behind.
+      if (!this.current(generation)) return void (await hub.removeWorktree(team.project.directory, path).catch(() => {}));
     }
     const full = this.reviewRequest(step, review, false, true);
     let request = this.reviewRequest(step, review, !!state.sessions[key], true);
     for (let asked = 0; asked < 2; asked++) {
       if (!this.mayStart()) return;
-      state.runs++;
       const sessionId = state.sessions[key];
       const question = { role: reviewer.role, choice, sessionId, request, full, cwd: path };
-      const run = () => consult(team, question, this.running, () => !this.current(generation));
+      const run = () => consult(team, question, this.running, () => !this.current(generation), () => state.runs++);
       // In the project folder itself it waits its turn like any other agent.
       const answer = apart ? await run() : await team.lock(path, run);
       if (!this.current(generation) || "stopped" in answer) return;
@@ -791,18 +843,20 @@ export class CommandRunner {
     this.save();
   }
 
-  /** Adds a run's tokens, apart for pay-as-you-go accounts. Test: test/team-command-run.test.ts */
-  private count(choice: ModelChoice, sessionId: string | undefined, tokens: Tokens): void {
-    const state = this.state!;
-    if (tokens.count === undefined) state.tokens.unknown = true;
-    else {
-      let used = tokens.count;
-      if (tokens.total && sessionId) {
-        used = Math.max(0, tokens.count - (state.totals[sessionId] ?? 0));
-        state.totals[sessionId] = tokens.count;
-      }
-      state.tokens[this.deps.team.api(choice) ? "api" : "plan"] += used;
+  /**
+   * Notes a run's tokens, and adds them to the command's total when the run was the command's,
+   * apart for pay-as-you-go accounts. Side effects: writes the files. Test: test/team-command-run.test.ts
+   */
+  private count(choice: ModelChoice, sessionId: string | undefined, tokens: Tokens, mine = true): void {
+    let used = tokens.count;
+    if (used !== undefined && tokens.total && sessionId) {
+      used = Math.max(0, used - (this.totals[sessionId] ?? 0));
+      this.totals[sessionId] = tokens.count!;
+      this.deps.team.store.write(this.totalsFile(), this.totals);
     }
+    if (!mine) return;
+    if (used === undefined) this.state!.tokens.unknown = true;
+    else this.state!.tokens[this.deps.team.api(choice) ? "api" : "plan"] += used;
     this.save();
   }
 
@@ -820,9 +874,7 @@ export class CommandRunner {
     if (this.state?.msg !== msg) return true;
     // The engine asks only about calls that are free to run, so a model is back.
     if (this.state.status === "no-model") this.state.status = "running";
-    if (!this.mayStart()) return false;
-    this.state.runs++;
-    return true;
+    return this.mayStart();
   }
 
   /** Makes the command wait for the owner. Side effects: writes the state and notifies. */
@@ -855,9 +907,8 @@ export class CommandRunner {
       this.deps.engine.notice(`/${state.name} is done.`);
       this.deps.notify(`/${state.name} is done`);
     }
+    this.removeCheckouts(state);
     const { team, hub, engine } = this.deps;
-    for (const path of state.worktrees) void hub.removeWorktree(team.project.directory, path).catch(() => {});
-    state.worktrees = [];
     const work = state.work;
     if (work) {
       const kept = () => engine.notice(`The checkout of ${work.branch} is kept at ${work.path}.`);
@@ -865,6 +916,20 @@ export class CommandRunner {
       else void hub.removeIfClean(team.project.directory, work.path).then((removed) => removed || kept());
     }
     this.save();
+  }
+
+  /** Removes a command's review checkouts, keeping those that could not be removed for next time. */
+  private removeCheckouts(state: State): void {
+    const { team, hub } = this.deps;
+    for (const path of state.worktrees) {
+      void hub.removeWorktree(team.project.directory, path).then(
+        () => {
+          state.worktrees = state.worktrees.filter((w) => w !== path);
+          if (this.state === state && !this.closed) this.save();
+        },
+        () => {},
+      );
+    }
   }
 
   /**
@@ -881,6 +946,7 @@ export class CommandRunner {
     else if (number && (waits === "pr" || (waits === "input" && state.takes === "pr"))) state.pr = Number(number[1]);
     else if (number) {
       state.issue = Number(number[1]);
+      state.draft = waits === "input";
       const step = state.steps[state.at];
       // The step that named no Issue is done once its number is known.
       if (waits === "number" && step?.kind === "role" && !step.review) this.advance();
@@ -893,9 +959,10 @@ export class CommandRunner {
     return true;
   }
 
-  /** Goes on. Side effect: starts runs. */
+  /** Goes on, unless the command has ended. Side effect: starts runs. Test: test/team-command-run.test.ts */
   private resume(): void {
     const state = this.state!;
+    if (ENDED.includes(state.status)) return;
     state.status = "running";
     state.why = "";
     state.waits = undefined;
@@ -912,7 +979,8 @@ export class CommandRunner {
     if (!state) return;
     const { engine, team } = this.deps;
     if (action === "close") {
-      if (!this.active()) this.state = undefined;
+      if (this.active()) return;
+      this.state = undefined;
       team.store.write(this.file(), null);
       return team.changed();
     }
@@ -948,7 +1016,10 @@ export class CommandRunner {
     }
     if (action === "pass" && state.status === "round-limit" && step?.kind === "role") {
       engine.notice("You passed the review.");
+      const generation = this.generation;
       await this.passed(step);
+      // Stop may have come while the label was being set.
+      if (!this.current(generation) || this.state !== state) return;
       this.advance();
       return this.resume();
     }

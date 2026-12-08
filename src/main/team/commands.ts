@@ -218,6 +218,9 @@ export function parseCommand(text: string, expected?: string): Command {
       fixer = value;
     }
     if (review && !fixer) refuse(node, "a review step needs a fixer");
+    // Fixed in the app: a reviewer role's verdict always comes from every model, at least 2 of them.
+    const reviewer = roles.find((r: string) => r === "issue-reviewer" || r === "code-reviewer");
+    if (review && reviewer && !flag(step.get("all"), "all")) refuse(node, `a review by ${reviewer} needs "all: true"`);
     if (!review && (fixer || step.has("rounds"))) refuse(node, "fixer and rounds belong to a review step");
     return { kind, roles, do: do_, all: flag(step.get("all"), "all"), review, fixer, rounds: rounds(step.get("rounds")), when };
   });

@@ -31,6 +31,7 @@ export function harness(
     missing?: string;
     body?: string;
     found?: () => number | undefined;
+    find?: () => Promise<undefined> | undefined;
     noCommit?: boolean;
     ready?: () => boolean;
     labels?: string[];
@@ -53,7 +54,7 @@ export function harness(
     hasCommit: async () => !options.noCommit,
     missing: async () => options.missing ?? "",
     issue: async (_d, number) => ({ number, labels, body: options.body ?? "" }),
-    findIssue: async () => options.found?.(),
+    findIssue: async () => (await options.find?.()) ?? options.found?.(),
     setReady: async (_d, number) => {
       labels = ["ready to implement"];
       events.push(`ready ${number}`);
