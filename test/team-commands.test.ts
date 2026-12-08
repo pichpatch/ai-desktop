@@ -33,6 +33,7 @@ describe("command files (AC-10, IT-06)", () => {
     ["  - {role: dev, do: x, review: true}", "line 4: a review step needs a fixer"],
     ["  - {role: dev, do: x, rounds: 4, review: true, fixer: dev}", "line 4: rounds must be 1, 2 or 3"],
     ["  - {role: dev, run: issue}", "line 4: a step has exactly one of"],
+    ["  - {role: issue-reviewer, review: true, fixer: po, do: x}", 'a review by issue-reviewer needs "all: true"'],
     ["  - {role: dev, do: x\n", "line "],
   ])("refuses %s with its line", (steps, message) => {
     expect(() => parseCommand(file(steps))).toThrow(message);

@@ -22,9 +22,9 @@ export interface Pr {
 }
 
 export interface Hub {
-  /** What is missing before a GitHub command may start, or "". */
   /** Whether the folder is a git repository that a checkout can be made from. */
   hasCommit(directory: string): Promise<boolean>;
+  /** What is missing before a GitHub command may start, or "". */
   missing(directory: string): Promise<string>;
   issue(directory: string, number: number): Promise<Issue>;
   /** The Issue whose body carries this run's line, if one was created. */
