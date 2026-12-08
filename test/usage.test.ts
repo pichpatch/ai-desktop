@@ -1,7 +1,10 @@
 // Usage parsing and the line reader, with stand-in programs.
 import { execFileSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { claudeWindows, codexWindows, readLines, stopUsage, usageWindow } from "../src/main/usage";
+import { claudeUsage, claudeWindows, codexWindows, readLines, stopUsage, usageWindow } from "../src/main/usage";
 
 describe("usage", () => {
   it("keeps the share left between 0 and 100 and drops a bad reset time", () => {
@@ -78,5 +81,26 @@ describe("usage", () => {
     await new Promise((done) => setTimeout(done, 500));
     // pgrep exits with 1 when nothing matches.
     expect(() => execFileSync("/usr/bin/pgrep", ["-f", "^/bin/sleep 7[.]31"])).toThrow();
+  });
+
+  it("copes with a week line without a model and drops an unreadable number", () => {
+    const result = "Current week: 14% used\nCurrent session: 1.2.3% used";
+    expect(claudeWindows({ type: "result", result })).toEqual([{ label: "weekly", leftPercent: 86 }]);
+  });
+
+  it("stops reading Claude usage once an answer was not free", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ai-desktop-usage-"));
+    try {
+      const binary = join(dir, "claude");
+      const answer = JSON.stringify({ type: "result", result: "Current session: 1% used", total_cost_usd: 0.01 });
+      writeFileSync(binary, `#!/bin/sh\necho run >> '${dir}/runs'\necho '${answer}'\n`);
+      chmodSync(binary, 0o755);
+      for (let i = 0; i < 2; i++) {
+        expect(await claudeUsage(binary, {})).toEqual({ windows: [], note: "Usage reading stopped: it was not free" });
+      }
+      expect(readFileSync(join(dir, "runs"), "utf8")).toBe("run\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

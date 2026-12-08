@@ -31,10 +31,12 @@ export function codexWindows(message: any): UsageWindow[] | undefined {
 export function claudeWindows(answer: any): UsageWindow[] | undefined {
   if (answer?.type !== "result" || typeof answer.result !== "string") return undefined;
   const lines = answer.result.matchAll(/^Current (session|week)(?: \((.+?)\))?: ([\d.]+)% used(?: · resets (.+))?$/gm);
-  return [...lines].map(([, kind, model, used, resets]) => {
-    const label = kind === "session" ? "5h" : model === "all models" ? "weekly" : `weekly ${model}`;
-    return { ...usageWindow(label, 100 - Number(used)), ...(resets ? { resets } : {}) };
-  });
+  return [...lines]
+    .filter(([, , , used]) => Number.isFinite(Number(used)))
+    .map(([, kind, model = "all models", used, resets]) => {
+      const label = kind === "session" ? "5h" : model === "all models" ? "weekly" : `weekly ${model}`;
+      return { ...usageWindow(label, 100 - Number(used)), ...(resets ? { resets } : {}) };
+    });
 }
 
 // Usage programs still running, so that quitting can end them.
@@ -125,11 +127,21 @@ const CLAUDE_ARGS = [
   "--no-session-persistence", "--strict-mcp-config", "--tools", "",
 ];
 
+// Set once an answer shows that `/usage` was sent to a model; no more reads in this app run.
+let claudeCharged = false;
+
 /**
  * Claude usage from its own `/usage` command. Side effect: starts Claude, then ends it. Sends
- * no model request, so it uses no quota. Test: test/status.test.ts
+ * no model request, so it uses no quota; if an answer ever reports a turn or a cost, reading
+ * stops until the app restarts. Test: test/status.test.ts, test/usage.test.ts
  */
 export async function claudeUsage(binary: string, env: NodeJS.ProcessEnv): Promise<CliUsage> {
-  const windows = await readLines(binary, CLAUDE_ARGS, env, "", claudeWindows);
+  const stopped = { windows: [], note: "Usage reading stopped: it was not free" };
+  if (claudeCharged) return stopped;
+  const windows = await readLines(binary, CLAUDE_ARGS, env, "", (answer: any) => {
+    if (answer?.num_turns > 0 || answer?.total_cost_usd > 0) claudeCharged = true;
+    return claudeWindows(answer);
+  });
+  if (claudeCharged) return stopped;
   return { windows, note: windows.length ? "" : "Usage unknown" };
 }
