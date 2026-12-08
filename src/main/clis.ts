@@ -1,0 +1,112 @@
+// The four CLIs: how to ask each one whether it is logged in, and how to sign in.
+// Only the CLI's own status output is read, never its credential files.
+
+export interface Verdict {
+  state: CliState;
+  detail: string;
+}
+
+export interface Cli {
+  id: CliId;
+  name: string;
+  statusArgs: string[];
+  signInArgs: string[];
+  site: string;
+  parse(output: string, exitCode: number): Verdict;
+}
+
+const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g;
+const UNKNOWN: Verdict = { state: "unknown", detail: "Could not read the status" };
+
+function json(output: string): any {
+  const start = output.indexOf("{");
+  const end = output.lastIndexOf("}");
+  if (start < 0 || end < start) return undefined;
+  try {
+    return JSON.parse(output.slice(start, end + 1));
+  } catch {
+    return undefined;
+  }
+}
+
+export function parseClaude(output: string): Verdict {
+  const data = json(output);
+  if (typeof data?.loggedIn !== "boolean") return UNKNOWN;
+  if (!data.loggedIn) return { state: "logged-out", detail: "" };
+  // Only these two fields: the rest can hold the account's email.
+  const detail = [data.authMethod, data.subscriptionType].filter((v) => typeof v === "string").join(" · ");
+  return { state: "logged-in", detail };
+}
+
+export function parseCodex(output: string): Verdict {
+  const text = output.replace(ANSI, "");
+  if (/^\s*not logged in/im.test(text)) return { state: "logged-out", detail: "" };
+  if (/^\s*logged in using chatgpt/im.test(text)) return { state: "logged-in", detail: "ChatGPT" };
+  if (/^\s*logged in using an api key/im.test(text)) return { state: "logged-in", detail: "API key" };
+  if (/^\s*logged in/im.test(text)) return { state: "logged-in", detail: "" };
+  return UNKNOWN;
+}
+
+export function parseOpencode(output: string, exitCode: number): Verdict {
+  const text = output.replace(ANSI, "");
+  const total = /(\d+)\s+credentials?/.exec(text);
+  if (exitCode !== 0 || !total) return UNKNOWN;
+  if (total[1] === "0") return { state: "logged-out", detail: "No providers" };
+  const providers = [...text.matchAll(/^●\s+(.+?)\s+(api|oauth)\s*$/gm)].map((m) => m[1]);
+  return { state: "logged-in", detail: providers.join(", ") || `${total[1]} providers` };
+}
+
+export function parseAgy(output: string): Verdict {
+  const data = json(output);
+  // What a logged-out agy prints has not been seen, so anything else stays unknown.
+  if (data?.status !== "SUCCESS") return UNKNOWN;
+  const groups: any[] = data.command?.data?.groups ?? [];
+  const detail = groups
+    .flatMap((group) => group.buckets ?? [])
+    .filter((bucket) => typeof bucket.remaining_fraction === "number")
+    .map((bucket) => `${Math.round(bucket.remaining_fraction * 100)}% ${bucket.window} left`)
+    .join(", ");
+  return { state: "logged-in", detail };
+}
+
+export const CLIS: Cli[] = [
+  {
+    id: "claude",
+    name: "Claude",
+    statusArgs: ["auth", "status"],
+    signInArgs: ["auth", "login"],
+    site: "https://code.claude.com/docs/en/setup",
+    parse: parseClaude,
+  },
+  {
+    id: "codex",
+    name: "Codex",
+    statusArgs: ["login", "status"],
+    signInArgs: ["login"],
+    site: "https://developers.openai.com/codex/cli",
+    parse: parseCodex,
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    statusArgs: ["auth", "list"],
+    signInArgs: ["auth", "login"],
+    site: "https://opencode.ai/docs/",
+    parse: parseOpencode,
+  },
+  {
+    id: "agy",
+    name: "Antigravity",
+    statusArgs: ["usage", "--json"],
+    // No login subcommand: agy asks to sign in when it starts.
+    signInArgs: [],
+    site: "https://antigravity.google/docs/cli/",
+    parse: parseAgy,
+  },
+];
+
+export function findCli(id: unknown): Cli {
+  const cli = CLIS.find((c) => c.id === id);
+  if (!cli) throw new Error("Unknown CLI");
+  return cli;
+}
