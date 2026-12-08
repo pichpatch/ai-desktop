@@ -61,7 +61,6 @@ function roleFile(folder: string, role: Role): string {
   const extra = role === "code-reviewer" ? [join(folder, "cybersecurity", "SKILL.md")] : [];
   const files = [own, ...new Set([...extra, ...[own, ...extra].flatMap((file) => shared(folder, file))])];
   const parts = files.map((file) => unlink(body(file)));
-  if (extra.length) parts[1] = `# cyber-security\n\n${parts[1]}`;
   return [...parts, appSection(role)].join("\n\n") + "\n";
 }
 

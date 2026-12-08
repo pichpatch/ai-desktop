@@ -215,6 +215,12 @@ describe("records and history", () => {
     expect(t.calls[1].prompt).toContain("[owner] again\n\n[pm] reply 1");
   });
 
+  it("gives a caller each answer once", async () => {
+    const t = fakeTeam((r, n) => ({ reply: ["@dev: build", "Built the thing.", "Done."][n - 1] }));
+    await t.team.send(t.project, t.session, "go");
+    expect(t.calls[2].prompt.split("Built the thing.")).toHaveLength(2);
+  });
+
   it("says what is wrong when the skills folder cannot be used", async () => {
     const t = fakeTeam(() => ({ reply: "ok" }));
     t.store.setSkillsFolder(temp());

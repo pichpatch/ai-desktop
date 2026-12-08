@@ -348,6 +348,8 @@ export class Team {
     // A resumed session already knows its own replies; a new one is told everything.
     let messages = store.messages().slice(resume?.seen ?? 0);
     if (resume) messages = messages.filter((m) => m.from !== role);
+    // Answers to this role arrive as its request.
+    if (item.answers) messages = messages.filter((m) => m.to !== role);
     // The owner's message being answered is the request itself, so it is not repeated.
     const asking = messages.findLastIndex((m) => m.from === "owner" && m.text === item.text);
     const history = reviewer ? "" : chat(messages.filter((_, index) => index !== asking));
