@@ -55,7 +55,8 @@ function fakeSkills(): string {
     const folder = role === "cyber-security" ? "cybersecurity" : role;
     write(`${folder}/SKILL.md`, `---\nname: ${folder}\n---\n\n# Skill of ${folder}\n\nLoad [contract](../shared/contract/SKILL.md).\n`);
   }
-  write("dev/SKILL.md", "# Dev\n\nLoad [contract](../shared/contract/SKILL.md). Ask [Junior](../junior-dev/SKILL.md) and [security](../cybersecurity/SKILL.md). See [docs](https://example.test/x).\n");
+  write("dev/SKILL.md", "# Dev\n\nLoad [contract](../shared/contract/SKILL.md). Ask [Junior](../junior-dev/SKILL.md) and " +
+    "[security](../cybersecurity/SKILL.md). See [docs](https://example.test/x).\n");
   write("devops/SKILL.md", "# Devops\n\nRun [health](health.py).\n");
   write("devops/health.py", "print()\n");
   write("shared/contract/SKILL.md", "# Contract\n\nSHARED RULES. More in [brainstorm](brainstorm.md).\n");

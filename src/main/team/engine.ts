@@ -81,6 +81,9 @@ interface Job {
   why?: string;
 }
 
+/** Every reason a call can wait; anything else in a saved queue is dropped. */
+const BLOCKED: Waiting["kind"][] = ["limit", "no-model", "interrupted", "problem"];
+
 interface Queue {
   next: number;
   jobs: Job[];
@@ -111,7 +114,7 @@ export class Engine {
     const first = cut ?? this.queue.jobs.find((j) => !j.blocked);
     if (first) first.blocked ??= "interrupted";
     // Only your own click starts devops, also from a saved queue.
-    for (const job of this.queue.jobs) if (job.role === "devops") job.blocked ??= "interrupted";
+    for (const job of this.queue.jobs) if (job.role === "devops") job.blocked = "interrupted";
     this.queue.running = undefined;
     this.writeConfig(this.config());
     if (cut) {
@@ -135,7 +138,11 @@ export class Engine {
         j.from.split(", ").every(known),
     );
     const next = Math.max(Number(saved.next) || 1, ...jobs.map((j) => Math.max(j.id, j.msg) + 1));
-    return { next, jobs, counts: saved.counts ?? {}, running: saved.running };
+    for (const job of jobs) if (job.blocked && !BLOCKED.includes(job.blocked)) delete job.blocked;
+    const counts = Object.fromEntries(
+      Object.entries(saved.counts ?? {}).filter(([msg, n]) => Number.isInteger(n) && n >= 0 && jobs.some((j) => String(j.msg) === msg)),
+    );
+    return { next, jobs, counts, running: saved.running };
   }
 
   /** A file of this session. Test: test/team-engine.test.ts */

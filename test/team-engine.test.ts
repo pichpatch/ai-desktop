@@ -403,4 +403,19 @@ describe("review findings on PR #10", () => {
     expect(resumed.prompt).toContain("also check the login page");
     expect(resumed.prompt).not.toContain("[dev] my own reply");
   });
+
+  it("keeps no run count or waiting reason that the app did not write", async () => {
+    const h = harness(() => say("ok"));
+    const jobs = [
+      { id: 1, msg: 1, role: "devops", from: "you", request: "deploy", level: 1, blocked: "limit" },
+      { id: 2, msg: 2, role: "dev", from: "you", request: "r", level: 1, blocked: "whatever" },
+    ];
+    const file = join(h.deps.sessionDir, "queue.yaml");
+    writeFileSync(file, stringify({ next: 3, jobs, counts: { 1: -1000, 2: 3, 9: 4 } }));
+    const again = new Engine(h.deps);
+    expect(again.view().waiting).toMatchObject({ kind: "interrupted", role: "devops" });
+    const saved = parse(readFileSync(file, "utf8"));
+    expect(saved.counts).toEqual({ 2: 3 });
+    expect(saved.jobs[1].blocked).toBe("interrupted");
+  });
 });

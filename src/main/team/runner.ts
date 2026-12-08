@@ -91,8 +91,6 @@ export function runCli(binary: string, spec: RunSpec, env: NodeJS.ProcessEnv, on
       ended = true;
       clearTimeout(force);
       running.delete(run);
-      // After a stop, also end whatever ignored the polite signal.
-      if (run.why) signal(child, "SIGKILL");
       if (rest) take(rest);
       if (run.why) return resolve({ stopped: run.why });
       // OpenCode has no closing event: it ends well when it exits well.
@@ -121,6 +119,8 @@ export function runCli(binary: string, spec: RunSpec, env: NodeJS.ProcessEnv, on
     child.on("close", finish);
     // A program left behind by the agent can hold the pipes open; do not wait for it.
     child.on("exit", (code) => {
+      // After a stop, also end whatever ignored the polite signal; done at once, while the group id is still ours.
+      if (run.why) signal(child, "SIGKILL");
       setTimeout(() => {
         child.stdout!.destroy();
         child.stderr!.destroy();
