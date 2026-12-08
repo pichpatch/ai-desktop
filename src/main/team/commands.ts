@@ -1,6 +1,6 @@
 // Command files: the closed schema of Issue #2, its checks with line numbers, and the defaults
 // that ship with the app. A command file is data; nothing in it is executed.
-import { readdirSync, readFileSync, renameSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { isMap, isScalar, isSeq, LineCounter, parseDocument } from "yaml";
 import { isRole } from "./roles";
@@ -324,6 +324,39 @@ export function saveCommand(folder: string, name: string, text: string): void {
   const file = join(folder, `${name}.yaml`);
   writeFileSync(`${file}.tmp`, text, { mode: 0o600 });
   renameSync(`${file}.tmp`, file);
+}
+
+/** What the Commands screen lists: every command by name, whether or not it can be used. Test: test/team-commands.test.ts */
+export function commandList(folder: string): CommandFile[] {
+  const { refused } = loadCommands(folder);
+  const names = new Set(Object.keys(DEFAULTS));
+  if (existsSync(folder)) {
+    for (const file of readdirSync(folder)) {
+      if (file.endsWith(".yaml") && NAME.test(file.slice(0, -5))) names.add(file.slice(0, -5));
+    }
+  }
+  return [...names].map((name) => {
+    const own = join(folder, `${name}.yaml`);
+    const custom = existsSync(own);
+    const text = custom ? readFileSync(own, "utf8") : DEFAULTS[name];
+    return { name, text, custom, builtin: Object.hasOwn(DEFAULTS, name), refused: refused.get(name) ?? "" };
+  });
+}
+
+/**
+ * Removes your file: a default goes back to how it shipped, your own command is gone. Refused
+ * while another command runs it. Side effect: deletes the file. Test: test/team-commands.test.ts
+ */
+export function removeCommand(folder: string, name: string): void {
+  if (!NAME.test(name)) return;
+  if (!Object.hasOwn(DEFAULTS, name)) {
+    const { commands } = loadCommands(folder);
+    const user = [...commands.values()].find(
+      (c) => c.name !== name && (c.otherwise === name || c.steps.some((step) => step.kind === "run" && step.command === name)),
+    );
+    if (user) throw new Error(`/${user.name} runs /${name}. Change it first.`);
+  }
+  rmSync(join(folder, `${name}.yaml`), { force: true });
 }
 
 /** The command's steps with `run` targets in place, as they were at start. Test: test/team-commands.test.ts */

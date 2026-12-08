@@ -7,7 +7,7 @@ import { childEnv, findBinary, searchPath } from "../env";
 import { ask } from "../status";
 import { isPayAsYouGo, type RunSpec, type Update } from "./adapters";
 import { CommandRunner } from "./command-run";
-import { loadCommands } from "./commands";
+import { commandList, loadCommands, parseCommand, removeCommand, saveCommand } from "./commands";
 import { Availability, createLock, type Deps, Engine } from "./engine";
 import { hub, programRunner } from "./github";
 import { type Handle, runCli, stopAllRuns } from "./runner";
@@ -145,6 +145,37 @@ export class TeamApp {
   private runner(): CommandRunner {
     this.current();
     return this.runners.get(this.store.sessionDir(this.opened!.project, this.opened!.session))!;
+  }
+
+  /** The commands with their text, for the Commands screen. Side effect: reads files. Checked by: pnpm smoke:team. */
+  commandFiles(): CommandFile[] {
+    return commandList(this.commandsDir);
+  }
+
+  /** Saves a command file after the load checks. Side effect: writes it. Checked by: pnpm smoke:team. */
+  saveCommand(text: unknown, fresh: unknown): string {
+    if (typeof text !== "string" || text.length > 20_000) return "The file is too long.";
+    try {
+      const { name } = parseCommand(text);
+      if (fresh && commandList(this.commandsDir).some((c) => c.name === name)) return `There is already a command /${name}.`;
+      saveCommand(this.commandsDir, name, text);
+      this.changed();
+      return "";
+    } catch (error) {
+      return (error as Error).message;
+    }
+  }
+
+  /** Reset to default, or delete your own command. Side effect: deletes the file. Checked by: pnpm smoke:team. */
+  removeCommand(name: unknown): string {
+    if (typeof name !== "string") return "";
+    try {
+      removeCommand(this.commandsDir, name);
+      this.changed();
+      return "";
+    } catch (error) {
+      return (error as Error).message;
+    }
   }
 
   /** A button of the step bar. Side effect: may start or stop runs. Checked by: pnpm smoke:team. */

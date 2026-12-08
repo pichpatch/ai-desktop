@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEFAULTS, flatten, loadCommands, parseCommand, saveCommand } from "../src/main/team/commands";
+import { commandList, DEFAULTS, flatten, loadCommands, parseCommand, removeCommand, saveCommand } from "../src/main/team/commands";
 import { needsOwner, numberOf, partsOf, verdictOf, yesOrNo } from "../src/main/team/endings";
 import { hub } from "../src/main/team/github";
 
@@ -71,6 +71,23 @@ describe("command files (AC-10, IT-06)", () => {
     // issue runs review-issue and implement switches to issue, so neither can be used.
     expect([...commands.keys()]).toEqual(["review-pr", "brainstorm", "pentest"]);
     expect(refused.size).toBe(3);
+  });
+});
+
+describe("the Commands screen (AC-26)", () => {
+  it("lists defaults and yours, resets a default, and keeps a command another one runs", () => {
+    const folder = temp();
+    saveCommand(folder, "mine", file("  - {role: dev, do: x}"));
+    saveCommand(folder, "both", file("  - {run: mine}", "both"));
+    saveCommand(folder, "brainstorm", file("  - {role: dev, do: x}", "brainstorm"));
+    const listed = () => Object.fromEntries(commandList(folder).map((c) => [c.name, `${c.builtin} ${c.custom}`]));
+    expect(listed()).toMatchObject({ issue: "true false", brainstorm: "true true", mine: "false true" });
+    expect(() => removeCommand(folder, "mine")).toThrow("/both runs /mine");
+    removeCommand(folder, "brainstorm");
+    removeCommand(folder, "both");
+    removeCommand(folder, "mine");
+    expect(listed()).toMatchObject({ brainstorm: "true false" });
+    expect(Object.keys(listed())).toHaveLength(6);
   });
 });
 

@@ -85,6 +85,18 @@ interface Waiting {
 
 type CommandStatus = "running" | "waiting" | "paused" | "no-model" | "too-few-answers" | "round-limit" | "stopped" | "done";
 
+/** One command on the Commands screen. */
+interface CommandFile {
+  name: string;
+  text: string;
+  /** You have your own file for it. */
+  custom: boolean;
+  /** It ships with the app, so it can be reset and not deleted. */
+  builtin: boolean;
+  /** Why it cannot be used, or "". */
+  refused: string;
+}
+
 /** The step bar of the command in a session. */
 interface CommandView {
   name: string;
@@ -152,6 +164,11 @@ interface TeamApi {
   act(action: TeamAction, role?: string): Promise<void>;
   /** A button of the step bar. */
   command(action: string): Promise<void>;
+  commandFiles(): Promise<CommandFile[]>;
+  /** Saves your command file; returns why it was refused, else "". `fresh` for a new or copied one. */
+  saveCommand(text: string, fresh: boolean): Promise<string>;
+  /** Resets a default or deletes your own; returns why not, else "". */
+  removeCommand(name: string): Promise<string>;
   setModels(role: string, models: ModelChoice[]): Promise<void>;
   chooseSkillsFolder(): Promise<void>;
   onChanged(listener: () => void): void;

@@ -603,8 +603,9 @@ export class CommandRunner {
             : [`Round ${talk.round}. What was said before:`, talk.previous, ending];
         // In a turn-taking discussion the model also hears this round's earlier turns.
         const said = together ? [] : Object.entries(talk.replies).map(([name, text]) => `## ${name}\n${text}`);
-        const full = [this.subject(step), talk.history, ...said, ending].filter(Boolean).join("\n\n");
         const request = [...news, ...said].join("\n\n");
+        // A model with no session yet in round 1 has missed nothing.
+        const full = talk.round === 1 ? request : [this.subject(step), talk.history, ...news.slice(1), ...said].join("\n\n");
         const reply = await this.turn(participant, key(participant), request, full, apart, talk.who.indexOf(participant), talk.round, generation);
         if (reply === undefined) return;
         const verdict = verdictOf(reply) ?? "concerns";
