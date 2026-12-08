@@ -117,7 +117,7 @@ function drawSteps(view: TeamView): void {
   if (!command) return box.replaceChildren();
   const act = (label: string, action: string) => button(label, () => void request(() => team.command(action)));
   const head = element("div", "row");
-  head.append(element("strong", "", `/${command.name}${command.issue ? ` #${command.issue}` : ""}`));
+  head.append(element("strong", "", [`/${command.name}`, command.issue ? `#${command.issue}` : "", command.pr ? `PR #${command.pr}` : ""].filter(Boolean).join(" ")));
   for (const step of command.steps) head.append(element("span", `step ${step.state}`, `${MARKS[step.state]} ${step.label}`));
   const line = element("div", "row");
   const status = command.status.replaceAll("-", " ");

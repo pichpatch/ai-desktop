@@ -101,7 +101,7 @@ async function main() {
   await shot("team-models.png");
 
   await page("const m = document.getElementById('message'); m.value = '/'; m.dispatchEvent(new Event('input'))");
-  await until("document.querySelectorAll('#command-list li').length === 3", "/ lists the commands");
+  await until("document.querySelectorAll('#command-list li').length === 5", "/ lists the commands");
   await shot("team-commands.png");
   await send("/issue an idea");
   await until(`${chat}.includes('did not start')`, "a folder without git is named");

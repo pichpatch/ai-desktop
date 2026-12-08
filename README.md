@@ -5,7 +5,7 @@ A macOS app that drives the official `claude`, `codex`, `opencode` and `agy` CLI
 ## What exists today
 
 - **Team:** projects and sessions, a chat where a message with no `@` goes to `pm`, `@role` messages, agents asking each other, and automatic fallback to a role's next model. Runs use `claude`, `codex` or `opencode` with all permissions, one agent at a time per project folder.
-- **Commands:** `/issue` and `/review-issue`, with a step bar, review by every `issue-reviewer` model, and your own command files in `~/.ai-desktop/commands/`. `/implement`, `/review-pr`, `/brainstorm` and `/pentest` are not built yet. The GitHub commands need a git project with a GitHub remote and a signed-in `gh`.
+- **Commands:** `/issue`, `/review-issue`, `/implement` and `/review-pr`, with a step bar, review by every `issue-reviewer` model, and your own command files in `~/.ai-desktop/commands/`. `/implement` builds on its own branch in a separate checkout, opens a draft PR and marks it ready after the reviews; it never merges. `/brainstorm` and `/pentest` are not built yet. The GitHub commands need a git project with a GitHub remote and a signed-in `gh`.
 - **CLIs:** login status, remaining usage and one terminal, to sign in or use a CLI by hand.
 
 The app keeps its files in `~/.ai-desktop/`. Role files are built from your dev-team skills folder (`~/Documents/code/dev-team/skills` unless you choose another with **Skills folder…**).

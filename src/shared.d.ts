@@ -89,9 +89,10 @@ type CommandStatus = "running" | "waiting" | "paused" | "no-model" | "too-few-an
 interface CommandView {
   name: string;
   issue?: number;
+  pr?: number;
   status: CommandStatus;
   why: string;
-  waits?: "input" | "number" | "owner" | "ask" | "ceiling";
+  waits?: "input" | "number" | "pr" | "owner" | "ask" | "ceiling";
   /** Its role call waits for a model, the run limit or Retry. */
   blocked: boolean;
   steps: { label: string; state: "done" | "current" | "waiting" | "skipped" }[];
