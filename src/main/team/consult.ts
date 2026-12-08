@@ -25,7 +25,13 @@ export type Answer =
  * Asks one model once, trying again after one failure. `running` holds the live runs so that
  * Stop can end them. Side effects: runs the CLI, which uses quota. Test: test/team-command-run.test.ts
  */
-export async function consult(deps: Deps, question: Question, running: Set<Handle>, cancelled: () => boolean): Promise<Answer> {
+export async function consult(
+  deps: Deps,
+  question: Question,
+  running: Set<Handle>,
+  cancelled: () => boolean,
+  started: () => void = () => {},
+): Promise<Answer> {
   const { role, choice } = question;
   const key = choiceKey(choice);
   const tokens: Tokens = {};
@@ -48,6 +54,7 @@ export async function consult(deps: Deps, question: Question, running: Set<Handl
     const prompt = [`You are \`${role}\` in the AI Desktop team, running as the model ${choice.cli} · ${choice.model}.`, intro, question.request]
       .filter(Boolean)
       .join("\n\n");
+    started();
     const handle = deps.run(
       { role, choice, prompt, sessionId: resume, cwd: question.cwd, extraDirs: [deps.skills.dir] },
       (update) => {

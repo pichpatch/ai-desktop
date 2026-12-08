@@ -1,5 +1,5 @@
 // Commands end to end with a fake CLI and a fake GitHub: no real model or gh is used.
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -28,7 +28,14 @@ const agreeable: Behave = (spec) => {
 
 function harness(
   behave: Behave,
-  options: { missing?: string; body?: string; found?: () => number | undefined; noCommit?: boolean; ready?: () => boolean } = {},
+  options: {
+    missing?: string;
+    body?: string;
+    found?: () => number | undefined;
+    find?: () => Promise<undefined> | undefined;
+    noCommit?: boolean;
+    ready?: () => boolean;
+  } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "ai-desktop-run-"));
   dirs.push(root);
@@ -43,7 +50,7 @@ function harness(
     hasCommit: async () => !options.noCommit,
     missing: async () => options.missing ?? "",
     issue: async (_d, number) => ({ number, labels: ["draft"], body: options.body ?? "" }),
-    findIssue: async () => options.found?.(),
+    findIssue: async () => (await options.find?.()) ?? options.found?.(),
     setReady: async (_d, number) => void events.push(`ready ${number}`),
     worktree: async (_d, path) => void events.push(`add ${path.split("-").at(-1)}`),
     removeWorktree: async (_d, path) => void events.push(`remove ${path.split("-").at(-1)}`),
@@ -225,6 +232,44 @@ describe("starting and stopping (AC-07, AC-09, AC-15, SEC-1)", () => {
     await type(h, "review-issue", "#3");
     expect(h.calls.map((c) => c.cwd)).toEqual([h.root, h.root]);
     expect(h.events).toEqual(["ready 3"]);
+  });
+
+  it("starts no role call that was still waiting for gh when you pressed Stop", async () => {
+    let release!: () => void;
+    let held = false;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const h = harness(agreeable, { find: () => (held ? gate.then(() => undefined) : undefined) });
+    held = true;
+    await type(h, "issue", "idea");
+    await press(h, "stop");
+    release();
+    await h.idle();
+    h.engine.send("@qa hello");
+    await h.engine.settled();
+    expect(h.roles()).toEqual(["qa"]);
+    expect(h.view().status).toBe("stopped");
+  });
+
+  it("ignores Close while a command runs, and drops a saved command it could not have written", async () => {
+    const h = harness((spec, nth) => (spec.role === "po" ? "hang" : agreeable(spec, nth)));
+    await type(h, "issue", "idea");
+    await press(h, "close");
+    expect(h.view().status).toBe("running");
+    h.runner.shutdown();
+    h.engine.shutdown();
+    const file = join(h.sessionDir, "command.yaml");
+    writeFileSync(file, readFileSync(file, "utf8").replace(/^worktrees: \[\]$/m, "worktrees: [/etc/not-a-worktree]"));
+    const again = h.start();
+    expect(again.runner.view()).toBeUndefined();
+    expect(again.engine.view().chat.at(-1)!.text).toContain("could not be read");
+  });
+
+  it("reads a draft's ticked parts also when you give its number after the question", async () => {
+    const h = harness(agreeable, { body: "- [x] PO\n" });
+    await type(h, "issue");
+    h.runner.message("#7");
+    await h.idle();
+    expect(h.roles()[0]).toBe("design-lead");
   });
 
   it("IT-11 says what is missing and runs nothing", async () => {
