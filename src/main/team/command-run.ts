@@ -3,12 +3,13 @@
 // Everything needed to go on after a quit is in command.yaml.
 import { appendFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { type Command, type FlatStep, flatten, loadCommands, type RoleStep, type Takes, type When } from "./commands";
+import { type Command, type DiscussStep, type FlatStep, flatten, loadCommands, type RoleStep, type Takes, type When } from "./commands";
 import { consult } from "./consult";
+import { assignedRoles, chosenModels, distinctModels, letter, type Participant, targetOf } from "./discuss";
 import { needsOwner, numberOf, PART_OWNER, PARTS, partsOf, verdictOf, yesOrNo } from "./endings";
 import type { Deps, Engine, Tokens } from "./engine";
 import type { Hub } from "./github";
-import { choiceKey, choiceLabel } from "./roles";
+import { choiceKey, choiceLabel, ROLES } from "./roles";
 import type { Handle } from "./runner";
 
 export const MAX_COMMAND_RUNS = 60;
@@ -43,6 +44,19 @@ interface Review {
   notes: string[];
 }
 
+interface Talk {
+  round: number;
+  who: Participant[];
+  got: Record<string, "accept" | "concerns">;
+  /** Concerns not yet accepted, also of models that went away. */
+  open: Record<string, string>;
+  /** This round's replies, and the ones before it that everyone has seen. */
+  replies: Record<string, string>;
+  previous: string;
+  /** Everything said so far, for a model whose session is gone. */
+  history: string;
+}
+
 interface State {
   run: string;
   name: string;
@@ -52,7 +66,13 @@ interface State {
   /** Why it waits, in the app's own words or the role's `Needs owner:` line. */
   why: string;
   /** What kind of answer a waiting command needs. */
-  waits?: "input" | "number" | "pr" | "owner" | "ask" | "ceiling";
+  waits?: "input" | "number" | "pr" | "owner" | "ask" | "ceiling" | "target" | "participants";
+  /** The pentest target you allowed. */
+  allowed?: string;
+  /** The models you chose for a brainstorm. */
+  participants?: Participant[];
+  rolesAsked?: boolean;
+  talk?: Talk;
   /** What the typed command takes. */
   takes: Takes;
   input: string;
@@ -178,7 +198,7 @@ export class CommandRunner {
     const command = commands.get(name);
     if (!command) return engine.notice(refused.has(name) ? `/${name} is refused: ${refused.get(name)}` : `There is no command /${name}.`);
     if (this.active()) return engine.notice(`/${this.state!.name} is still running. Stop it first.`);
-    const problem = await this.cannotStart(command, commands);
+    const problem = await this.cannotStart(command, commands, input.trim());
     if (problem) return engine.notice(`/${name} did not start. ${problem}`);
     // Two commands may have been typed while the checks ran.
     if (this.active()) return engine.notice(`/${this.state!.name} is still running. Stop it first.`);
@@ -193,7 +213,7 @@ export class CommandRunner {
       why: "",
       input: input.trim(),
       takes: command.takes,
-      issue: number && command.takes === "issue" ? Number(number[1]) : undefined,
+      issue: number && (command.takes === "issue" || command.takes === "topic") ? Number(number[1]) : undefined,
       pr: number && command.takes === "pr" ? Number(number[1]) : undefined,
       gate: command.otherwise
         ? { label: command.requiresLabel!, at: 0, otherwise: flatten(command.otherwise, commands), command: command.otherwise }
@@ -239,18 +259,19 @@ export class CommandRunner {
     return asks[command.takes];
   }
 
-  /** What stops a command from starting: unbuilt steps, git and GitHub, or too few models. Test: test/team-command-run.test.ts */
-  private async cannotStart(command: Command, commands: Map<string, Command>): Promise<string> {
+  /** What stops a command from starting: git and GitHub, or too few models. Test: test/team-command-run.test.ts */
+  private async cannotStart(command: Command, commands: Map<string, Command>, input: string): Promise<string> {
     const { engine, team, hub } = this.deps;
     const steps = flatten(command.name, commands);
     if (command.otherwise) steps.push(...flatten(command.otherwise, commands));
-    if (steps.some((s) => s.kind === "discuss")) return "Discussion steps are not built yet.";
     for (const step of steps) {
-      if (step.kind !== "role" || !step.all) continue;
-      const few = step.roles.find((role) => engine.models(role).length < 2);
+      const all = step.kind === "role" && step.all ? step.roles : step.kind === "discuss" && step.who !== "chosen" ? [step.who] : [];
+      const few = all.find((role) => engine.models(role).length < 2);
       if (few) return `Register at least 2 models for ${few}: it has ${engine.models(few).length}.`;
+      if (step.kind === "discuss" && step.who === "chosen" && this.candidates().length < 2) return "Register at least 2 different models.";
     }
-    if (command.takes === "issue" || command.takes === "pr") return hub.missing(team.project.directory);
+    const aboutIssue = command.takes === "topic" && /^#?\d{1,7}$/.test(input);
+    if (command.takes === "issue" || command.takes === "pr" || aboutIssue) return hub.missing(team.project.directory);
     return "";
   }
 
@@ -285,6 +306,9 @@ export class CommandRunner {
   private async drive(generation: number): Promise<void> {
     const state = this.state!;
     while (this.current(generation) && state.status === "running") {
+      // Before any model runs on a target, it is on this machine or you said yes to it.
+      const next = state.steps[state.at];
+      if (next && (state.takes === "target" || (next.kind === "discuss" && next.who === "cyber-security")) && !this.targetAllowed()) return;
       if (state.gate && state.at === state.gate.at) {
         if (!(await this.gate()) || !this.current(generation)) return;
         continue;
@@ -305,7 +329,13 @@ export class CommandRunner {
         continue;
       }
       if (step.kind === "ask") return this.wait("ask", step.question);
-      if (step.kind !== "role") return this.end("stopped", "This kind of step is not built yet.");
+      if (step.kind === "discuss") {
+        this.log("step.start", { role: step.who });
+        if (!(await this.discuss(step, generation)) || !this.current(generation)) return;
+        this.log("step.end", { role: step.who });
+        this.advance();
+        continue;
+      }
       if (step.command === "review-issue" && !state.issue) return this.wait("number", "Which Issue? Reply with its #number.");
       this.log("step.start", { role: step.roles.join(", ") });
       const passed = step.review ? await this.review(step, generation) : await this.work(step, generation);
@@ -437,6 +467,141 @@ export class CommandRunner {
     this.end("done", "");
   }
 
+  /** Whether the target is local or you typed a yes naming it; else the command waits (SEC-3). Test: test/team-discuss.test.ts */
+  private targetAllowed(): boolean {
+    const state = this.state!;
+    const found = targetOf(state.input);
+    if (!found) {
+      state.input = "";
+      this.wait("input", "Name one target: a host or URL, with no spaces.");
+      return false;
+    }
+    if (found.local || state.allowed === found.target) return true;
+    this.wait("target", `${found.target} is not on this machine. To test it, type: yes ${found.target}`);
+    return false;
+  }
+
+  /** Every model registered to any role, once. */
+  private candidates(): ModelChoice[] {
+    return distinctModels(ROLES.map((role) => this.deps.engine.models(role)));
+  }
+
+  /** Who takes part: all models of the step's role, or the ones you choose. Undefined when it waits. Test: test/team-discuss.test.ts */
+  private async participants(step: DiscussStep, generation: number): Promise<Participant[] | undefined> {
+    const state = this.state!;
+    if (step.who !== "chosen") return this.deps.engine.models(step.who).map((choice) => ({ role: step.who, choice }));
+    if (!state.participants) {
+      const list = this.candidates().map((choice, i) => `${letter(i)}) ${choiceLabel(choice)}`);
+      const how = "Reply with at least 2 letters, each with a role if you like, such as: a c:tech-lead";
+      this.wait("participants", `Who takes part?\n${list.join("\n")}\n${how}`);
+      return undefined;
+    }
+    if (state.issue && !state.rolesAsked) {
+      const list = state.participants.map((p, i) => `${letter(i)}) ${choiceLabel(p.choice)}`);
+      const task = `Read the Issue. Give each participant a role that helps discuss it, one line each, like \`a: tech-lead\`.`;
+      const reply = await this.ask("pm", [this.context(), task, list.join("\n")].join("\n\n"), generation);
+      if (reply === undefined) return undefined;
+      state.participants = assignedRoles(reply, state.participants);
+      state.rolesAsked = true;
+      const named = state.participants.map((p) => `${choiceLabel(p.choice)}${p.role ? ` as ${p.role}` : ""}`);
+      this.deps.engine.notice(`Taking part: ${named.join(", ")}.`);
+      this.save();
+    }
+    return state.participants;
+  }
+
+  /** The topic or target every participant starts from. */
+  private subject(step: DiscussStep): string {
+    const state = this.state!;
+    const lines = [`Command /${state.name}. Your task: ${step.do}.`];
+    if (state.issue) lines.push(`The topic is Issue #${state.issue} of this project's GitHub repository; read it.`);
+    else if (state.allowed || state.takes === "target") {
+      lines.push(
+        `The target is ${state.input}. Test only this target.`,
+        "Undo every change you make to it, and list each change with how you undid it.",
+      );
+    } else lines.push(`The topic: ${state.input}`);
+    return lines.join("\n");
+  }
+
+  /** Rounds until every model accepts, or the round limit; pm sums up each one. Test: test/team-discuss.test.ts */
+  private async discuss(step: DiscussStep, generation: number): Promise<boolean> {
+    const state = this.state!;
+    if (!state.talk) {
+      const who = await this.participants(step, generation);
+      if (!who) return false;
+      state.talk = { round: 1, who, got: {}, open: {}, replies: {}, previous: "", history: "" };
+      this.save();
+    }
+    const talk = state.talk;
+    const key = (p: Participant) => `${p.role ?? ""} ${choiceKey(p.choice)}`;
+    const ending =
+      "End with `Verdict: accept` when you agree with where the discussion stands and have nothing to add, else `Verdict: concerns`.";
+    for (;;) {
+      if (state.status !== "running") return false;
+      const apart = await this.deps.hub.hasCommit(this.deps.team.project.directory);
+      // A pentest takes turns; a brainstorm's models speak at the same time.
+      const together = apart && step.who === "chosen";
+      const turn = async (participant: Participant) => {
+        const news =
+          talk.round === 1
+            ? [this.subject(step), "This is round 1: give your view and end with `Verdict: concerns`, as you have not seen the others."]
+            : [`Round ${talk.round}. What was said before:`, talk.previous, ending];
+        // In a turn-taking discussion the model also hears this round's earlier turns.
+        const said = together ? [] : Object.entries(talk.replies).map(([name, text]) => `## ${name}\n${text}`);
+        const full = [this.subject(step), talk.history, ...said, ending].filter(Boolean).join("\n\n");
+        const request = [...news, ...said].join("\n\n");
+        const reply = await this.turn(participant, key(participant), request, full, apart, talk.who.indexOf(participant), talk.round, generation);
+        if (reply === undefined) return;
+        const verdict = verdictOf(reply) ?? "concerns";
+        talk.got[key(participant)] = verdict;
+        talk.replies[`${participant.role ?? "participant"} (${choiceLabel(participant.choice)})`] = reply.slice(0, 8000);
+        if (verdict === "accept") delete talk.open[key(participant)];
+        else talk.open[key(participant)] = reply.slice(0, 8000);
+        this.save();
+      };
+      const pending = talk.who.filter((p) => !talk.got[key(p)]);
+      if (together) await Promise.all(pending.map(turn));
+      else {
+        for (const participant of pending) {
+          if (state.status !== "running") return false;
+          await turn(participant);
+        }
+      }
+      if (!this.current(generation) || state.status !== "running") return false;
+
+      const answered = Object.keys(talk.got).length;
+      if (answered < 2) {
+        state.status = "too-few-answers";
+        state.why = `Only ${answered} of ${talk.who.length} models answered; a discussion needs 2.`;
+        this.halt("too few answers");
+        return false;
+      }
+      const agreed = !Object.keys(talk.open).length;
+      const last = agreed || talk.round >= step.rounds;
+      const said = Object.entries(talk.replies).map(([name, text]) => `## ${name}\n${text}`);
+      const task = last
+        ? `Round ${talk.round} was the last. Report to the owner what is agreed and what is not.`
+        : `Sum up round ${talk.round} shortly for the participants: what is agreed and what is open.`;
+      const summary = await this.ask("pm", [this.context(), task, ...said].join("\n\n"), generation);
+      if (summary === undefined) return false;
+      this.log("round.end", { round: talk.round, reason: agreed ? "accept" : "concerns" });
+      if (agreed) return true;
+      if (talk.round >= step.rounds) {
+        state.status = "round-limit";
+        state.why = `Not agreed after ${talk.round} rounds. You decide.`;
+        this.halt("round limit");
+        return false;
+      }
+      talk.previous = [...said, `## pm's summary\n${summary}`].join("\n\n");
+      talk.history = `${talk.history}\n\n# Round ${talk.round}\n${talk.previous}`.slice(-40_000);
+      talk.round++;
+      talk.got = {};
+      talk.replies = {};
+      this.save();
+    }
+  }
+
   /** Moves to the next step. Side effect: writes the state. */
   private advance(): void {
     const state = this.state!;
@@ -444,6 +609,7 @@ export class CommandRunner {
     state.sub = 0;
     state.msg = undefined;
     state.review = undefined;
+    state.talk = undefined;
     state.note = undefined;
     this.save();
   }
@@ -723,7 +889,7 @@ export class CommandRunner {
     return [`${this.context(model)}\nYour task: ${step.do}. Do not change it yourself.`, answers, ending].filter(Boolean).join("\n\n");
   }
 
-  /** One model's verdict in its own checkout; an unreadable one is asked for once. Test: test/team-command-run.test.ts */
+  /** One model's verdict on a review, in its own checkout. Test: test/team-command-run.test.ts */
   private async reviewByModel(
     step: FlatStep & RoleStep,
     review: Review,
@@ -731,44 +897,68 @@ export class CommandRunner {
     apart: boolean,
     generation: number,
   ): Promise<void> {
+    const key = this.key(reviewer);
+    const full = this.reviewRequest(step, review, false, true);
+    const request = this.reviewRequest(step, review, !!this.state!.sessions[key], true);
+    const participant = { role: reviewer.role, choice: reviewer.choice! };
+    const index = review.who.indexOf(reviewer);
+    const reply = await this.turn(participant, key, request, full, apart, index, review.round, generation, review.head);
+    if (reply !== undefined) this.record(review, key, verdictOf(reply) ?? "concerns", reply);
+  }
+
+  /**
+   * One model's reply in its own session and checkout; a missing verdict is asked for once.
+   * Undefined when it is not available or the command moved on. Test: test/team-command-run.test.ts
+   */
+  private async turn(
+    participant: Participant,
+    key: string,
+    request: string,
+    full: string,
+    apart: boolean,
+    index: number,
+    round: number,
+    generation: number,
+    head?: string,
+  ): Promise<string | undefined> {
     const state = this.state!;
     const { team, hub, engine } = this.deps;
-    const choice = reviewer.choice!;
-    const key = this.key(reviewer);
-    const own = join(team.sessionDir, "worktrees", `${state.run}-${review.who.indexOf(reviewer) + 1}`);
+    const { choice, role } = participant;
+    const own = join(team.sessionDir, "worktrees", `${state.run}-${index + 1}`);
     const path = apart ? own : team.project.directory;
     if (apart) {
       if (!state.worktrees.includes(path)) state.worktrees.push(path);
       this.save();
-      await hub.worktree(team.project.directory, path, review.head);
+      await hub.worktree(team.project.directory, path, head);
     }
-    const full = this.reviewRequest(step, review, false, true);
-    let request = this.reviewRequest(step, review, !!state.sessions[key], true);
+    let asking = request;
+    let said: string | undefined;
     for (let asked = 0; asked < 2; asked++) {
-      if (!this.mayStart()) return;
+      if (!this.mayStart()) return said;
       state.runs++;
       const sessionId = state.sessions[key];
-      const question = { role: reviewer.role, choice, sessionId, request, full, cwd: path };
+      const question = { role, choice, sessionId, request: asking, full, cwd: path };
       const run = () => consult(team, question, this.running, () => !this.current(generation));
       // In the project folder itself it waits its turn like any other agent.
       const answer = apart ? await run() : await team.lock(path, run);
-      if (!this.current(generation) || "stopped" in answer) return;
+      if (!this.current(generation) || "stopped" in answer) return undefined;
       this.count(choice, "reply" in answer ? answer.sessionId : sessionId, answer.tokens);
       const label = choiceLabel(choice);
       if ("unavailable" in answer) {
         if (!state.unavailable.includes(label)) state.unavailable.push(label);
-        this.log("model.unavailable", { role: reviewer.role, model: label, round: review.round, reason: answer.unavailable.split(":")[0] });
+        this.log("model.unavailable", { role, model: label, round, reason: answer.unavailable.split(":")[0] });
         engine.notice(`${label} is not available (${answer.unavailable}).`);
-        return this.save();
+        this.save();
+        return undefined;
       }
       state.unavailable = state.unavailable.filter((u) => u !== label);
       if (answer.sessionId) state.sessions[key] = answer.sessionId;
-      engine.say(reviewer.role, answer.reply, choice);
-      const verdict = verdictOf(answer.reply);
-      if (verdict) return this.record(review, key, verdict, answer.reply);
-      if (asked) return this.record(review, key, "concerns", answer.reply);
-      request = answer.sessionId ? "End your reply with exactly `Verdict: accept` or `Verdict: concerns`." : request;
+      engine.say(role ?? "participant", answer.reply, choice);
+      said = said ? `${said}\n${answer.reply}` : answer.reply;
+      if (verdictOf(answer.reply)) return said;
+      if (answer.sessionId) asking = "End your reply with exactly `Verdict: accept` or `Verdict: concerns`.";
     }
+    return said;
   }
 
   /** One role's verdict through the queue, on its first available model. Test: test/team-command-run.test.ts */
@@ -874,8 +1064,28 @@ export class CommandRunner {
   message(text: string): boolean {
     const state = this.state;
     const waits = state?.status === "waiting" && !text.startsWith("@") ? state.waits : undefined;
-    if (!state || (waits !== "input" && waits !== "number" && waits !== "pr" && waits !== "owner")) return false;
+    const typed = ["input", "number", "pr", "owner", "target", "participants"];
+    if (!state || !waits || !typed.includes(waits)) return false;
     this.deps.engine.owner(text);
+    if (waits === "target") {
+      // Only these words, naming this target, allow it.
+      if (text.trim().replace(/^yes\s+/i, "yes ") !== `yes ${state.input}`) {
+        this.deps.engine.notice(`To test it, type: yes ${state.input}. Or Stop.`);
+        return true;
+      }
+      state.allowed = state.input;
+      this.resume();
+      return true;
+    }
+    if (waits === "participants") {
+      const chosen = chosenModels(text, this.candidates());
+      if (typeof chosen === "string") this.deps.engine.notice(`${chosen} Reply again, or Stop.`);
+      else {
+        state.participants = chosen;
+        this.resume();
+      }
+      return true;
+    }
     const number = /^#?(\d{1,7})$/.exec(text.trim());
     if (waits === "owner") state.note = text;
     else if (number && (waits === "pr" || (waits === "input" && state.takes === "pr"))) state.pr = Number(number[1]);
@@ -937,6 +1147,19 @@ export class CommandRunner {
       if (state.waits === "ceiling") state.runs = 0;
       return this.resume();
     }
+    if (action === "try-again" && state.status === "too-few-answers" && step?.kind === "discuss" && state.talk) {
+      team.availability.clear(state.talk.who.map((p) => choiceKey(p.choice)));
+      // The owner may have changed the role's models.
+      if (step.who !== "chosen") state.talk.who = engine.models(step.who).map((choice) => ({ role: step.who, choice }));
+      state.unavailable = [];
+      return this.resume();
+    }
+    if (action === "choose-again" && state.status === "too-few-answers" && step?.kind === "discuss" && step.who === "chosen") {
+      state.participants = state.talk = undefined;
+      state.rolesAsked = false;
+      state.sessions = {};
+      return this.resume();
+    }
     if (action === "try-again" && state.status === "too-few-answers" && step?.kind === "role" && state.review) {
       for (const role of step.roles) team.availability.clear(engine.models(role).map(choiceKey));
       // The owner may have changed the models.
@@ -946,9 +1169,9 @@ export class CommandRunner {
       state.unavailable = [];
       return this.resume();
     }
-    if (action === "pass" && state.status === "round-limit" && step?.kind === "role") {
-      engine.notice("You passed the review.");
-      await this.passed(step);
+    if (action === "pass" && state.status === "round-limit" && (step?.kind === "role" || step?.kind === "discuss")) {
+      engine.notice(step.kind === "role" ? "You passed the review." : "You closed the discussion.");
+      if (step.kind === "role") await this.passed(step);
       this.advance();
       return this.resume();
     }
@@ -993,13 +1216,18 @@ export class CommandRunner {
       waits: state.waits,
       blocked,
       steps,
-      round: state.review && step?.kind === "role" ? `round ${state.review.round} of ${step.rounds}` : "",
+      round:
+        state.review && step?.kind === "role"
+          ? `round ${state.review.round} of ${step.rounds}`
+          : state.talk && step?.kind === "discuss"
+            ? `round ${state.talk.round} of ${step.rounds}`
+            : "",
       unavailable: state.unavailable,
       tokens: plan || api ? parts.join(" · ") : unknown ? "tokens unknown" : "0 tokens",
       options,
       answers: Object.entries(state.answers).map(([key, yes]) => ({ key, yes: !!yes })),
       msg: state.msg,
-      role: step?.kind === "role" ? step.roles[0] : undefined,
+      role: step?.kind === "role" ? step.roles[0] : step?.kind === "discuss" && step.who !== "chosen" ? step.who : undefined,
     };
   }
 

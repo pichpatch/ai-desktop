@@ -7,7 +7,8 @@ import type { Handle } from "./runner";
 const RETRY_AFTER_MS = 15 * 60_000;
 
 export interface Question {
-  role: string;
+  /** None for a brainstorm participant without a role. */
+  role?: string;
   choice: ModelChoice;
   /** The model's own session in this command; a new one gets the role file and the project. */
   sessionId?: string;
@@ -43,16 +44,17 @@ export async function consult(deps: Deps, question: Question, running: Set<Handl
     const intro = resume
       ? ""
       : [
-          deps.skills.roleFile(role),
+          role ? deps.skills.roleFile(role) : "",
           `## Project\n${deps.project.name}, in ${question.cwd}\n${deps.project.brief}`.trim(),
           "You work in your own checkout. Do not edit files, commit or push.",
-        ].join("\n\n");
+        ].filter(Boolean).join("\n\n");
     const task = resume ? question.request : (question.full ?? question.request);
-    const prompt = [`You are \`${role}\` in the AI Desktop team, running as the model ${choice.cli} · ${choice.model}.`, intro, task]
+    const who = role ? `\`${role}\` in the AI Desktop team` : "a participant in the AI Desktop team's discussion";
+    const prompt = [`You are ${who}, running as the model ${choice.cli} · ${choice.model}.`, intro, task]
       .filter(Boolean)
       .join("\n\n");
     const handle = deps.run(
-      { role, choice, prompt, sessionId: resume, cwd: question.cwd, extraDirs: [deps.skills.dir] },
+      { role: role ?? "participant", choice, prompt, sessionId: resume, cwd: question.cwd, extraDirs: [deps.skills.dir] },
       (update) => {
         if ("session" in update) session = update.session;
         if ("tokens" in update) Object.assign(tokens, { count: (update.total ? 0 : tokens.count ?? 0) + update.tokens, total: update.total });

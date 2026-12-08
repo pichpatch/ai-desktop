@@ -14,7 +14,7 @@ describe("command files (AC-10, IT-06)", () => {
   it("reads the defaults, with review-issue's steps inside issue", () => {
     const { commands, refused } = loadCommands(temp());
     expect([...refused]).toEqual([]);
-    expect([...commands.keys()]).toEqual(["issue", "review-issue", "implement", "review-pr"]);
+    expect([...commands.keys()]).toEqual(["issue", "review-issue", "implement", "review-pr", "brainstorm", "pentest"]);
     expect(flatten("implement", commands).map((s) => (s.kind === "role" ? s.roles[0] : s.kind))).toEqual([
       "design", "dev", "qa", "code-reviewer", "tech-lead", "cyber-security", "design-tester", "code-reviewer",
     ]);
@@ -23,7 +23,7 @@ describe("command files (AC-10, IT-06)", () => {
       "po", "design-lead", "design-tester", "tech-lead", "cyber-security", "qa-lead", "ask", "issue-reviewer",
     ]);
     expect(steps.at(-1)).toMatchObject({ command: "review-issue", all: true, review: true, fixer: "owner-of-part", rounds: 3 });
-    expect(Object.keys(DEFAULTS)).toEqual(["issue", "review-issue", "implement", "review-pr"]);
+    expect(Object.keys(DEFAULTS)).toEqual(["issue", "review-issue", "implement", "review-pr", "brainstorm", "pentest"]);
   });
 
   it.each([
@@ -49,7 +49,7 @@ describe("command files (AC-10, IT-06)", () => {
     writeFileSync(join(folder, "b.yaml"), file("  - {run: a}", "b"));
     writeFileSync(join(folder, "gone.yaml"), file("  - {run: nothing}", "gone"));
     const { commands, refused } = loadCommands(folder);
-    expect([...commands.keys()]).toEqual(["issue", "review-issue", "implement", "review-pr"]);
+    expect([...commands.keys()]).toEqual(["issue", "review-issue", "implement", "review-pr", "brainstorm", "pentest"]);
     expect(refused.get("a")).toMatch(/^line 4: /);
     expect(refused.get("gone")).toContain('there is no command "nothing"');
 
@@ -68,7 +68,7 @@ describe("command files (AC-10, IT-06)", () => {
     const { commands, refused } = loadCommands(folder);
     expect(commands.has("review-issue")).toBe(false);
     // issue runs review-issue and implement switches to issue, so neither can be used.
-    expect([...commands.keys()]).toEqual(["review-pr"]);
+    expect([...commands.keys()]).toEqual(["review-pr", "brainstorm", "pentest"]);
     expect(refused.size).toBe(3);
   });
 });

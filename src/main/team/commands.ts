@@ -109,6 +109,18 @@ steps:
   - {role: cyber-security, when: sensitive, review: true, fixer: dev, do: check security}
   - {role: design-tester, when: frontend, review: true, fixer: dev, do: "check the screens, component consistency and cosmetics"}
 `,
+  brainstorm: `name: brainstorm
+about: Several models discuss a topic until they agree
+takes: topic
+steps:
+  - {discuss: chosen, do: discuss the topic}
+`,
+  pentest: `name: pentest
+about: Every security model tests and discusses
+takes: target
+steps:
+  - {discuss: cyber-security, do: test the target and discuss the findings}
+`,
 };
 
 /** A refused command file; the message starts with the line. */

@@ -131,7 +131,8 @@ function drawSteps(view: TeamView): void {
   if (command.status === "waiting" && (command.waits === "ceiling" || command.waits === "owner")) line.append(act("Continue", "continue"));
   command.options.forEach((label, i) => line.append(act(label, `option:${i}`)));
   if (command.status === "too-few-answers") {
-    line.append(act("Try again", "try-again"), button("Change models", () => edit(command.role!)));
+    const change = command.role ? button("Change models", () => edit(command.role!)) : act("Change models", "choose-again");
+    line.append(act("Try again", "try-again"), change);
   }
   if (command.status === "round-limit") line.append(act("Pass it", "pass"));
   line.append(ENDED.includes(command.status) ? act("Close", "close") : act("Stop", "stop"));

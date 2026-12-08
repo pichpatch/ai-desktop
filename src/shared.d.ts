@@ -92,7 +92,7 @@ interface CommandView {
   pr?: number;
   status: CommandStatus;
   why: string;
-  waits?: "input" | "number" | "pr" | "owner" | "ask" | "ceiling";
+  waits?: "input" | "number" | "pr" | "owner" | "ask" | "ceiling" | "target" | "participants";
   /** Its role call waits for a model, the run limit or Retry. */
   blocked: boolean;
   steps: { label: string; state: "done" | "current" | "waiting" | "skipped" }[];
