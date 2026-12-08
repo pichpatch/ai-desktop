@@ -1,4 +1,5 @@
 // Usage parsing and the line reader, with stand-in programs.
+import { execFileSync } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -75,10 +76,18 @@ describe("usage", () => {
     expect(await read).toEqual([]);
   });
 
+  it("leaves nothing running after an answer", async () => {
+    const pick = () => [usageWindow("x", 1)];
+    for (let i = 0; i < 20; i++) await readLines("/bin/sh", ["-c", "echo 1; /bin/sleep 7.31"], {}, "", pick);
+    await new Promise((done) => setTimeout(done, 500));
+    // pgrep exits with 1 when nothing matches.
+    expect(() => execFileSync("/usr/bin/pgrep", ["-f", "^/bin/sleep 7[.]31"])).toThrow();
+  });
+
   it("shares one Claude read between two asks and keeps the result", async () => {
     const binary = join(dir, "claude");
     const event = { type: "rate_limit_event", rate_limit_info: { unifiedWindows: { five_hour: { utilization: 0.5 } } } };
-    writeFileSync(binary, `#!/bin/sh\necho run >> '${dir}/runs'\necho '${JSON.stringify(event)}'\n`);
+    writeFileSync(binary, `#!/bin/sh\necho '${JSON.stringify(event)}'\n`);
     chmodSync(binary, 0o755);
     const [first, second] = [claudeUsage(binary, {}), claudeUsage(binary, {})];
     expect(second).toBe(first);

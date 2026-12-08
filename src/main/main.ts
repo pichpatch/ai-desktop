@@ -60,6 +60,8 @@ function createWindow(): void {
 function register(): void {
   ipcMain.handle("status", (event) => {
     check(event);
+    // A check started now would start programs that nothing ends.
+    if (quitting) throw new Error("The app is quitting");
     return allStatuses();
   });
   ipcMain.handle("claude-usage", (event) => {
@@ -117,10 +119,11 @@ void app.whenReady().then(() => {
 
 // Wait for the CLIs to end before quitting, so that none is left running.
 app.on("before-quit", (event) => {
-  stopUsage();
-  if (quitting || !hasTerminal()) return;
-  event.preventDefault();
+  const again = quitting;
   quitting = true;
+  stopUsage();
+  if (again || !hasTerminal()) return;
+  event.preventDefault();
   void stopAllTerminals().finally(() => app.quit());
 });
 app.on("window-all-closed", () => {

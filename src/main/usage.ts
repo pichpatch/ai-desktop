@@ -78,6 +78,8 @@ export function readLines(
     };
     const timer = setTimeout(() => done([]), timeout);
     child.on("error", () => done([]));
+    // Once more when the program is gone: the first kill can miss what it was just starting.
+    child.on("exit", () => kill(child));
     child.on("close", () => done([]));
     child.stdin.on("error", () => {});
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
@@ -137,11 +139,12 @@ let claudeReading: Promise<CliUsage> | undefined;
  * kept in memory only. Test: test/usage.test.ts
  */
 export function claudeUsage(binary: string, env: NodeJS.ProcessEnv): Promise<CliUsage> {
-  claudeReading ??= readLines(binary, CLAUDE_ARGS, env, "", claudeWindows, 90_000).then((windows) => {
-    const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    claudeLast = { windows, note: windows.length ? `Read at ${time}` : "Could not read usage" };
-    claudeReading = undefined;
-    return claudeLast;
-  });
+  claudeReading ??= readLines(binary, CLAUDE_ARGS, env, "", claudeWindows, 90_000)
+    .then((windows) => {
+      const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      claudeLast = { windows, note: windows.length ? `Read at ${time}` : "Could not read usage" };
+      return claudeLast;
+    })
+    .finally(() => (claudeReading = undefined));
   return claudeReading;
 }
