@@ -1,10 +1,9 @@
 // The role engine with a fake CLI runner. No real model, CLI or GitHub is used.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { parse } from "yaml";
-import { readFileSync } from "node:fs";
+import { parse, stringify } from "yaml";
 import type { RunSpec, Update } from "../src/main/team/adapters";
 import { Availability, Engine, type Deps } from "../src/main/team/engine";
 import type { RunResult, StopWhy } from "../src/main/team/runner";
@@ -298,5 +297,110 @@ describe("model lists (AC-03, AC-27)", () => {
     await h.engine.settled();
     expect(h.engine.view().chat.at(-1)!.api).toBe(true);
     expect(h.engine.view().roles.find((r) => r.name === "dev")!.models[0].api).toBe(true);
+  });
+});
+
+describe("review findings on PR #10", () => {
+  it("gives a queued call that never started no other task's record after a restart", async () => {
+    const h = harness(() => ({ updates: [{ command: "old command" }], reply: "ok", sessionId: "s" }));
+    h.engine.send("@dev task one");
+    await h.engine.settled();
+    const queued = { id: 50, msg: 49, role: "dev", from: "you", request: "task two", level: 1 };
+    writeFileSync(join(h.deps.sessionDir, "queue.yaml"), stringify({ next: 51, jobs: [queued], counts: {} }));
+    const again = new Engine(h.deps);
+    again.retry();
+    await again.settled();
+    expect(h.calls.at(-1)!.prompt).toContain("task two");
+    expect(h.calls.at(-1)!.prompt).not.toContain("Unfinished work");
+    expect(h.calls.at(-1)!.prompt).not.toContain("old command");
+  });
+
+  it("does not resume the session of a call that a quit cut off", async () => {
+    let restarted = false;
+    const h = harness(() => (restarted ? say("ok") : { updates: [{ session: "cut" }], stopped: "quit" }));
+    h.engine.send("@dev go");
+    await h.engine.settled();
+    restarted = true;
+    const again = new Engine(h.deps);
+    again.retry();
+    await again.settled();
+    expect(h.calls[1].sessionId).toBeUndefined();
+    expect(h.calls[1].prompt).toContain("Unfinished work");
+  });
+
+  it("Stop drops the request the bar shows, not one waiting for the folder", async () => {
+    let free!: () => void;
+    const busy = new Promise<void>((resolve) => (free = resolve));
+    const h = harness(() => say("ok"));
+    h.signedOut.add("claude").add("codex");
+    h.engine.send("@tech-lead first");
+    await h.engine.settled();
+    const held = new Engine({ ...h.deps, lock: async (_dir, run) => (await busy, run()) });
+    h.signedOut.clear();
+    held.send("@qa second");
+    held.stop();
+    expect(held.view().waiting).toBeUndefined();
+    free();
+    await held.settled();
+    expect(h.roles()).toEqual(["qa"]);
+  });
+
+  it("asks for the project folder instead of blaming the models", async () => {
+    const h = harness(() => say("ok"));
+    const gone = new Engine({ ...h.deps, project: { ...h.deps.project, directory: "/nowhere/at/all" } });
+    gone.send("@dev go");
+    await gone.settled();
+    expect(h.calls).toHaveLength(0);
+    expect(gone.view().waiting).toMatchObject({ kind: "problem", text: expect.stringContaining("/nowhere/at/all") });
+    expect(gone.view().roles.find((r) => r.name === "dev")!.models.every((m) => !m.until)).toBe(true);
+  });
+
+  it("ignores a saved session id or queued call that is not well formed", async () => {
+    const h = harness(() => say("ok"));
+    const file = join(h.deps.sessionDir, "config.yaml");
+    writeFileSync(file, stringify({ sessions: { dev: { key: "claude:claude-sonnet-5-5", id: "--config=x", seen: 0 } } }));
+    const bad = { id: 1, msg: 1, role: "../x", from: "you", request: "r", level: 1 };
+    const jobs = [bad, { ...bad, id: 2, msg: 2, role: "dev", from: "nobody" }];
+    writeFileSync(join(h.deps.sessionDir, "queue.yaml"), stringify({ next: 3, jobs, counts: {} }));
+    const again = new Engine(h.deps);
+    expect(again.view()).toMatchObject({ waiting: undefined, queued: 0 });
+    again.send("@dev go");
+    await again.settled();
+    expect(h.calls[0].sessionId).toBeUndefined();
+  });
+
+  it("never runs a devops call after a restart without its own Retry", async () => {
+    const h = harness(() => say("ok"));
+    const jobs = [
+      { id: 1, msg: 1, role: "dev", from: "you", request: "r", level: 1 },
+      { id: 2, msg: 2, role: "devops", from: "you", request: "deploy", level: 1 },
+    ];
+    writeFileSync(join(h.deps.sessionDir, "queue.yaml"), stringify({ next: 3, jobs, counts: {} }));
+    const again = new Engine(h.deps);
+    again.retry();
+    await again.settled();
+    expect(h.roles()).toEqual(["dev"]);
+    expect(again.view().waiting).toMatchObject({ role: "devops" });
+  });
+
+  it("sends a resumed role what you wrote while it was running", async () => {
+    let first = true;
+    let engine!: Engine;
+    const h = harness(() => {
+      if (first) {
+        first = false;
+        engine.send("@qa also check the login page");
+      }
+      return say("my own reply");
+    });
+    engine = h.engine;
+    engine.send("@dev go");
+    await engine.settled();
+    engine.send("@dev more");
+    await engine.settled();
+    const resumed = h.calls.at(-1)!;
+    expect(resumed.sessionId).toBe("s");
+    expect(resumed.prompt).toContain("also check the login page");
+    expect(resumed.prompt).not.toContain("[dev] my own reply");
   });
 });

@@ -1,5 +1,5 @@
 // Project files, role files and the process runner, all in temporary folders.
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -143,6 +143,24 @@ describe("runner", () => {
   it("takes opencode's last text when it ends well", async () => {
     const binary = standIn("opencode", `${line({ type: "text", sessionID: "o", part: { text: "answer" } })}`);
     expect(await runCli(binary, spec("opencode"), env, () => {}).result).toEqual({ reply: "answer", sessionId: "o" });
+  });
+
+  it("kills what ignores the polite signal once the run has stopped", async () => {
+    const pidFile = join(root, "stubborn.pid");
+    const binary = standIn("stubborn", `sh -c 'trap "" TERM; sleep 30' >/dev/null 2>&1 & echo $! > ${pidFile}; wait`);
+    const handle = runCli(binary, spec("codex"), env, () => {});
+    await expect.poll(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").trim()).toBeTruthy();
+    handle.stop("stop");
+    await handle.result;
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    const alive = () => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+    await expect.poll(alive).toBe(false);
   });
 
   it("stops a run and everything it started, also on quit", async () => {

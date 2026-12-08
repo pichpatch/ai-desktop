@@ -1,6 +1,5 @@
 // Joins the team engine to this Mac: the real CLIs, git, the skills folder and the app folder.
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { findCli, type Verdict } from "../clis";
 import { childEnv, findBinary, searchPath } from "../env";
@@ -61,7 +60,7 @@ export class TeamApp {
     return join(this.store.root, "skills");
   }
 
-  /** Writes the role files again; returns why it cannot, or "". Side effect: writes skills/. */
+  /** Writes the role files again; returns why it cannot, or "". Side effect: writes skills/. Checked by: pnpm smoke:team. */
   private buildRoles(): string {
     try {
       buildSkills(this.store.skillsFolder(), this.skillsDir);
@@ -71,7 +70,7 @@ export class TeamApp {
     }
   }
 
-  /** Whether a CLI can run now. Side effect: runs its status command. */
+  /** Whether a CLI can run now. Side effect: runs its status command. Checked by: pnpm smoke:team. */
   private async ready(cli: AgentCli): Promise<{ ok: boolean; why: string }> {
     this.path = await searchPath();
     let binary = findBinary(cli, this.path);
@@ -103,7 +102,6 @@ export class TeamApp {
       skills: {
         dir: this.skillsDir,
         roleFile: (role) => {
-          if (!existsSync(found.directory)) throw new Error(`The project folder ${found.directory} is not there`);
           this.skillsError = this.buildRoles();
           if (this.skillsError) throw new Error(this.skillsError);
           return this.store.readText(join(this.skillsDir, `${role}.md`));
@@ -127,7 +125,7 @@ export class TeamApp {
     return this.engine(this.opened.project, this.opened.session);
   }
 
-  /** Reads the login states once, so `[api]` labels are right before a run. Side effect: runs status commands. */
+  /** Reads the login states once, so `[api]` labels are right before a run. Side effect: runs status commands. Checked by: pnpm smoke:team. */
   async checkAccounts(): Promise<void> {
     await Promise.all((["claude", "codex", "opencode"] as const).map((cli) => this.ready(cli)));
     this.changed();
@@ -139,7 +137,7 @@ export class TeamApp {
     return { projects: this.store.projects(), skillsFolder: this.store.skillsFolder(), skillsError: this.skillsError, open };
   }
 
-  /** The folder chosen in the dialog; only this one can become a project. */
+  /** The folder chosen in the dialog; only this one can become a project. Checked by: pnpm smoke:team. */
   pickFolder(folder: string): string {
     this.picked = folder;
     return folder;
@@ -193,7 +191,7 @@ export class TeamApp {
     this.changed();
   }
 
-  /** Ends every run, keeping each as interrupted. Side effect: kills the CLIs. */
+  /** Ends every run, keeping each as interrupted. Side effect: kills the CLIs. Test: test/team-files.test.ts (stopAllRuns) */
   shutdown(): void {
     for (const engine of this.engines.values()) engine.shutdown();
     stopAllRuns();
