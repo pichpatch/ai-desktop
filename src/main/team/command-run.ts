@@ -84,6 +84,8 @@ interface State {
   work?: { path: string; branch: string; own: boolean };
   /** The commit the last PR review round saw. */
   head?: string;
+  /** The commit code-reviewer last accepted, or you passed: only that one is marked ready. */
+  accepted?: string;
   /** The leads' concerns changed code. */
   changed: boolean;
   codeReviewed: boolean;
@@ -141,6 +143,9 @@ function sound(state: State, folder: string): boolean {
     // The app removes the checkouts listed here, so only its own count.
     state.worktrees.every((w) => typeof w === "string" && w.startsWith(join(folder, "worktrees", `${state.run}-`)) && !w.includes("..")) &&
     (!state.work || (state.work.path === join(folder, "worktrees", `${state.run}-work`) && typeof state.work.branch === "string")) &&
+    // A branch the app made always starts like this; agents push to the one named here.
+    (!state.work?.own || state.work.branch.startsWith("ai-desktop/")) &&
+    (!state.gate || (Number.isInteger(state.gate.at) && state.gate.at <= state.steps.length)) &&
     (!state.gate || (Array.isArray(state.gate.otherwise) && state.gate.otherwise.every((s) => Array.isArray(s?.conditions) && roleStep(s)))) &&
     typeof state.sessions === "object" &&
     state.sessions !== null &&
@@ -441,6 +446,7 @@ export class CommandRunner {
     const generation = this.generation;
     if (state.work) {
       const { path, branch, own } = state.work;
+      if (!own && (await this.onDefaultBranch(branch))) return false;
       await (own ? hub.newBranch(directory, path, branch) : hub.openBranch(directory, path, branch));
       return true;
     }
@@ -456,6 +462,7 @@ export class CommandRunner {
         this.end("stopped", `PR #${pr.number} comes from a fork, which the agents cannot push to.`);
         return false;
       }
+      if (await this.onDefaultBranch(pr.branch)) return false;
       await hub.openBranch(directory, path, pr.branch);
       if (!this.current(generation)) return void hub.removeIfClean(directory, path).catch(() => {}), false;
       state.work = { path, branch: pr.branch, own: false };
@@ -475,6 +482,16 @@ export class CommandRunner {
     return true;
   }
 
+  /** Ends the command for a PR from the default branch: its fixes would be pushed straight there. Test: test/team-implement.test.ts */
+  private async onDefaultBranch(branch: string): Promise<boolean> {
+    const generation = this.generation;
+    const main = await this.deps.hub.defaultBranch(this.deps.team.project.directory);
+    if (!this.current(generation)) return true;
+    if (branch !== main) return false;
+    this.end("stopped", `This PR is from the default branch ${main}, and agents never push to it.`);
+    return true;
+  }
+
   /** The PR commit to review, once the PR is this work's and all of it is pushed. Test: test/team-implement.test.ts */
   private async prHead(): Promise<string | undefined> {
     const state = this.state!;
@@ -490,6 +507,7 @@ export class CommandRunner {
     const work = state.work!;
     let problem = "";
     if (pr.branch !== work.branch) problem = `PR #${pr.number} is not from the branch ${work.branch}.`;
+    else if (work.own && !pr.draft) problem = `PR #${pr.number} is not a draft, and it is not reviewed yet. Make it a draft.`;
     else if (work.own && state.issue && !pr.closes.includes(state.issue)) {
       problem = `PR #${pr.number} has no closing reference to Issue #${state.issue}.`;
     } else if (await hub.unpushed(work.path, work.branch)) {
@@ -509,9 +527,9 @@ export class CommandRunner {
     const { hub, team, engine } = this.deps;
     if (state.work?.own && state.pr && state.codeReviewed) {
       const pr = await hub.pr(team.project.directory, state.pr);
-      const moved = pr.head !== state.head || (await hub.unpushed(state.work.path, state.work.branch));
-      if (!this.current(generation)) return;
-      if (moved) engine.notice(`PR #${pr.number} changed after its last review, so it stays a draft.`);
+      const moved = pr.head !== state.accepted || (await hub.unpushed(state.work.path, state.work.branch));
+      if (!this.current(generation) || state.status !== "running") return;
+      if (moved) engine.notice(`PR #${pr.number} has commits that code-reviewer did not accept, so it stays a draft.`);
       else {
         await hub.markReady(team.project.directory, pr.number);
         if (!this.current(generation)) return;
@@ -698,8 +716,13 @@ export class CommandRunner {
     return false;
   }
 
-  /** What every request of this command says first; `model` for a reviewer in its own checkout. */
-  private context(model = false): string {
+  /** Where the building and fixing roles of a step run: the branch checkout, if it has one. */
+  private workFolder(step: FlatStep): string | undefined {
+    return step.branch ? this.state!.work?.path : undefined;
+  }
+
+  /** What every request says first; `reads` for a reviewing role, `model` for a model in its own checkout. */
+  private context(model = false, reads = false): string {
     const state = this.state!;
     const lines = [`Command /${state.name}.`];
     if (state.issue) lines.push(`The Issue is #${state.issue} of this project's GitHub repository.`);
@@ -707,9 +730,12 @@ export class CommandRunner {
     const branch = state.steps[state.at]?.branch;
     if (branch && state.pr) lines.push(`The pull request is #${state.pr}.`);
     if (branch && model && state.pr) lines.push(`Your checkout is at its head; read the change with \`gh pr diff ${state.pr}\`.`);
-    if (branch && !model && state.work) {
+    if (branch && !model && reads && state.work) {
+      lines.push(`The branch ${state.work.branch} is checked out at ${state.work.path}; read the code there.`);
+    }
+    if (branch && !model && !reads && state.work) {
       lines.push(
-        `The branch ${state.work.branch} is checked out at ${state.work.path}. Read and change code only there;`,
+        `You are in the checkout of the branch ${state.work.branch}, at ${state.work.path}. Read and change code only there;`,
         `push with \`git push origin HEAD:${state.work.branch}\`. Never push to the default branch, merge or deploy.`,
       );
     }
@@ -720,14 +746,14 @@ export class CommandRunner {
    * One role's answer through the queue, so it can ask others, fall back and hand off. After a
    * quit the same request goes on. Undefined when the command no longer wants it. Test: test/team-command-run.test.ts
    */
-  private async ask(role: string, request: string, generation: number): Promise<string | undefined> {
+  private async ask(role: string, request: string, generation: number, cwd?: string): Promise<string | undefined> {
     const state = this.state!;
     const { engine } = this.deps;
     // Stop or Pause may have come while the caller was waiting for git or gh.
     if (!this.current(generation) || state.status !== "running") return undefined;
     if (state.msg !== undefined && engine.has(state.msg)) engine.resume(state.msg);
     else {
-      state.msg = engine.request(role, request);
+      state.msg = engine.request(role, request, cwd);
       this.save();
     }
     const msg = state.msg;
@@ -767,7 +793,7 @@ export class CommandRunner {
       }
       if (state.note) lines.push(`The owner answered your question: ${state.note}`);
       lines.push("If only the owner can decide something, end your reply with `Needs owner: reason`.");
-      const reply = await this.ask(step.roles[state.sub], lines.join("\n"), generation);
+      const reply = await this.ask(step.roles[state.sub], lines.join("\n"), generation, this.workFolder(step));
       if (reply === undefined) return false;
       state.issue ??= numberOf(reply, "Issue");
       if (step.branch) state.pr ??= numberOf(reply, "PR");
@@ -822,8 +848,9 @@ export class CommandRunner {
       if (step.branch) {
         const head = await this.prHead();
         if (!head || !this.current(generation)) return false;
-        if (review.head && review.head !== head) {
-          // Verdicts on older code do not count.
+        const before = review.head ?? state.head;
+        if (before && before !== head) {
+          // Verdicts on older code do not count, and any change after an earlier step is rechecked.
           review.got = {};
           if (step.leads && !step.recheck) state.changed = true;
         }
@@ -854,7 +881,15 @@ export class CommandRunner {
         return false;
       }
       this.log("round.end", { round: review.round, reason: Object.keys(review.open).length ? "concerns" : "accept" });
-      if (!Object.keys(review.open).length) return this.passed(step);
+      if (!Object.keys(review.open).length) {
+        if (step.branch) {
+          const now = await this.deps.hub.pr(this.deps.team.project.directory, state.pr!);
+          if (!this.current(generation)) return false;
+          // A commit pushed while they were reviewing: they look again.
+          if (now.head !== review.head) continue;
+        }
+        return this.passed(step);
+      }
       if (review.round >= step.rounds) {
         const open = Object.entries(review.open).map(([who, text]) => `## ${who}\n${text}`);
         const task = `The review did not agree after ${review.round} rounds. Tell the owner shortly what is agreed and what is not:`;
@@ -876,7 +911,10 @@ export class CommandRunner {
   /** Records that every reviewer accepted; for an Issue review, sets its label. Side effect: may run gh. Test: test/team-command-run.test.ts */
   private async passed(step: FlatStep & RoleStep): Promise<boolean> {
     const state = this.state!;
-    if (step.all && step.roles.includes("code-reviewer") && step.branch) state.codeReviewed = true;
+    if (step.all && step.roles.includes("code-reviewer") && step.branch) {
+      state.codeReviewed = true;
+      state.accepted = state.head;
+    }
     if (step.all && step.roles.includes("issue-reviewer") && state.issue) {
       await this.deps.hub.setReady(this.deps.team.project.directory, state.issue);
       this.deps.engine.notice(`Issue #${state.issue} is now "ready to implement".`);
@@ -915,7 +953,7 @@ export class CommandRunner {
         ...concerns,
       ];
       if (state.note) lines.push(`The owner answered your question: ${state.note}`);
-      const reply = await this.ask(role, lines.join("\n\n"), generation);
+      const reply = await this.ask(role, lines.join("\n\n"), generation, this.workFolder(step));
       if (reply === undefined) return false;
       state.note = undefined;
       const owner = needsOwner(reply);
@@ -943,7 +981,7 @@ export class CommandRunner {
     const ending = `End with \`Verdict: accept\` or \`Verdict: concerns\`. ${where}`;
     const answers = review.notes.length ? `The earlier concerns were answered:\n\n${review.notes.join("\n\n")}` : "";
     if (resumed) return [`Check again: ${step.do}.`, answers, ending].filter(Boolean).join("\n\n");
-    return [`${this.context(model)}\nYour task: ${step.do}. Do not change it yourself.`, answers, ending].filter(Boolean).join("\n\n");
+    return [`${this.context(model, true)}\nYour task: ${step.do}. Do not change it yourself.`, answers, ending].filter(Boolean).join("\n\n");
   }
 
   /** One model's verdict on a review, in its own checkout. Test: test/team-command-run.test.ts */

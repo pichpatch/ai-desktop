@@ -19,6 +19,7 @@ export interface Pr {
   files: string[];
   /** From another repository, so the app's agents cannot push to it. */
   fork: boolean;
+  draft: boolean;
 }
 
 export interface Hub {
@@ -41,6 +42,7 @@ export interface Hub {
   /** Removes a checkout only when nothing in it is uncommitted. */
   removeIfClean(directory: string, path: string): Promise<boolean>;
   pr(directory: string, number: number): Promise<Pr>;
+  defaultBranch(directory: string): Promise<string>;
   findPr(directory: string, runId: string): Promise<number | undefined>;
   markReady(directory: string, number: number): Promise<void>;
   removeWorktree(directory: string, path: string): Promise<void>;
@@ -85,7 +87,13 @@ export function hub(run: Exec): Hub {
     await git(directory, "worktree", "add", ...args);
   };
 
+  const defaultBranch = async (directory: string): Promise<string> => {
+    const data = JSON.parse(await gh(directory, "repo", "view", "--json", "defaultBranchRef"));
+    return safe(String(data.defaultBranchRef?.name));
+  };
+
   return {
+    defaultBranch,
     async hasCommit(directory) {
       return works(git(directory, "rev-parse", "HEAD"));
     },
@@ -108,7 +116,7 @@ export function hub(run: Exec): Hub {
       return withLine(JSON.parse(await gh(directory, "pr", "list", "--state", "all", "--limit", "30", "--json", "number,body")), runId);
     },
     async pr(directory, number) {
-      const fields = "number,headRefName,headRefOid,closingIssuesReferences,files,isCrossRepository";
+      const fields = "number,headRefName,headRefOid,closingIssuesReferences,files,isCrossRepository,isDraft";
       const data = JSON.parse(await gh(directory, "pr", "view", String(number), "--json", fields));
       return {
         number: data.number,
@@ -117,6 +125,7 @@ export function hub(run: Exec): Hub {
         closes: (data.closingIssuesReferences ?? []).map((i: { number: number }) => i.number),
         files: (data.files ?? []).map((f: { path: string }) => f.path),
         fork: !!data.isCrossRepository,
+        draft: !!data.isDraft,
       };
     },
     async markReady(directory, number) {
@@ -140,8 +149,7 @@ export function hub(run: Exec): Hub {
     },
     async newBranch(directory, path, branch) {
       if (existsSync(path)) return;
-      const data = JSON.parse(await gh(directory, "repo", "view", "--json", "defaultBranchRef"));
-      const base = safe(String(data.defaultBranchRef?.name));
+      const base = await defaultBranch(directory);
       await fetch(directory, base);
       // A branch left by a removed checkout is used again.
       const exists = await works(git(directory, "rev-parse", "--verify", `refs/heads/${safe(branch)}`));

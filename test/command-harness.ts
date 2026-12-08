@@ -49,7 +49,7 @@ export function harness(
   const events: string[] = [];
   const notes: string[] = [];
   let labels = options.labels ?? ["draft"];
-  const pr: Pr = { number: 11, branch: "", head: "aaaaaaa1", closes: [7], files: ["src/main.ts"], fork: false, ...options.pr };
+  const pr: Pr = { number: 11, branch: "", head: "aaaaaaa1", closes: [7], files: ["src/main.ts"], fork: false, draft: true, ...options.pr };
   const hub: Hub = {
     hasCommit: async () => !options.noCommit,
     missing: async () => options.missing ?? "",
@@ -71,6 +71,7 @@ export function harness(
       return true;
     },
     pr: async () => ({ ...pr }),
+    defaultBranch: async () => "main",
     findPr: async () => undefined,
     markReady: async (_d, number) => void events.push(`pr ready ${number}`),
     removeWorktree: async (_d, path) => void events.push(`remove ${path.split("-").at(-1)}`),
