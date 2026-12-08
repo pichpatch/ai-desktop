@@ -20,20 +20,22 @@ Keep working when one AI hits its limit: another AI picks up the same task from 
 
 - Header: one icon per AI. Hover shows remaining usage and API accounts. `unknown` where it cannot be read (OpenCode, and Claude until its first run). Refreshed when a task finishes or a limit hits.
 - Left panel (show/hide): projects and sessions. A project has a name, a local directory (required, fixed) and an editable brief. git is not required; the app recommends a GitHub repository so changes can be tracked.
-- Right panel (show/hide): roles, with dots (green free, red working, gray needs fixing). Add from a searchable fixed list. Edit AI, then model, then effort, then Confirm. A role on an API account shows `[api]`. `pm` cannot be removed.
+- Right panel (show/hide): roles, with dots (green free, red working, gray needs fixing). Add from a searchable fixed list. Each role has an ordered list of models (AI, model, effort): drag or use the up and down keys to reorder; the first is the one used. A model on a pay-as-you-go account shows `[api]`. `pm` cannot be removed.
 - Center: main chat, a working log per role, and agent-to-agent logs. Chat and logs can be compressed or deleted.
-- Limit popup: project, role and task; wait or switch model (any AI). Idle roles are ignored. With no reset time, "wait" means a Retry button. Picking an API account needs no second confirmation.
+- When a model is not available (limit, signed out, not installed, or failing twice), the app switches to the role's next model by itself and says so in the chat. A running role has `Switch model` and `Stop`. With no model left, the app names the role and offers `Try again` and `Change models`. A pay-as-you-go account needs no second confirmation.
 - Deleting a project or session moves its app data to the Trash. Your directory is not touched.
 
-**Default models** (editable in settings; a new session gets all 17 roles)
+**Default models** (a new session gets all 16 roles; its model lists are edited in the app)
 
 | Default | Roles |
 | --- | --- |
 | OpenCode `opencode-go/deepseek-v4.1-flash` | `pm` |
 | Claude Opus | `po`, `tech-lead`, `design-lead`, `qa-lead`, `cyber-security` |
-| Claude Fable | `code-reviewer`, `issue-reviewer`, `pentest` |
+| Claude Fable | `code-reviewer`, `issue-reviewer` |
 | Claude Sonnet | `dev`, `qa`, `design`, `devops` |
 | Claude Haiku | `design-tester`, `junior-dev`, `junior-qa`, `junior-design` |
+
+The second model of each role is Codex `gpt-6.2-astra` at medium effort (`gpt-6-luna` for the three juniors). `pentest` is a command, not a role.
 
 Free models are not blocked.
 
@@ -67,7 +69,8 @@ skills/index.md          other installed skills, one line per plugin
 skills/index/{plugin}.md that plugin's skills and where each file is
 {project}/project.yaml   name, directory, brief
 {project}/{session}/
-  config.yaml            roles, AI, model, effort, members
+  config.yaml            roles, model lists, saved session ids
+  queue.yaml             role calls not finished yet
   conversation.yaml      main chat (written by the app)
   {role}.yaml            instruction, flow, request, response, decision, current step
   {role}-to-{role}.yaml  every @ and its answer (written by the app)
@@ -80,7 +83,7 @@ Agents can open all of these files.
 - Each role keeps its own saved CLI session. A call resumes it and sends only what is new since that role's last call. The process ends after the answer.
 - A role's first call, and any call after a change of AI or model, a compression or deletion of the chat, or a lost session, starts a new session from the files: role file, project brief, conversation (compressed at a size limit), that role's own file, the new message.
 - `config.yaml` records each role's session id.
-- **Reviewers are the exception:** `code-reviewer` and `issue-reviewer` start a new session every time, with only their role file, the project brief and their assignment. They never get the conversation, earlier sessions or another reviewer's report.
+- **Reviewers are the exception:** `code-reviewer` and `issue-reviewer` never get the conversation or another reviewer's report. They start with their role file, the project brief and their assignment, and resume that session only across the rounds of one command.
 - Measured reuse on one resumed call (research.md section 9): Codex 99%, `agy` 82%, Claude 51%, OpenCode 39%. The app records these numbers per call, and step 2 looks into why Claude's is low.
 
 **What a role run loads**
@@ -99,17 +102,19 @@ Step 2 compares one role call before and after. The saving is not measured yet.
 
 - A message with no `@` goes to `pm` only. You can `@` any role.
 - An agent asks another by ending its reply with `@role: request`. The app reads this only from the agent's final reply, never from files or command output, shows it in the chat, runs that role and logs both sides.
-- `pm` may `@` any role. `dev`, `qa` and `design` may `@` their junior. Others report back. At most 3 levels deep and 10 runs per message of yours, then the app asks you.
+- `pm` may `@` any role but `devops`, which only you call. `dev`, `qa` and `design` may `@` their junior. Others report back: once the roles asked have answered, the role that asked runs again with their answers. At most 3 levels deep and 10 runs per message of yours, then the app asks you.
 - Main chat members: `pm`, plus `po`, `tech-lead`, `design-lead`, `qa-lead`, `devops`, `cyber-security` when you or `pm` bring them in. Any other role answers once and does not join.
 - Team discussion (on demand): each member gives one view, then `pm` summarizes and asks you to decide.
 - Brainstorm (when you say `brainstorm`): the app runs the models in the skills' participants table on the role for that topic, shows and logs them, and `pm` moderates until they agree.
 - Juniors are started with `@junior-dev`, `@junior-qa` or `@junior-design`, never as a sub-agent or CLI command of the senior's own, so they show in the app and use your models.
 - A message to a busy role queues, with an Interrupt button.
+- One agent runs at a time per project folder (version 1 so far).
 
 **Handoff after a limit**
 
-- The app records progress while the run is going: files touched, commands, last message, worktree and branch. Nothing depends on the cut-off agent writing a last note.
+- The app records progress while the run is going: files touched, commands, last message, worktree and branch. It then switches to the role's next model by itself. Nothing depends on the cut-off agent writing a last note.
 - The new AI gets that record, the role file, the conversation, and in a git folder `git status` (including new files) and `git diff`.
+- A model not available stays so until its reset time, 15 minutes, or `Try again`. If another model worked meanwhile, it starts a new session from the files.
 
 **Permissions and parallel work**
 
@@ -119,11 +124,26 @@ Step 2 compares one role call before and after. The saving is not measured yet.
 
 **Role skills**
 
-- Source: your dev-team skills folder (configurable). Each of the 17 roles has its own skill, with shared rules under `shared/`. The rewrite there is still being edited.
+- Source: your dev-team skills folder (configurable). Each of the 16 roles has its own skill, with shared rules under `shared/`. The rewrite there is still being edited.
 - The app builds one file per role: the role's skill plus the shared skills it loads. Links to other roles become role names. `code-reviewer` also gets `cyber-security`.
 - `devops` also has a health-check script and example files, which are copied beside its role file.
-- A short app section overrides how the host works: you are this role, ask other roles with `@` (juniors too), report in the skills' own report format.
+- A short app section at the end overrides how the host works: you are this role, ask other roles with `@` (juniors too), report in the skills' own report format, and end with the lines the app reads (`@role:`, `Verdict:`, `Part:`, `Needs owner:`, `Issue: #N`, `PR: #N`). No `pentest` role file is built.
 - The dev-team installer adds "load the `pm` skill" to each CLI's global instructions. Role runs keep those, so the app's first message names the role.
+
+**Workflow commands** (agreed in [Issue #2](https://github.com/pichpatch/ai-desktop/issues/2), which holds the full rules)
+
+Only your own message starts a command. Each command is a readable file of steps and roles that you can change, copy, reset or add.
+
+| Command | What runs |
+| --- | --- |
+| `/issue` | `po`, `design-lead`, `tech-lead`, `qa-lead` write the Issue (`design-tester` for a new layout, `cyber-security` when sensitive), then review it or keep it a draft |
+| `/review-issue` | Every `issue-reviewer` model reviews; the role that owns a part fixes it |
+| `/implement` | `design` (with UI), `dev`, `qa`, a draft PR, every `code-reviewer` model, then `/review-pr` |
+| `/review-pr` | The leads check the PR against what they specified, plus `cyber-security` and `design-tester` when relevant |
+| `/brainstorm` | Chosen models discuss a topic until they agree |
+| `/pentest` | Every `cyber-security` model tests a target and discusses |
+
+A review or discussion stops after 3 rounds, and one with several models needs at least 2 answers. Then you decide.
 
 **Skill index** (other installed skills, since global skills are off)
 
@@ -139,9 +159,10 @@ Step 2 compares one role call before and after. The saving is not measured yet.
 | --- | --- | --- |
 | 0. Spikes | Tiny real runs per CLI. Uses some quota; I ask before each. | research.md records, per CLI: event format, login check, session-folder access, full-permission run, cache reuse on a second call, and the limit error (captured when one happens; until then, from docs) |
 | 1. Prototype | One window and one terminal pane | Four CLIs show logged in, logged out, not installed or `unknown`; one CLI can be signed in and used in the pane; started from Finder it still finds them |
-| 2. Core test | `pm` (OpenCode) and `dev` (Claude), one project and session, files, `@` routing | `pm` assigns a fixed small task; a fake limit stops `dev` halfway; you switch `dev` to Codex; it finishes and the tests pass without you explaining again |
-| 3. Team | All roles, members, discussion, queue, logs, compression, juniors, role skills, skill index, brainstorm; each CLI status appears as it arrives | Each line under "Screens" (except usage and popup) and "Who talks to whom" passes a check |
-| 4. Rest | `agy`, usage header, limit popup, API accounts, settings | All of section 2 passes |
+| 2. Core test | [#3](https://github.com/pichpatch/ai-desktop/issues/3): roles, project files, role skills, `@` routing, model lists and fallback | `pm` assigns a fixed small task; a fake limit stops `dev` halfway; the app moves `dev` to Codex; it finishes and the tests pass without you explaining again |
+| 2b. Workflow | [#4](https://github.com/pichpatch/ai-desktop/issues/4) command engine, `/issue`, `/review-issue`; [#5](https://github.com/pichpatch/ai-desktop/issues/5) `/implement`, `/review-pr`; [#6](https://github.com/pichpatch/ai-desktop/issues/6) `/brainstorm`, `/pentest`, Commands screen | Each Issue's acceptance criteria |
+| 3. Team | [#7](https://github.com/pichpatch/ai-desktop/issues/7): members, discussion, queue, logs, compression, juniors, skill index; each CLI status appears as it arrives | Each line under "Screens" (except usage and popup) and "Who talks to whom" passes a check |
+| 4. Rest | [#8](https://github.com/pichpatch/ai-desktop/issues/8): `agy`, usage header, API accounts, settings | All of section 2 passes |
 
 If step 2 fails, stop and rethink.
 
@@ -155,7 +176,7 @@ If step 2 fails, stop and rethink.
 | Delete a project or session with running agents | Confirm, stop them, move to Trash |
 | Limit during a run | Role turns gray; others keep working |
 
-**Needed:** Node 22 and pnpm. Added after a trust check, at exact versions: `electron`, `node-pty`, `@xterm/xterm`, `@xterm/addon-fit`, `typescript`, `vitest`. `node-pty` ships ready-built binaries, so `@electron/rebuild` is not needed. Step 2 needs a YAML library; I ask then.
+**Needed:** Node 22 and pnpm. Added after a trust check, at exact versions: `electron`, `node-pty`, `@xterm/xterm`, `@xterm/addon-fit`, `typescript`, `vitest`, `yaml`. `node-pty` ships ready-built binaries, so `@electron/rebuild` is not needed.
 
 ## 7. Risks
 
@@ -172,4 +193,4 @@ If step 2 fails, stop and rethink.
 
 ## 8. Out of scope
 
-Windows and Linux, mobile, cloud sync, multiple users; reading or reusing login tokens; acting as a model proxy; several subscription accounts for one CLI; automatic model switching; App Store, signing, auto-update; a built-in code editor.
+Windows and Linux, mobile, cloud sync, multiple users; reading or reusing login tokens; acting as a model proxy; several subscription accounts for one CLI; App Store, signing, auto-update; a built-in code editor.
