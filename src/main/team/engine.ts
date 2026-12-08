@@ -81,6 +81,24 @@ interface Job {
   handoff?: boolean;
   blocked?: Waiting["kind"];
   why?: string;
+  /** Part of what a command asked for, so the command decides when it may start. */
+  command?: boolean;
+}
+
+/** What a running command is told about the calls it asked for. */
+export interface Hooks {
+  /** Whether a call of this request may start now. */
+  mayRun(msg: number): boolean;
+  /** A run ended, with the tokens it reported. */
+  ran(msg: number, run: { role: string; choice: ModelChoice; sessionId?: string; tokens: Tokens }): void;
+  /** A call waits for the owner. */
+  blocked(msg: number, kind: Waiting["kind"]): void;
+}
+
+/** Tokens a run reported; `total` when the count is the whole session's so far. */
+export interface Tokens {
+  count?: number;
+  total?: boolean;
 }
 
 /** Every reason a call can wait; anything else in a saved queue is dropped. */
@@ -105,7 +123,12 @@ export class Engine {
   private queue: Queue;
   private active: { job: Job; choice?: ModelChoice; handle?: Handle; stop?: boolean } | undefined;
   private pumping: Promise<void> | undefined;
+  /** Woken while working, so the queue is looked at once more at the end. */
+  private again = false;
   private closed = false;
+  private waiters = new Map<number, (reply: string | undefined) => void>();
+  private replies = new Map<number, string>();
+  hooks: Hooks | undefined;
 
   /** Side effects: writes the session's first config; marks a run cut off by a quit. Test: test/team-engine.test.ts */
   constructor(private readonly deps: Deps) {
@@ -129,7 +152,7 @@ export class Engine {
   /** The saved queue, without entries that are not well formed: agents can edit the file. Test: test/team-engine.test.ts */
   private loadQueue(): Queue {
     const saved = this.deps.store.read<Partial<Queue>>(this.file("queue.yaml"), {});
-    const known = (name: string) => name === "you" || isRole(name);
+    const known = (name: string) => name === "you" || name === "command" || isRole(name);
     const jobs = (Array.isArray(saved.jobs) ? saved.jobs : []).filter(
       (j) =>
         [j?.id, j?.msg, j?.level].every(Number.isInteger) &&
@@ -206,7 +229,7 @@ export class Engine {
   }
 
   /** A line from the app in the chat; agents are not sent it. Side effect: as append. Test: test/team-engine.test.ts */
-  private notice(text: string): void {
+  notice(text: string): void {
     this.append({ from: "app", text, kind: "notice" });
   }
 
@@ -224,6 +247,86 @@ export class Engine {
     }
     this.save();
     this.pump();
+  }
+
+  /** A role call for a command; `wake` starts it, after the command has noted its number. Test: test/team-command-run.test.ts */
+  request(role: string, text: string): number {
+    const msg = this.queue.next++;
+    this.queue.jobs.push({ id: this.queue.next++, msg, role, from: "command", request: text, level: 1, command: true });
+    this.save();
+    return msg;
+  }
+
+  /**
+   * The role's last answer once its whole chain has ended; undefined when it was dropped.
+   * Test: test/team-command-run.test.ts
+   */
+  result(msg: number): Promise<string | undefined> {
+    return new Promise((resolve) => {
+      this.waiters.set(msg, resolve);
+      this.settle(msg);
+    });
+  }
+
+  /** Whether calls of this request are still queued. Test: test/team-command-run.test.ts */
+  has(msg: number): boolean {
+    return this.queue.jobs.some((j) => j.msg === msg);
+  }
+
+  /** Lets a request's waiting calls run again. Side effect: may start runs. Test: test/team-command-run.test.ts */
+  resume(msg: number): void {
+    for (const job of this.queue.jobs.filter((j) => j.msg === msg && j.blocked)) {
+      if (job.blocked === "limit") this.queue.counts[msg] = 0;
+      delete job.blocked;
+      delete job.why;
+    }
+    this.save();
+    this.wake();
+  }
+
+  /** Drops a request, stopping its run. Side effect: kills the run. Test: test/team-command-run.test.ts */
+  cancel(msg: number): void {
+    if (this.active?.job.msg === msg) {
+      this.active.stop = true;
+      this.active.handle?.stop("stop");
+    }
+    this.drop(msg);
+  }
+
+  /** Looks at the queue again. Side effect: may start runs. Test: test/team-command-run.test.ts */
+  wake(): void {
+    this.deps.changed();
+    this.pump();
+  }
+
+  /** The request that is waiting for you, if any. Test: test/team-command-run.test.ts */
+  waitingMsg(): number | undefined {
+    return this.queue.jobs.find((j) => j.blocked)?.msg;
+  }
+
+  /** Answers whoever waits for a request that has no calls left. Test: test/team-command-run.test.ts */
+  private settle(msg: number): void {
+    const resolve = this.waiters.get(msg);
+    if (!resolve || this.has(msg)) return;
+    this.waiters.delete(msg);
+    const reply = this.replies.get(msg);
+    this.replies.delete(msg);
+    resolve(reply);
+  }
+
+  /** The models registered to a role, in order. Test: test/team-command-run.test.ts */
+  models(role: string): ModelChoice[] {
+    return this.config().roles[role] ?? [];
+  }
+
+  /** Shows a message of a role that a command ran outside the queue. Side effect: writes the chat. */
+  say(role: string, text: string, choice: ModelChoice): void {
+    this.append({ from: role, text, kind: "message", model: choiceLabel(choice), api: this.deps.api(choice) });
+  }
+
+  /** Your own line to a command, shown in the chat. Side effect: writes the chat. */
+  owner(text: string): void {
+    this.append({ from: "you", text, kind: "message" });
   }
 
   /** Stops the running role, or drops the request that is waiting. Side effect: kills the run. Test: test/team-engine.test.ts */
@@ -324,7 +427,7 @@ export class Engine {
       chat: this.chat(),
       roles,
       running: active?.handle && active.choice ? { role: active.job.role, model: active.choice, api: this.deps.api(active.choice) } : undefined,
-      waiting: job?.blocked ? { kind: job.blocked, role: job.role, text: texts[job.blocked] } : undefined,
+      waiting: job?.blocked ? { kind: job.blocked, role: job.role, text: texts[job.blocked], msg: job.msg } : undefined,
       queued: this.queue.jobs.filter((j) => !j.blocked && !(active?.handle && j.id === active.job.id)).length,
     };
   }
@@ -335,6 +438,8 @@ export class Engine {
     delete this.queue.counts[msg];
     this.save();
     this.deps.changed();
+    this.replies.delete(msg);
+    this.settle(msg);
   }
 
   /** Makes a call wait for the owner. Side effect: writes queue.yaml. Test: test/team-engine.test.ts */
@@ -344,17 +449,27 @@ export class Engine {
     this.queue.running = undefined;
     this.save();
     this.deps.changed();
+    if (job.command) this.hooks?.blocked(job.msg, kind);
   }
 
   /** Starts working through the queue unless already doing so. Side effect: runs CLIs. Test: test/team-engine.test.ts */
   private pump(): void {
-    if (this.pumping || this.closed) return;
+    if (this.closed) return;
+    if (this.pumping) {
+      this.again = true;
+      return;
+    }
     this.pumping = this.drain()
       // Only a session file that cannot be written gets here; the next action tries again.
       .catch(() => {})
       .finally(() => {
         this.pumping = undefined;
         this.deps.changed();
+        // A command can add its next call between the last look and here.
+        if (this.again) {
+          this.again = false;
+          this.pump();
+        }
       });
   }
 
@@ -363,7 +478,7 @@ export class Engine {
     while (!this.closed) {
       // A waiting request holds back the rest of its own chain, not your later messages.
       const held = new Set(this.queue.jobs.filter((j) => j.blocked).map((j) => j.msg));
-      const job = this.queue.jobs.find((j) => !held.has(j.msg));
+      const job = this.queue.jobs.find((j) => !held.has(j.msg) && (!j.command || (this.hooks?.mayRun(j.msg) ?? true)));
       if (!job) return;
       try {
         await this.step(job);
@@ -407,7 +522,7 @@ export class Engine {
     const file = this.file(`${from}-to-${to}.yaml`);
     const entries = this.deps.store.read<{ id?: number }[]>(file, []);
     // The id, not the words: the same thing can be asked twice while the first still waits.
-    const earlier = entries.findIndex((e) => e.id === id);
+    const earlier = entries.findIndex((e) => e?.id === id);
     const entry = { id, at: new Date().toISOString(), request, answer };
     if (earlier < 0) entries.push(entry);
     else entries[earlier] = entry;
@@ -419,10 +534,12 @@ export class Engine {
     const { role } = job;
     this.queue.counts[job.msg] = (this.queue.counts[job.msg] ?? 0) + 1;
     this.append({ from: role, text: reply, kind: "message", model: choiceLabel(choice), api: this.deps.api(choice) });
+    if (job.level === 1) this.replies.set(job.msg, reply);
     // What arrived while it ran is sent next time.
     if (sessionId) this.setSession(role, { key: choiceKey(choice), id: sessionId, seen });
     // Whose request this reply answers, if a role asked.
-    const asked = job.report ? job.asked : job.from === "you" ? undefined : { from: job.from, request: job.request, id: job.id };
+    const byRole = isRole(job.from);
+    const asked = job.report ? job.asked : byRole ? { from: job.from, request: job.request, id: job.id } : undefined;
     if (asked) this.logAnswer(asked, role, reply);
 
     let requests = agentRequests(reply);
@@ -443,14 +560,17 @@ export class Engine {
       from: role,
       request: r.request,
       level: job.level + 1,
+      command: job.command,
     }));
     if (next.length) {
       const from = allowed.map((r) => r.role).join(", ");
-      next.push({ id: this.queue.next++, msg: job.msg, role, from, request: REPORT, level: job.level, report: true, asked });
+      const report = { id: this.queue.next++, msg: job.msg, role, from, request: REPORT, level: job.level, report: true, asked };
+      next.push({ ...report, command: job.command });
     }
     this.queue.jobs.splice(this.queue.jobs.indexOf(job), 1, ...next);
     if (!this.queue.jobs.some((j) => j.msg === job.msg)) delete this.queue.counts[job.msg];
     this.save();
+    this.settle(job.msg);
   }
 
   /**
@@ -523,15 +643,22 @@ export class Engine {
       this.queue.running = job.id;
       this.save();
 
+      const tokens: Tokens = {};
+      let session = resume?.id;
       const handle = deps.run(
         { role, choice, prompt, sessionId: resume?.id, cwd: deps.project.directory, extraDirs: [deps.sessionDir, deps.skills.dir] },
-        (update) => this.track(role, key, chat.length, progress, update),
+        (update) => {
+          if ("session" in update) session = update.session;
+          if ("tokens" in update) Object.assign(tokens, { count: (update.total ? 0 : tokens.count ?? 0) + update.tokens, total: update.total });
+          else this.track(role, key, chat.length, progress, update);
+        },
       );
       active.choice = choice;
       active.handle = handle;
       deps.changed();
       const result: RunResult = await handle.result;
       active.handle = undefined;
+      this.hooks?.ran(job.msg, { role, choice, sessionId: session, tokens });
 
       progress.status = result.reply ? "done" : result.stopped === "quit" ? "interrupted" : result.stopped === "stop" ? "stopped" : "failed";
       progress.response = result.reply ?? "";

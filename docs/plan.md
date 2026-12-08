@@ -67,10 +67,14 @@ settings.yaml            default models, skills folder
 skills/{role}.md         one complete file per role, no links
 skills/index.md          other installed skills, one line per plugin
 skills/index/{plugin}.md that plugin's skills and where each file is
+commands/{name}.yaml     your changed and added commands (defaults ship inside the app)
 {project}/project.yaml   name, directory, brief
 {project}/{session}/
   config.yaml            roles, model lists, saved session ids
   queue.yaml             role calls not finished yet
+  command.yaml           the running command: its steps, status and results
+  command-{run}.log      one line per command event, without prompt or reply text
+  worktrees/             one checkout per review model, removed when the command ends
   conversation.yaml      main chat (written by the app)
   {role}.yaml            instruction, flow, request, response, decision, current step
   {role}-to-{role}.yaml  every @ and its answer (written by the app)
@@ -144,6 +148,13 @@ Only your own message starts a command. Each command is a readable file of steps
 | `/pentest` | Every `cyber-security` model tests a target and discusses |
 
 A review or discussion stops after 3 rounds, and one with several models needs at least 2 answers. Then you decide.
+
+**How a command runs** (built: `/issue`, `/review-issue`)
+
+- The app's own code runs the steps, counts rounds and runs, and sets `ready to implement` only after the review passed or you passed it. Models write, review and answer `pm`'s yes or no questions, which you can change on the step bar.
+- A role step goes through the same queue as an `@` message, so it can ask other roles, fall back and hand off. A review by every model runs them side by side, each in its own checkout and its own session for the command; without a git commit they take turns in the project folder.
+- `Pause` lets the running agent finish and starts nothing new. `Stop` ends the command and keeps files. After a quit it shows `paused`; an Issue created just before is found by its `ai-desktop-run:` line, so none is made twice.
+- It waits for you at a question, a `Needs owner:` line, 60 agent runs, too few answers, the round limit or when no model is available, and sends a macOS notification when the app is not in front.
 
 **Skill index** (other installed skills, since global skills are off)
 

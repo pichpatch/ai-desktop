@@ -71,6 +71,7 @@ export function buildPrompt(input: PromptInput): string {
     parts.push(`## Your own record\n\nYour last task: ${input.record.request}\n\nYour answer: ${input.record.response}`);
   }
   if (input.handoff) parts.push(handoffText(input.handoff));
-  parts.push(`## Your task now, from ${input.from === "you" ? "the owner" : input.from}\n\n${input.request}`);
+  const from = input.from === "you" ? "the owner" : input.from === "command" ? "a command the owner started" : input.from;
+  parts.push(`## Your task now, from ${from}\n\n${input.request}`);
   return parts.join("\n\n");
 }

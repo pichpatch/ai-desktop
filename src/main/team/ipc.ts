@@ -1,5 +1,5 @@
 // The window's requests about the team. Every one is checked to come from our own page.
-import { app, dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { app, dialog, ipcMain, Notification, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { TeamApp } from "./app";
@@ -13,7 +13,19 @@ export function registerTeam(
   window: () => BrowserWindow | undefined,
   changed: () => void,
 ): TeamApp {
-  const team = new TeamApp(process.env.AI_DESKTOP_HOME || join(homedir(), ".ai-desktop"), changed);
+  /** A macOS notification when the app is not in front; a click opens that session. Checked by: pnpm smoke:team. */
+  const notify = (text: string, open: () => void) => {
+    const front = window();
+    if (!front || front.isFocused() || !Notification.isSupported()) return;
+    const note = new Notification({ title: "AI Desktop", body: text });
+    note.on("click", () => {
+      open();
+      window()?.show();
+      app.focus({ steal: true });
+    });
+    note.show();
+  };
+  const team = new TeamApp(process.env.AI_DESKTOP_HOME || join(homedir(), ".ai-desktop"), changed, notify);
   const handle = (channel: string, run: (...args: any[]) => unknown) => {
     ipcMain.handle(channel, (event, ...args) => {
       check(event);
@@ -31,6 +43,7 @@ export function registerTeam(
   handle("team-open-session", (project, session) => team.openSession(project, session));
   handle("team-send", (text) => team.send(text));
   handle("team-act", (action, role) => team.act(action, role));
+  handle("team-command", (action) => team.command(action));
   handle("team-set-models", (role, models) => team.setModels(role, models));
   handle("team-skills-folder", async () => {
     const folder = await pick();

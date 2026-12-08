@@ -1,11 +1,15 @@
 // Joins the team engine to this Mac: the real CLIs, git, the skills folder and the app folder.
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { findCli, type Verdict } from "../clis";
 import { childEnv, findBinary, searchPath } from "../env";
 import { ask } from "../status";
 import { isPayAsYouGo, type RunSpec, type Update } from "./adapters";
-import { Availability, createLock, Engine } from "./engine";
+import { CommandRunner } from "./command-run";
+import { loadCommands } from "./commands";
+import { Availability, createLock, type Deps, Engine } from "./engine";
+import { hub, programRunner } from "./github";
 import { type Handle, runCli, stopAllRuns } from "./runner";
 import { buildSkills } from "./skills";
 import { Store } from "./store";
@@ -40,6 +44,8 @@ export class TeamApp {
   private readonly availability = new Availability();
   private readonly lock = createLock();
   private readonly engines = new Map<string, Engine>();
+  private readonly runners = new Map<string, CommandRunner>();
+  private readonly hub = hub(programRunner(searchPath));
   private readonly verdicts = new Map<AgentCli, Verdict>();
   private opened: { project: string; session: string } | undefined;
   private picked = "";
@@ -50,6 +56,7 @@ export class TeamApp {
   constructor(
     root: string,
     private readonly changed: () => void,
+    private readonly notify: (text: string, open: () => void) => void = () => {},
   ) {
     this.store = new Store(root);
     this.skillsError = this.buildRoles();
@@ -95,7 +102,7 @@ export class TeamApp {
     let engine = this.engines.get(sessionDir);
     if (engine) return engine;
     const found = this.store.projects().find((p) => p.id === project)!;
-    engine = new Engine({
+    const deps: Deps = {
       store: this.store,
       sessionDir,
       project: found,
@@ -114,9 +121,35 @@ export class TeamApp {
       availability: this.availability,
       lock: this.lock,
       changed: this.changed,
-    });
+    };
+    engine = new Engine(deps);
     this.engines.set(sessionDir, engine);
+    const runner = new CommandRunner({
+      engine,
+      team: deps,
+      hub: this.hub,
+      commandsDir: this.commandsDir,
+      notify: (text) => this.notify(text, () => this.openSession(project, session)),
+      newId: () => randomUUID(),
+    });
+    this.runners.set(sessionDir, runner);
     return engine;
+  }
+
+  /** Where your own command files are. */
+  private get commandsDir(): string {
+    return join(this.store.root, "commands");
+  }
+
+  /** The open session's command runner. Checked by: pnpm smoke:team. */
+  private runner(): CommandRunner {
+    this.current();
+    return this.runners.get(this.store.sessionDir(this.opened!.project, this.opened!.session))!;
+  }
+
+  /** A button of the step bar. Side effect: may start or stop runs. Checked by: pnpm smoke:team. */
+  async command(action: unknown): Promise<void> {
+    if (typeof action === "string") await this.runner().act(action);
   }
 
   /** The open session's engine. Checked by: pnpm smoke:team. */
@@ -136,13 +169,16 @@ export class TeamApp {
     let open: TeamView["open"];
     let sessionError = "";
     try {
-      if (this.opened) open = { ...this.opened, ...this.current().view() };
+      if (this.opened) open = { ...this.opened, ...this.current().view(), command: this.runner().view() };
     } catch (error) {
       // A damaged session file must not take the project list with it.
       sessionError = error instanceof Error ? error.message : String(error);
     }
     const { skillsError } = this;
-    return { projects: this.store.projects(), skillsFolder: this.store.skillsFolder(), skillsError, sessionError, open };
+    const loaded = loadCommands(this.commandsDir);
+    const commands: TeamView["commands"] = [...loaded.commands.values()].map(({ name, about }) => ({ name, about }));
+    for (const [name, refused] of loaded.refused) commands.push({ name, about: "", refused });
+    return { projects: this.store.projects(), skillsFolder: this.store.skillsFolder(), skillsError, sessionError, commands, open };
   }
 
   /** The folder chosen in the dialog; only this one can become a project. Checked by: pnpm smoke:team. */
@@ -171,9 +207,16 @@ export class TeamApp {
     this.changed();
   }
 
-  /** Your message to the open session. Side effect: starts runs. Checked by: pnpm smoke:team. */
-  send(text: unknown): void {
-    if (typeof text === "string") this.current().send(text.slice(0, 20_000));
+  /**
+   * Your message to the open session: a command when it starts with "/", an answer when a
+   * command asks, else a message to the roles. Side effect: starts runs. Checked by: pnpm smoke:team.
+   */
+  async send(text: unknown): Promise<void> {
+    if (typeof text !== "string") return;
+    const message = text.slice(0, 20_000).trim();
+    const command = /^\/([a-z0-9-]+)(?:\s+([\s\S]*))?$/.exec(message);
+    if (command) return this.runner().start(command[1], command[2]?.trim() ?? "");
+    if (!this.runner().message(message)) this.current().send(message);
   }
 
   /** A button of the status bar or the roles panel. Checked by: pnpm smoke:team. */
@@ -201,6 +244,7 @@ export class TeamApp {
 
   /** Ends every run, keeping each as interrupted. Side effect: kills the CLIs. Test: test/team-files.test.ts (stopAllRuns) */
   shutdown(): void {
+    for (const runner of this.runners.values()) runner.shutdown();
     for (const engine of this.engines.values()) engine.shutdown();
     stopAllRuns();
   }

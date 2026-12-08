@@ -79,6 +79,33 @@ interface Waiting {
   kind: "limit" | "no-model" | "interrupted" | "problem";
   role: string;
   text: string;
+  /** The request it belongs to. */
+  msg: number;
+}
+
+type CommandStatus = "running" | "waiting" | "paused" | "no-model" | "too-few-answers" | "round-limit" | "stopped" | "done";
+
+/** The step bar of the command in a session. */
+interface CommandView {
+  name: string;
+  issue?: number;
+  status: CommandStatus;
+  why: string;
+  waits?: "input" | "number" | "owner" | "ask" | "ceiling";
+  /** Its role call waits for a model, the run limit or Retry. */
+  blocked: boolean;
+  steps: { label: string; state: "done" | "current" | "waiting" | "skipped" }[];
+  /** "round 2 of 3" in a review, else "". */
+  round: string;
+  unavailable: string[];
+  tokens: string;
+  /** Buttons of an `ask` step. */
+  options: string[];
+  /** pm's yes or no answers, which you can change. */
+  answers: { key: string; yes: boolean }[];
+  msg?: number;
+  /** The role of the current step, for `Change models`. */
+  role?: string;
 }
 
 interface SessionView {
@@ -88,6 +115,7 @@ interface SessionView {
   waiting: Waiting | undefined;
   /** Role calls not started yet. */
   queued: number;
+  command?: CommandView;
 }
 
 interface ProjectView {
@@ -105,6 +133,8 @@ interface TeamView {
   skillsError: string;
   /** Why the open session cannot be shown, or "". */
   sessionError: string;
+  /** What typing "/" lists; `refused` says why a file cannot be used. */
+  commands: { name: string; about: string; refused?: string }[];
   open?: SessionView & { project: string; session: string };
 }
 
@@ -119,6 +149,8 @@ interface TeamApi {
   send(text: string): Promise<void>;
   /** `role` only for "try-again" from the roles panel. */
   act(action: TeamAction, role?: string): Promise<void>;
+  /** A button of the step bar. */
+  command(action: string): Promise<void>;
   setModels(role: string, models: ModelChoice[]): Promise<void>;
   chooseSkillsFolder(): Promise<void>;
   onChanged(listener: () => void): void;

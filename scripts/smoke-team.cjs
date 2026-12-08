@@ -20,11 +20,19 @@ for (const role of ROLES) {
 }
 mkdirSync(process.env.AI_DESKTOP_HOME, { recursive: true });
 writeFileSync(join(process.env.AI_DESKTOP_HOME, "settings.yaml"), `skillsFolder: ${JSON.stringify(skills)}\n`);
+// A command of your own that needs no GitHub: one role, then a question with a button.
+mkdirSync(join(process.env.AI_DESKTOP_HOME, "commands"), { recursive: true });
+writeFileSync(
+  join(process.env.AI_DESKTOP_HOME, "commands", "note.yaml"),
+  "name: note\nabout: Write a note\nsteps:\n  - {role: po, do: write a note}\n  - ask: Keep it?\n    options: [{label: Keep, then: stop}]\n",
+);
 
 // Stand-ins replace the login check and the runs before the app starts.
 require("../dist/main/team/app.js").TeamApp.prototype.ready = async () => ({ ok: true, why: "" });
 const calls = [];
 require("../dist/main/team/app.js").TeamApp.prototype.run = function (spec, onUpdate) {
+  // A command's calls answer at once and are not counted.
+  if (spec.prompt.includes("Command /")) return { result: Promise.resolve({ reply: "Written." }), stop: () => {} };
   calls.push(`${spec.role}:${spec.choice.cli}`);
   let end;
   const result = new Promise((done) => (end = done));
@@ -91,6 +99,20 @@ async function main() {
   await page("document.querySelector('#models li button').click()");
   await until("document.querySelectorAll('#models li').length === 1 && !document.getElementById('editor-warning').hidden", "warning under 2 models");
   await shot("team-models.png");
+
+  await page("const m = document.getElementById('message'); m.value = '/'; m.dispatchEvent(new Event('input'))");
+  await until("document.querySelectorAll('#command-list li').length === 3", "/ lists the commands");
+  await shot("team-commands.png");
+  await send("/issue an idea");
+  await until(`${chat}.includes('did not start')`, "a folder without git is named");
+  await send("/note");
+  const steps = "document.getElementById('steps').innerText";
+  await until(`${steps}.includes('Keep it?') && ${steps}.includes('✓ po')`, "step bar waits for you");
+  await shot("team-steps.png");
+  await page("[...document.querySelectorAll('#steps button')].find(b => b.textContent === 'Keep').click()");
+  await until(`${steps}.includes('done')`, "the option ends the command");
+  await page("[...document.querySelectorAll('#steps button')].find(b => b.textContent === 'Close').click()");
+  await until("document.getElementById('steps').offsetHeight === 0", "Close hides the step bar");
 }
 
 main()
