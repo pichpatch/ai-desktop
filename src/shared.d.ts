@@ -27,7 +27,70 @@ interface CliStatus {
   usage: CliUsage;
 }
 
+type AgentCliId = "claude" | "codex" | "opencode";
+type RunState = "idle" | "running" | "limit" | "no-model" | "interrupted";
+type RunAnswer = "continue" | "retry" | "stop";
+
+interface ModelEntry {
+  cli: AgentCliId;
+  model: string;
+  effort: string;
+}
+
+interface RoleView {
+  name: string;
+  state: "free" | "working" | "unavailable";
+  models: (ModelEntry & { api: boolean; awayUntil?: number })[];
+}
+
+interface ChatMessage {
+  /** "owner", "app" or a role. */
+  from: string;
+  to?: string;
+  text: string;
+  model?: string;
+  api?: boolean;
+  at: string;
+}
+
+interface SessionView {
+  messages: ChatMessage[];
+  roles: RoleView[];
+  run: { status: RunState; role?: string; model?: string; activity?: string };
+}
+
+interface ProjectView {
+  id: string;
+  name: string;
+  directory: string;
+  brief: string;
+  sessions: { id: string; name: string }[];
+}
+
+interface TeamState {
+  projects: ProjectView[];
+  skillsFolder: string;
+  skillsProblem: string;
+}
+
+interface TeamApi {
+  state(): Promise<TeamState>;
+  chooseDirectory(): Promise<string>;
+  chooseSkills(): Promise<TeamState>;
+  createProject(name: string, directory: string, brief: string): Promise<{ project: string; session: string }>;
+  createSession(project: string): Promise<string>;
+  session(project: string, session: string): Promise<SessionView>;
+  send(project: string, session: string, text: string): Promise<void>;
+  answer(project: string, session: string, answer: RunAnswer): Promise<void>;
+  stop(project: string, session: string): Promise<void>;
+  switchModel(project: string, session: string): Promise<void>;
+  setModels(project: string, session: string, role: string, models: ModelEntry[]): Promise<void>;
+  refresh(): Promise<void>;
+  onChanged(listener: (project: string, session: string) => void): void;
+}
+
 interface DesktopApi {
+  team: TeamApi;
   status(): Promise<CliStatus[]>;
   openSite(id: CliId): Promise<void>;
   chooseFolder(): Promise<string>;

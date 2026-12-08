@@ -2,8 +2,12 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, type IpcMain
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { findCli } from "./clis";
+import { Team } from "./engine";
 import { isOwnPage } from "./page";
+import { realDeps } from "./runtime";
 import { allStatuses } from "./status";
+import { Store } from "./store";
+import { registerTeam } from "./team-ipc";
 import { stopUsage } from "./usage";
 import { hasTerminal, resizeTerminal, startTerminal, stopAllTerminals, stopTerminal, writeTerminal } from "./terminal";
 
@@ -12,6 +16,12 @@ const PAGE = join(__dirname, "../renderer/index.html");
 let window: BrowserWindow | undefined;
 let folder = homedir();
 let quitting = false;
+// AI_DESKTOP_DATA lets `pnpm smoke` use a throwaway folder.
+const store = new Store(process.env.AI_DESKTOP_DATA ?? join(homedir(), ".ai-desktop"));
+const team = new Team(
+  store,
+  realDeps((project, session) => send("team-changed", project, session)),
+);
 
 /** Only our own page may talk to the main process. Checked by: pnpm smoke; isOwnPage in test/main.test.ts */
 function allowed(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
@@ -58,6 +68,16 @@ function createWindow(): void {
 
 /** Connects the window's requests to the main process. Checked by: pnpm smoke. */
 function register(): void {
+  registerTeam({
+    team,
+    store,
+    check: (event) => {
+      check(event);
+      // A run started now would not be waited for.
+      if (quitting) throw new Error("The app is quitting");
+    },
+    window: () => window!,
+  });
   ipcMain.handle("status", (event) => {
     check(event);
     // A check started now would start programs that nothing ends.
@@ -116,9 +136,9 @@ app.on("before-quit", (event) => {
   const again = quitting;
   quitting = true;
   stopUsage();
-  if (again || !hasTerminal()) return;
+  if (again || (!hasTerminal() && !team.busy())) return;
   event.preventDefault();
-  void stopAllTerminals().finally(() => app.quit());
+  void Promise.all([stopAllTerminals(), team.stopAll()]).finally(() => app.quit());
 });
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();

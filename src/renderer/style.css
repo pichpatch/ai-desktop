@@ -13,7 +13,8 @@
 html, body { margin: 0; height: 100%; }
 body {
   display: grid;
-  grid-template-columns: 300px 1fr;
+  grid-template-columns: 220px minmax(0, 1fr) auto;
+  grid-template-rows: 100%;
   background: var(--bg);
   color: var(--text);
   font: 13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
@@ -24,7 +25,7 @@ h1 { margin: 0; font-size: 14px; }
 button { background: #2a2f38; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; font: inherit; cursor: pointer; }
 button:hover { background: #343a45; }
 button:disabled { opacity: 0.5; cursor: default; }
-ul { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; }
+ul, ol { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; }
 li { padding: 12px; border-bottom: 1px solid var(--line); }
 .name { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--gray); }
@@ -45,3 +46,42 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; posit
 #terminal { flex: 1; min-height: 0; padding: 8px; }
 #empty { position: absolute; inset: 0; display: grid; place-content: center; grid-auto-flow: column; gap: 4px; color: var(--muted); pointer-events: none; }
 #empty[hidden] { display: none; }
+
+/* Team: projects on the left, chat in the middle, roles on the right. */
+[hidden] { display: none !important; }
+h2 { margin: 0; font-size: 13px; }
+input, select, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }
+nav, .side { display: flex; flex-direction: column; background: var(--panel); min-height: 0; }
+nav { border-right: 1px solid var(--line); }
+.side { width: 290px; border-left: 1px solid var(--line); }
+.foot { display: grid; gap: 6px; padding: 12px; border-top: 1px solid var(--line); }
+.view { display: flex; flex-direction: column; min-width: 0; min-height: 0; grid-column: 2; grid-row: 1; }
+.accounts { display: grid; grid-template-columns: 300px minmax(0, 1fr); grid-template-rows: 100%; grid-column: 2 / -1; }
+.warn { color: #d29922; margin: 0; overflow-wrap: anywhere; }
+#projects button { display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 0; padding: 5px 12px; }
+#projects button.chosen { background: #2a2f38; }
+#projects .project-name { padding: 10px 12px 2px; font-weight: 600; }
+#messages { padding: 0 12px; }
+#messages li { padding: 10px 0; }
+#messages .who { color: var(--muted); font-weight: 600; }
+#messages .text { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+#messages li.app { color: var(--muted); font-style: italic; padding: 4px 0; }
+#run { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
+#run span { margin-right: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#send-error { padding: 0 12px; }
+#composer { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--line); }
+#composer textarea { flex: 1; resize: vertical; }
+#roles li { padding: 0; border: 0; }
+#roles button { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; border-radius: 0; padding: 5px 12px; text-align: left; }
+#roles button.chosen { background: #2a2f38; }
+#roles .dot.free { background: var(--green); }
+#roles .dot.working { background: var(--red); }
+#roles .used { margin-left: auto; color: var(--muted); font-size: 11px; }
+#editor { border-top: 1px solid var(--line); padding: 12px; display: grid; gap: 8px; max-height: 55%; overflow: auto; }
+#models li { display: flex; align-items: center; gap: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 4px; cursor: grab; }
+#models li span { flex: 1; overflow-wrap: anywhere; }
+#add-model { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+#add-name { grid-column: 1 / -1; grid-row: 2; }
+#project-form { display: grid; gap: 12px; padding: 16px; max-width: 520px; justify-items: start; }
+#project-form label { display: grid; gap: 4px; width: 100%; }
+.pick { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }

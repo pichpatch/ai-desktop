@@ -11,28 +11,99 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <aside>
+    <nav>
       <header>
         <h1>AI Desktop</h1>
-        <button id="refresh" type="button">Check again</button>
+        <button id="new-project" type="button">New project</button>
       </header>
-      <ul id="clis" aria-live="polite"></ul>
-      <section class="folder">
-        <span class="label">Open in folder</span>
-        <span id="folder"></span>
-        <button id="choose" type="button">Change…</button>
-      </section>
-    </aside>
-    <main>
-      <header>
-        <span id="title">No terminal open</span>
-        <button id="stop" type="button" hidden>Stop</button>
-      </header>
-      <div id="terminal"></div>
-      <p id="empty">Press <strong>Open</strong> on the left.</p>
-    </main>
+      <ul id="projects"></ul>
+      <div class="foot">
+        <button id="tab-accounts" type="button">Accounts and terminal</button>
+        <button id="skills" type="button">Skills folder…</button>
+        <p id="skills-problem" class="warn" hidden></p>
+      </div>
+    </nav>
+
+    <section id="chat-view" class="view" hidden>
+      <header><span id="chat-title"></span></header>
+      <ol id="messages" aria-live="polite"></ol>
+      <div id="run" hidden></div>
+      <p id="send-error" class="warn" role="alert" hidden></p>
+      <form id="composer">
+        <textarea id="message" rows="3" placeholder="Message pm, or @role. Enter sends, Shift+Enter adds a line." aria-label="Message"></textarea>
+        <button id="send" type="submit">Send</button>
+      </form>
+    </section>
+
+    <section id="roles-view" class="side" hidden>
+      <header><span>Roles</span></header>
+      <ul id="roles"></ul>
+      <div id="editor" hidden>
+        <h2 id="editor-title"></h2>
+        <p id="editor-warn" class="warn" hidden></p>
+        <ol id="models"></ol>
+        <form id="add-model">
+          <select id="add-cli" aria-label="CLI">
+            <option value="claude">claude</option>
+            <option value="codex">codex</option>
+            <option value="opencode">opencode</option>
+          </select>
+          <input id="add-name" list="model-names" placeholder="model" aria-label="Model" required />
+          <datalist id="model-names"></datalist>
+          <select id="add-effort" aria-label="Effort">
+            <option value="">default effort</option>
+            <option>low</option>
+            <option>medium</option>
+            <option>high</option>
+            <option>xhigh</option>
+            <option>max</option>
+          </select>
+          <button type="submit">Add</button>
+        </form>
+        <p id="editor-error" class="warn" role="alert" hidden></p>
+      </div>
+    </section>
+
+    <section id="project-view" class="view" hidden>
+      <header><span>New project</span></header>
+      <form id="project-form">
+        <label>Name <input id="project-name" required maxlength="100" /></label>
+        <div class="pick">
+          <button id="project-pick" type="button">Choose folder…</button>
+          <span id="project-directory">No folder chosen</span>
+        </div>
+        <label>Brief <textarea id="project-brief" rows="5" maxlength="5000"></textarea></label>
+        <p id="project-error" class="warn" role="alert" hidden></p>
+        <button type="submit">Create</button>
+      </form>
+    </section>
+
+    <section id="accounts-view" class="view accounts">
+      <aside>
+        <header>
+          <h2>Accounts</h2>
+          <button id="refresh" type="button">Check again</button>
+        </header>
+        <ul id="clis" aria-live="polite"></ul>
+        <section class="folder">
+          <span class="label">Open in folder</span>
+          <span id="folder"></span>
+          <button id="choose" type="button">Change…</button>
+        </section>
+      </aside>
+      <main>
+        <header>
+          <span id="title">No terminal open</span>
+          <button id="stop" type="button" hidden>Stop</button>
+        </header>
+        <div id="terminal"></div>
+        <p id="empty">Press <strong>Open</strong> on the left.</p>
+      </main>
+    </section>
+
     <script src="vendor/xterm.js"></script>
     <script src="vendor/addon-fit.js"></script>
     <script src="renderer.js"></script>
+    <script src="team.js"></script>
   </body>
 </html>
