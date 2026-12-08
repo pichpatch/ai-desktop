@@ -33,4 +33,13 @@ describe("status runner", () => {
     const binary = standIn("codex", `echo 'Not logged in' >&2; exit 1`);
     expect((await ask(findCli("codex"), binary, "/bin")).state).toBe("logged-out");
   });
+
+  it("shows Codex usage from its app server when logged in", async () => {
+    const limits = { primary: { usedPercent: 10, windowDurationMins: 300 } };
+    const answer = JSON.stringify({ id: 2, result: { rateLimits: limits } });
+    standIn("codex", `if [ "$1" = app-server ]; then read a; echo '${answer}'; else echo 'Logged in using ChatGPT'; fi`);
+    // Only the folder with the stand-ins is searched first; claude there is the one above.
+    const rows = await allStatuses(dir);
+    expect(rows.find((r) => r.id === "codex")?.usage.windows).toEqual([{ label: "5h", leftPercent: 90 }]);
+  });
 });

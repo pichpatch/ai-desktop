@@ -63,12 +63,16 @@ export async function readClaudeUsage(): Promise<CliUsage> {
  */
 export async function allStatuses(searchIn?: string): Promise<CliStatus[]> {
   const path = searchIn ?? (await currentPath());
-  return Promise.all(
+  const rows = await Promise.all(
     CLIS.map(async (cli) => {
       const binary = findBinary(cli.id, path);
       const verdict: Verdict = binary ? await ask(cli, binary, path) : { state: "not-installed", detail: "" };
       const usage = await usageOf(cli, binary, path, verdict);
       return { id: cli.id, name: cli.name, state: verdict.state, detail: verdict.detail, usage };
     }),
+  );
+  // A Claude read may have finished while the slower checks ran.
+  return rows.map((row) =>
+    row.id === "claude" && row.state === "logged-in" ? { ...row, usage: lastClaudeUsage() } : row,
   );
 }

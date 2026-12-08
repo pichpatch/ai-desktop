@@ -45,7 +45,11 @@ async function main() {
   result.usage = await page(
     "[...document.querySelectorAll('#clis li')].map(li => li.dataset.id + ': ' + li.querySelector('.usage').textContent)",
   );
-  if (!result.usage[1].includes("% left")) result.failed.push("Codex usage is shown");
+  // Only a logged-in Codex has numbers to show.
+  const codex = "document.querySelector('li[data-id=codex]')";
+  if (await page(`${codex}.classList.contains('logged-in') && !${codex}.querySelector('.usage meter')`)) {
+    result.failed.push("Codex usage is shown");
+  }
   result.noNodeInPage = await page("typeof require === 'undefined' && typeof process === 'undefined'");
   if (!result.noNodeInPage) result.failed.push("page has no Node access");
   await shot("status.png");

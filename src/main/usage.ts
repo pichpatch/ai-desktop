@@ -1,12 +1,12 @@
 // How much of each subscription is left, read only from what the CLI itself reports.
 // Codex and agy answer for free. Claude reports it only during a run, so reading it costs quota.
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { homedir } from "node:os";
 
 /** One usage window, with the share left kept between 0 and 100. Test: test/usage.test.ts */
-export function window(label: string, leftPercent: number, resetsAt?: number): UsageWindow {
+export function usageWindow(label: string, leftPercent: number, resetsAt?: number): UsageWindow {
   const left = Math.round(Math.min(100, Math.max(0, leftPercent)));
-  return { label, leftPercent: left, ...(resetsAt && Number.isFinite(resetsAt) ? { resetsAt } : {}) };
+  return { label, leftPercent: left, ...(Number.isFinite(resetsAt) ? { resetsAt } : {}) };
 }
 
 /** A window length in minutes as a short name. Test: test/usage.test.ts */
@@ -21,7 +21,7 @@ export function codexWindows(message: any): UsageWindow[] | undefined {
   const limits = message.result?.rateLimits;
   return [limits?.primary, limits?.secondary]
     .filter((l) => typeof l?.usedPercent === "number" && typeof l?.windowDurationMins === "number")
-    .map((l) => window(span(l.windowDurationMins), 100 - l.usedPercent, l.resetsAt));
+    .map((l) => usageWindow(span(l.windowDurationMins), 100 - l.usedPercent, l.resetsAt));
 }
 
 /** One line of a Claude `stream-json` run to its usage windows. Test: test/usage.test.ts */
@@ -33,7 +33,24 @@ export function claudeWindows(event: any): UsageWindow[] | undefined {
     ["seven_day", "weekly"],
   ]
     .filter(([key]) => typeof all[key]?.utilization === "number")
-    .map(([key, label]) => window(label, 100 - all[key].utilization * 100, all[key].resetsAt));
+    .map(([key, label]) => usageWindow(label, 100 - all[key].utilization * 100, all[key].resetsAt));
+}
+
+// Usage programs still running, so that quitting can end them.
+const running = new Set<ChildProcess>();
+
+/** Kills a program and everything it started. Test: test/usage.test.ts */
+function kill(child: ChildProcess): void {
+  try {
+    if (child.pid) process.kill(-child.pid, "SIGKILL");
+  } catch {
+    // already gone
+  }
+}
+
+/** Ends every usage read that is still running. Test: test/usage.test.ts */
+export function stopUsage(): void {
+  for (const child of running) kill(child);
 }
 
 /**
@@ -50,11 +67,13 @@ export function readLines(
   timeout = 30_000,
 ): Promise<UsageWindow[]> {
   return new Promise((resolve) => {
-    const child = spawn(binary, args, { cwd: homedir(), env, stdio: ["pipe", "pipe", "ignore"] });
+    const child = spawn(binary, args, { cwd: homedir(), env, stdio: ["pipe", "pipe", "ignore"], detached: true });
+    running.add(child);
     let rest = "";
     const done = (windows: UsageWindow[]) => {
       clearTimeout(timer);
-      child.kill("SIGKILL");
+      kill(child);
+      running.delete(child);
       resolve(windows);
     };
     const timer = setTimeout(() => done([]), timeout);
@@ -80,7 +99,10 @@ export function readLines(
   });
 }
 
-/** Codex usage through its app server. Sends no prompt, so it uses no quota. Checked by: pnpm smoke. */
+/**
+ * Codex usage through its app server. Side effect: starts that server, then ends it. Sends no
+ * prompt, so it uses no quota. Test: test/status.test.ts
+ */
 export async function codexUsage(binary: string, env: NodeJS.ProcessEnv): Promise<CliUsage> {
   const input = [
     { id: 1, method: "initialize", params: { clientInfo: { name: "ai-desktop", version: "0.0.1" } } },
@@ -93,26 +115,33 @@ export async function codexUsage(binary: string, env: NodeJS.ProcessEnv): Promis
   return { windows, note: windows.length ? "" : "Usage unknown" };
 }
 
-// A one-word run on the smallest model: no tools, skills or MCP servers, and no saved session.
+// A one-word run on the smallest model. Safe mode leaves out CLAUDE.md, hooks, plugins and
+// MCP servers; the rest turns off tools and skills and saves no session.
 const CLAUDE_ARGS = [
-  "-p", "reply ok", "--model", "haiku", "--output-format", "stream-json", "--verbose",
+  "-p", "reply ok", "--safe-mode", "--model", "haiku", "--output-format", "stream-json", "--verbose",
   "--no-session-persistence", "--disable-slash-commands", "--strict-mcp-config", "--tools", "",
 ];
 
 let claudeLast: CliUsage = { windows: [], note: "Usage not read yet" };
 
-/** What the last Claude read in this app session found. */
+/** What the last Claude read in this app session found. Test: test/usage.test.ts */
 export function lastClaudeUsage(): CliUsage {
   return claudeLast;
 }
 
+let claudeReading: Promise<CliUsage> | undefined;
+
 /**
  * Reads Claude usage. Side effect: sends one tiny request, which uses a little quota, so it
- * runs only when the user asks. The result is kept in memory only. Checked by hand.
+ * runs only when the user asks. A second ask while one runs shares its answer. The result is
+ * kept in memory only. Test: test/usage.test.ts
  */
-export async function claudeUsage(binary: string, env: NodeJS.ProcessEnv): Promise<CliUsage> {
-  const windows = await readLines(binary, CLAUDE_ARGS, env, "", claudeWindows, 90_000);
-  const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  claudeLast = windows.length ? { windows, note: `Read at ${time}` } : { windows, note: "Could not read usage" };
-  return claudeLast;
+export function claudeUsage(binary: string, env: NodeJS.ProcessEnv): Promise<CliUsage> {
+  claudeReading ??= readLines(binary, CLAUDE_ARGS, env, "", claudeWindows, 90_000).then((windows) => {
+    const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    claudeLast = { windows, note: windows.length ? `Read at ${time}` : "Could not read usage" };
+    claudeReading = undefined;
+    return claudeLast;
+  });
+  return claudeReading;
 }

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { findCli } from "./clis";
 import { isOwnPage } from "./page";
 import { allStatuses, readClaudeUsage } from "./status";
+import { stopUsage } from "./usage";
 import { hasTerminal, resizeTerminal, startTerminal, stopAllTerminals, stopTerminal, writeTerminal } from "./terminal";
 
 const PAGE = join(__dirname, "../renderer/index.html");
@@ -63,6 +64,8 @@ function register(): void {
   });
   ipcMain.handle("claude-usage", (event) => {
     check(event);
+    // A read started now would not be ended.
+    if (quitting) throw new Error("The app is quitting");
     return readClaudeUsage();
   });
   ipcMain.handle("open-site", (event, id) => {
@@ -114,6 +117,7 @@ void app.whenReady().then(() => {
 
 // Wait for the CLIs to end before quitting, so that none is left running.
 app.on("before-quit", (event) => {
+  stopUsage();
   if (quitting || !hasTerminal()) return;
   event.preventDefault();
   quitting = true;

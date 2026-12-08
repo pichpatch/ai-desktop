@@ -97,6 +97,9 @@ async function open(cli: CliStatus, action: TerminalAction): Promise<void> {
   }
 }
 
+// Rows are redrawn during a Claude read, so its state is kept here and not in the button.
+let readingUsage = false;
+
 /** The usage lines of one row: a bar per window, then the note. */
 function usageBlock(usage: CliUsage): HTMLElement {
   const block = element("div", "usage");
@@ -118,18 +121,19 @@ function usageBlock(usage: CliUsage): HTMLElement {
 }
 
 /** Reads Claude usage, after the user agrees to spend a little quota on it. */
-async function readUsage(cli: CliStatus, press: HTMLButtonElement): Promise<void> {
-  if (!confirm("Reading Claude usage sends one tiny request and uses a little quota. Continue?")) return;
-  press.disabled = true;
-  press.textContent = "Reading…";
+async function readUsage(): Promise<void> {
+  if (readingUsage || !confirm("Reading Claude usage sends one tiny request and uses a little quota. Continue?")) return;
+  readingUsage = true;
+  render();
+  let usage: CliUsage;
   try {
-    cli.usage = await desktop.claudeUsage();
+    usage = await desktop.claudeUsage();
   } catch {
-    cli.usage = { windows: [], note: "Could not read usage" };
+    usage = { windows: [], note: "Could not read usage" };
   }
-  // A "Check again" may have replaced the rows meanwhile.
-  const current = statuses.find((s) => s.id === cli.id);
-  if (current) current.usage = cli.usage;
+  readingUsage = false;
+  const current = statuses.find((s) => s.id === "claude");
+  if (current?.state === "logged-in") current.usage = usage;
   render();
 }
 
@@ -150,7 +154,8 @@ function render(): void {
           button("Sign in", () => void open(cli, "signin")),
         );
         if (cli.id === "claude" && cli.state === "logged-in") {
-          const press = button("Read usage", () => void readUsage(cli, press));
+          const press = button(readingUsage ? "Reading…" : "Read usage", () => void readUsage());
+          press.disabled = readingUsage;
           actions.append(press);
         }
       }

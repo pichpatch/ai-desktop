@@ -1,5 +1,6 @@
 // The four CLIs: how to ask each one whether it is logged in, and how to sign in.
 // Only the CLI's own status output is read, never its credential files.
+import { usageWindow } from "./usage";
 
 export interface Verdict {
   state: CliState;
@@ -15,8 +16,6 @@ export interface Cli {
   site: string;
   parse(output: string, exitCode: number): Verdict;
 }
-
-import { window } from "./usage";
 
 const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g;
 const UNKNOWN: Verdict = { state: "unknown", detail: "Could not read the status" };
@@ -72,7 +71,7 @@ export function parseAgy(output: string): Verdict {
   const windows = groups
     .flatMap((group) => group.buckets ?? [])
     .filter((bucket) => typeof bucket.remaining_fraction === "number" && typeof bucket.window === "string")
-    .map((bucket) => window(bucket.window, bucket.remaining_fraction * 100, Date.parse(bucket.reset_time) / 1000));
+    .map((bucket) => usageWindow(bucket.window, bucket.remaining_fraction * 100, Date.parse(bucket.reset_time) / 1000));
   return windows.length ? { state: "logged-in", detail: "", usage: { windows, note: "" } } : UNKNOWN;
 }
 
