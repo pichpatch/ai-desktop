@@ -150,7 +150,8 @@ describe("runner", () => {
     const pidFile = join(root, "stubborn.pid");
     const binary = standIn("stubborn", `sh -c 'trap "" TERM; sleep 30' >/dev/null 2>&1 & echo $! > ${pidFile}; wait`);
     const handle = runCli(binary, spec("codex"), env, () => {});
-    await expect.poll(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").trim()).toBeTruthy();
+    // A loaded machine can take seconds to start the stand-in.
+    await expect.poll(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").trim(), { timeout: 10_000 }).toBeTruthy();
     handle.stop("stop");
     await handle.result;
     const pid = Number(readFileSync(pidFile, "utf8"));

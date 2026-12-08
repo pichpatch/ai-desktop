@@ -133,8 +133,16 @@ export class TeamApp {
 
   /** Everything the window shows. Checked by: pnpm smoke:team. */
   view(): TeamView {
-    const open = this.opened ? { ...this.opened, ...this.current().view() } : undefined;
-    return { projects: this.store.projects(), skillsFolder: this.store.skillsFolder(), skillsError: this.skillsError, open };
+    let open: TeamView["open"];
+    let sessionError = "";
+    try {
+      if (this.opened) open = { ...this.opened, ...this.current().view() };
+    } catch (error) {
+      // A damaged session file must not take the project list with it.
+      sessionError = error instanceof Error ? error.message : String(error);
+    }
+    const { skillsError } = this;
+    return { projects: this.store.projects(), skillsFolder: this.store.skillsFolder(), skillsError, sessionError, open };
   }
 
   /** The folder chosen in the dialog; only this one can become a project. Checked by: pnpm smoke:team. */

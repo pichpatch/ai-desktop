@@ -445,3 +445,34 @@ describe("agent-to-agent logs", () => {
     expect(again.view().waiting).toBeUndefined();
   });
 });
+
+describe("review of 77565c2", () => {
+  it("keeps two logs of the same words apart", async () => {
+    let held = true;
+    const h = harness((spec, nth) => {
+      if (spec.role === "pm") return say(spec.prompt.includes("have answered") ? "done" : "@dev: build it");
+      if (spec.role === "junior-dev") return held ? { limit: {} } : say("part done");
+      if (spec.prompt.includes("have answered")) return say("dev FINAL of the first");
+      return say(held && nth === 2 ? "@junior-dev: part" : "dev answers the second");
+    });
+    h.engine.send("first");
+    await h.engine.settled();
+    h.engine.send("second");
+    await h.engine.settled();
+    held = false;
+    h.engine.tryAgain();
+    await h.engine.settled();
+    const log = parse(readFileSync(join(h.deps.sessionDir, "pm-to-dev.yaml"), "utf8"));
+    expect(log.map((e: any) => e.answer)).toEqual(["dev FINAL of the first", "dev answers the second"]);
+  });
+
+  it("gives a new session the role's own last task and answer (plan §5)", async () => {
+    const h = harness(() => ({ reply: "the widget is blue" }));
+    h.engine.send("@dev what colour?");
+    await h.engine.settled();
+    h.engine.send("@dev and now?");
+    await h.engine.settled();
+    expect(h.calls[1].prompt).toContain("## Your own record");
+    expect(h.calls[1].prompt).toContain("Your answer: the widget is blue");
+  });
+});

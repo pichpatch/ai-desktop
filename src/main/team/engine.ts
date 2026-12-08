@@ -77,7 +77,7 @@ interface Job {
   level: number;
   report?: boolean;
   /** On a report call: the request another role made that this role is still answering. */
-  asked?: { from: string; request: string };
+  asked?: { from: string; request: string; id: number };
   handoff?: boolean;
   blocked?: Waiting["kind"];
   why?: string;
@@ -142,7 +142,8 @@ export class Engine {
     const next = Math.max(Number(saved.next) || 1, ...jobs.map((j) => Math.max(j.id, j.msg) + 1));
     for (const job of jobs) if (job.blocked && !BLOCKED.includes(job.blocked)) delete job.blocked;
     // `asked` names a log file, so it is kept only when it names a role.
-    for (const job of jobs) if (job.asked && !(isRole(String(job.asked.from)) && typeof job.asked.request === "string")) delete job.asked;
+    const sound = (a: NonNullable<Job["asked"]>) => isRole(String(a.from)) && typeof a.request === "string" && Number.isInteger(a.id);
+    for (const job of jobs) if (job.asked && !sound(job.asked)) delete job.asked;
     const counts = Object.fromEntries(
       Object.entries(saved.counts ?? {}).filter(([msg, n]) => Number.isInteger(n) && n >= 0 && jobs.some((j) => String(j.msg) === msg)),
     );
@@ -402,11 +403,12 @@ export class Engine {
    * that answer replaces the earlier one. Side effect: writes {from}-to-{to}.yaml.
    * Test: test/team-engine.test.ts
    */
-  private logAnswer({ from, request }: NonNullable<Job["asked"]>, to: string, answer: string, again?: boolean): void {
+  private logAnswer({ from, request, id }: NonNullable<Job["asked"]>, to: string, answer: string): void {
     const file = this.file(`${from}-to-${to}.yaml`);
-    const entries = this.deps.store.read<{ request: string }[]>(file, []);
-    const earlier = again ? entries.findLastIndex((e) => e.request === request) : -1;
-    const entry = { at: new Date().toISOString(), request, answer };
+    const entries = this.deps.store.read<{ id?: number }[]>(file, []);
+    // The id, not the words: the same thing can be asked twice while the first still waits.
+    const earlier = entries.findIndex((e) => e.id === id);
+    const entry = { id, at: new Date().toISOString(), request, answer };
     if (earlier < 0) entries.push(entry);
     else entries[earlier] = entry;
     this.deps.store.write(file, entries);
@@ -420,8 +422,8 @@ export class Engine {
     // What arrived while it ran is sent next time.
     if (sessionId) this.setSession(role, { key: choiceKey(choice), id: sessionId, seen });
     // Whose request this reply answers, if a role asked.
-    const asked = job.report ? job.asked : job.from === "you" ? undefined : { from: job.from, request: job.request };
-    if (asked) this.logAnswer(asked, role, reply, job.report);
+    const asked = job.report ? job.asked : job.from === "you" ? undefined : { from: job.from, request: job.request, id: job.id };
+    if (asked) this.logAnswer(asked, role, reply);
 
     let requests = agentRequests(reply);
     if (requests.length && job.level >= MAX_LEVELS) {
@@ -505,6 +507,7 @@ export class Engine {
         from: job.from,
         request: job.request,
         handoff: job.handoff ? { record: before, git } : undefined,
+        record: resume || reviewer || job.handoff ? undefined : deps.store.read<Progress | undefined>(file, undefined),
       });
       const progress: Progress = {
         request: job.request,

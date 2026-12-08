@@ -74,7 +74,7 @@ function drawChat(view: TeamView): void {
     node.append(element("div", "text", entry.text));
     return node;
   });
-  if (!view.open) entries.push(element("div", "entry notice", "Create a project, or open a session on the left."));
+  if (!view.open) entries.push(element("div", "entry notice", view.sessionError || "Create a project, or open a session on the left."));
   chatBox.replaceChildren(...entries);
   if (atEnd) chatBox.scrollTop = chatBox.scrollHeight;
 }

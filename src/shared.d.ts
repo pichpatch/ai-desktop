@@ -103,6 +103,8 @@ interface TeamView {
   skillsFolder: string;
   /** Why the skills folder cannot be used, or "". */
   skillsError: string;
+  /** Why the open session cannot be shown, or "". */
+  sessionError: string;
   open?: SessionView & { project: string; session: string };
 }
 

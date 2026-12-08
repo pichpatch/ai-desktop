@@ -23,6 +23,8 @@ export interface PromptInput {
   from: string;
   request: string;
   handoff?: { record: Progress | undefined; git: string };
+  /** The role's last task, for a new session that is not taking over unfinished work. */
+  record?: Progress;
 }
 
 const CHAT_MAX = 60_000;
@@ -65,6 +67,9 @@ export function buildPrompt(input: PromptInput): string {
     );
   }
   if (talk) parts.push(`## ${fresh ? "Conversation so far" : "New since your last turn"}\n\n${talk}`);
+  if (fresh && input.record?.response) {
+    parts.push(`## Your own record\n\nYour last task: ${input.record.request}\n\nYour answer: ${input.record.response}`);
+  }
   if (input.handoff) parts.push(handoffText(input.handoff));
   parts.push(`## Your task now, from ${input.from === "you" ? "the owner" : input.from}\n\n${input.request}`);
   return parts.join("\n\n");
