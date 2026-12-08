@@ -5,6 +5,8 @@ const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 
 const out = process.argv[process.argv.length - 1];
+// The smoke test never touches your own projects.
+process.env.AI_DESKTOP_HOME = join(out, "app-home");
 const startPath = process.env.PATH;
 const result = { startPath, failed: [], consoleErrors: [] };
 require("../dist/main/main.js");
@@ -39,6 +41,7 @@ async function main() {
   };
   const shot = async (name) => writeFileSync(join(out, name), (await window.webContents.capturePage()).toPNG());
 
+  await page("document.getElementById('tab-clis').click()");
   await until("document.querySelectorAll('#clis li').length === 4", "four status rows");
   result.statuses = await page(
     "[...document.querySelectorAll('#clis li')].map(li => li.dataset.id + ': ' + li.querySelector('.state').textContent)",

@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { findCli } from "./clis";
 import { isOwnPage } from "./page";
 import { allStatuses } from "./status";
+import type { TeamApp } from "./team/app";
+import { registerTeam } from "./team/ipc";
 import { stopUsage } from "./usage";
 import { hasTerminal, resizeTerminal, startTerminal, stopAllTerminals, stopTerminal, writeTerminal } from "./terminal";
 
@@ -12,6 +14,7 @@ const PAGE = join(__dirname, "../renderer/index.html");
 let window: BrowserWindow | undefined;
 let folder = homedir();
 let quitting = false;
+let team: TeamApp | undefined;
 
 /** Only our own page may talk to the main process. Checked by: pnpm smoke; isOwnPage in test/main.test.ts */
 function allowed(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
@@ -58,6 +61,7 @@ function createWindow(): void {
 
 /** Connects the window's requests to the main process. Checked by: pnpm smoke. */
 function register(): void {
+  team = registerTeam(check, () => window, () => send("team-changed"));
   ipcMain.handle("status", (event) => {
     check(event);
     // A check started now would start programs that nothing ends.
@@ -116,6 +120,7 @@ app.on("before-quit", (event) => {
   const again = quitting;
   quitting = true;
   stopUsage();
+  team?.shutdown();
   if (again || !hasTerminal()) return;
   event.preventDefault();
   void stopAllTerminals().finally(() => app.quit());

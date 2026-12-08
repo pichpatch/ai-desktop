@@ -1,0 +1,505 @@
+// One session's role calls: who runs next, the `@` chain and its limits, and moving to the next
+// model when one is not available. Everything it must remember is in the session's files.
+import { join } from "node:path";
+import type { RunSpec, Update } from "./adapters";
+import { agentRequests, ownerTargets } from "./mentions";
+import { buildPrompt, type Progress } from "./prompt";
+import { choiceKey, choiceLabel, defaultModels, isRole, mayCall, REVIEWERS, ROLES, validChoice } from "./roles";
+import type { Handle, RunResult } from "./runner";
+import type { Store } from "./store";
+
+const MAX_LEVELS = 3;
+const MAX_RUNS = 10;
+const RETRY_AFTER_MS = 15 * 60_000;
+const REPORT =
+  "The roles you asked have answered; their replies are above. Continue your task. " +
+  "Report to the owner, or ask again only if work is still missing.";
+
+/** Models that are not used for a while. Shared by all sessions; forgotten when the app quits. */
+export class Availability {
+  private marks = new Map<string, { until: number; why: string }>();
+
+  constructor(readonly now: () => number = Date.now) {}
+
+  /** The mark on a model that still holds. Test: test/team-engine.test.ts */
+  get(key: string): { until: number; why: string } | undefined {
+    const mark = this.marks.get(key);
+    if (mark && mark.until <= this.now()) this.marks.delete(key);
+    return this.marks.get(key);
+  }
+
+  /** Test: test/team-engine.test.ts */
+  mark(key: string, until: number, why: string): void {
+    this.marks.set(key, { until, why });
+  }
+
+  /** Test: test/team-engine.test.ts */
+  clear(keys: string[]): void {
+    keys.forEach((key) => this.marks.delete(key));
+  }
+}
+
+export type Lock = <T>(key: string, run: () => Promise<T>) => Promise<T>;
+
+/** Runs one at a time per key: one agent per project folder. Test: test/team-engine.test.ts */
+export function createLock(): Lock {
+  const tails = new Map<string, Promise<unknown>>();
+  return (key, run) => {
+    const next = (tails.get(key) ?? Promise.resolve()).then(run, run);
+    tails.set(key, next.catch(() => {}));
+    return next;
+  };
+}
+
+export interface Deps {
+  store: Store;
+  sessionDir: string;
+  project: { name: string; brief: string; directory: string };
+  skills: { dir: string; roleFile(role: string): string };
+  /** Whether a CLI is installed and signed in. */
+  ready(cli: AgentCli): Promise<{ ok: boolean; why: string }>;
+  api(choice: ModelChoice): boolean;
+  run(spec: RunSpec, onUpdate: (update: Update) => void): Handle;
+  gitState(directory: string): Promise<string>;
+  availability: Availability;
+  lock: Lock;
+  changed(): void;
+}
+
+interface Job {
+  id: number;
+  /** The owner's message it comes from; the run limit counts per message. */
+  msg: number;
+  role: string;
+  from: string;
+  request: string;
+  level: number;
+  report?: boolean;
+  handoff?: boolean;
+  blocked?: Waiting["kind"];
+  why?: string;
+}
+
+interface Queue {
+  next: number;
+  jobs: Job[];
+  counts: Record<string, number>;
+  running?: number;
+}
+
+interface Config {
+  roles: Record<string, ModelChoice[]>;
+  sessions: Record<string, { key: string; id: string; seen: number }>;
+}
+
+type Outcome = { reply: string; choice: ModelChoice; sessionId?: string } | "no-model" | "stopped" | "quit";
+
+export class Engine {
+  private queue: Queue;
+  private active: { job: Job; choice?: ModelChoice; handle?: Handle; stop?: boolean } | undefined;
+  private pumping: Promise<void> | undefined;
+  private closed = false;
+
+  /** Side effects: writes the session's first config; marks a run cut off by a quit. Test: test/team-engine.test.ts */
+  constructor(private readonly deps: Deps) {
+    this.queue = deps.store.read<Queue>(this.file("queue.yaml"), { next: 1, jobs: [], counts: {} });
+    // Nothing starts by itself after a restart: the cut-off call waits for Retry.
+    const cut = this.queue.jobs.find((j) => j.id === this.queue.running) ?? this.queue.jobs.find((j) => !j.blocked);
+    if (cut && !cut.blocked) {
+      cut.blocked = "interrupted";
+      cut.handoff = true;
+    }
+    this.queue.running = undefined;
+    this.save();
+    this.writeConfig(this.config());
+  }
+
+  /** A file of this session. Test: test/team-engine.test.ts */
+  private file(name: string): string {
+    return join(this.deps.sessionDir, name);
+  }
+
+  /** Writes the queue. Side effect: queue.yaml. Test: test/team-engine.test.ts */
+  private save(): void {
+    this.deps.store.write(this.file("queue.yaml"), this.queue);
+  }
+
+  /** The model lists and saved sessions, with defaults for what is missing. Test: test/team-engine.test.ts */
+  private config(): Config {
+    const saved = this.deps.store.read<Partial<Config>>(this.file("config.yaml"), {});
+    const roles: Config["roles"] = {};
+    for (const role of ROLES) {
+      // Agents can edit this file, so each entry is checked before it becomes an argument.
+      const models = (saved.roles?.[role] ?? []).map(validChoice).filter((c) => c !== undefined);
+      roles[role] = models.length ? models : defaultModels(role);
+    }
+    return { roles, sessions: saved.sessions ?? {} };
+  }
+
+  /** Side effect: writes config.yaml. Test: test/team-engine.test.ts */
+  private writeConfig(config: Config): void {
+    this.deps.store.write(this.file("config.yaml"), config);
+  }
+
+  /** Remembers or forgets a role's CLI session. Side effect: writes config.yaml. Test: test/team-engine.test.ts */
+  private setSession(role: string, session: Config["sessions"][string] | undefined): void {
+    const config = this.config();
+    if (session) config.sessions[role] = session;
+    else delete config.sessions[role];
+    this.writeConfig(config);
+  }
+
+  /** The conversation so far. Test: test/team-engine.test.ts */
+  private chat(): ChatEntry[] {
+    return this.deps.store.read<ChatEntry[]>(this.file("conversation.yaml"), []);
+  }
+
+  /** Adds a chat entry and returns the new length. Side effect: writes conversation.yaml. Test: test/team-engine.test.ts */
+  private append(entry: Omit<ChatEntry, "at">): number {
+    const chat = this.chat();
+    chat.push({ at: new Date().toISOString(), ...entry });
+    this.deps.store.write(this.file("conversation.yaml"), chat);
+    this.deps.changed();
+    return chat.length;
+  }
+
+  /** A line from the app in the chat; agents are not sent it. Side effect: as append. Test: test/team-engine.test.ts */
+  private notice(text: string): void {
+    this.append({ from: "app", text, kind: "notice" });
+  }
+
+  /** The owner's message. Side effects: writes it and starts the roles it names, or `pm`. Test: test/team-engine.test.ts */
+  send(text: string): void {
+    const message = text.trim();
+    if (!message) return;
+    this.append({ from: "you", text: message, kind: "message" });
+    const { roles, unknown } = ownerTargets(message);
+    unknown.forEach((name) => this.notice(`There is no role named ${name}.`));
+    if (!roles.length && unknown.length) return;
+    const msg = this.queue.next++;
+    for (const role of roles.length ? roles : ["pm"]) {
+      this.queue.jobs.push({ id: this.queue.next++, msg, role, from: "you", request: message, level: 1 });
+    }
+    this.save();
+    this.pump();
+  }
+
+  /** Stops the running role, or drops the request that is waiting. Side effect: kills the run. Test: test/team-engine.test.ts */
+  stop(): void {
+    if (this.active) {
+      this.active.stop = true;
+      this.active.handle?.stop("stop");
+      return;
+    }
+    const waiting = this.queue.jobs.find((j) => j.blocked);
+    if (!waiting) return;
+    this.drop(waiting.msg);
+    this.notice(`Dropped the unfinished request for ${waiting.role}.`);
+  }
+
+  /** Moves the running role to its next model. Side effect: kills the run. Test: test/team-engine.test.ts */
+  switchModel(): void {
+    this.active?.handle?.stop("switch");
+  }
+
+  /** Goes on after the run limit. Test: test/team-engine.test.ts */
+  proceed(): void {
+    this.unblock();
+  }
+
+  /** Runs an interrupted or failed call again. Test: test/team-engine.test.ts */
+  retry(): void {
+    this.unblock();
+  }
+
+  /** Uses a role's models again now, and runs what was waiting for one. Test: test/team-engine.test.ts */
+  tryAgain(role?: string): void {
+    const name = role ?? this.queue.jobs.find((j) => j.blocked)?.role;
+    if (name && isRole(name)) this.deps.availability.clear(this.config().roles[name].map(choiceKey));
+    if (!role) this.unblock();
+    else this.deps.changed();
+  }
+
+  /** Lets the first waiting call run again. Side effect: may start runs. Test: test/team-engine.test.ts */
+  private unblock(): void {
+    const job = this.queue.jobs.find((j) => j.blocked);
+    if (!job) return;
+    if (job.blocked === "limit") this.queue.counts[job.msg] = 0;
+    delete job.blocked;
+    delete job.why;
+    this.save();
+    this.deps.changed();
+    this.pump();
+  }
+
+  /** Saves a role's model list, first one in use. Side effect: writes config.yaml. Test: test/team-engine.test.ts */
+  setModels(role: string, models: unknown): void {
+    const valid = Array.isArray(models) ? models.map(validChoice).filter((c) => c !== undefined) : [];
+    if (!isRole(role) || !valid.length) throw new Error("A role needs at least one model");
+    const config = this.config();
+    config.roles[role] = valid;
+    this.writeConfig(config);
+    this.deps.changed();
+  }
+
+  /** Ends the running call without losing it; used when the app quits. Test: test/team-engine.test.ts */
+  shutdown(): void {
+    this.closed = true;
+    this.active?.handle?.stop("quit");
+  }
+
+  /** Resolves when nothing more will run without the owner. Test: test/team-engine.test.ts */
+  settled(): Promise<void> {
+    return this.pumping ?? Promise.resolve();
+  }
+
+  /** Everything the window shows for this session. Test: test/team-engine.test.ts */
+  view(): SessionView {
+    const config = this.config();
+    const job = this.queue.jobs.find((j) => j.blocked);
+    const texts: Record<Waiting["kind"], string> = {
+      limit: `This request has used ${MAX_RUNS} runs.`,
+      "no-model": `No model is available for ${job?.role}.`,
+      interrupted: `${job?.role} was interrupted.`,
+      problem: `${job?.role} could not run: ${job?.why}`,
+    };
+    const roles: RoleView[] = ROLES.map((name) => {
+      const models: ModelView[] = config.roles[name].map((choice) => ({
+        ...choice,
+        api: this.deps.api(choice),
+        ...this.deps.availability.get(choiceKey(choice)),
+      }));
+      const stuck = models.every((m) => m.until) || (job?.role === name && job.blocked === "no-model");
+      return { name, state: this.active?.job.role === name ? "working" : stuck ? "blocked" : "free", models };
+    });
+    const { active } = this;
+    return {
+      chat: this.chat(),
+      roles,
+      running: active?.handle && active.choice ? { role: active.job.role, model: active.choice, api: this.deps.api(active.choice) } : undefined,
+      waiting: job?.blocked ? { kind: job.blocked, role: job.role, text: texts[job.blocked] } : undefined,
+      queued: this.queue.jobs.filter((j) => !j.blocked && !(active?.handle && j.id === active.job.id)).length,
+    };
+  }
+
+  /** Removes everything one owner message asked for. Side effect: writes queue.yaml. Test: test/team-engine.test.ts */
+  private drop(msg: number): void {
+    this.queue.jobs = this.queue.jobs.filter((j) => j.msg !== msg);
+    delete this.queue.counts[msg];
+    this.save();
+    this.deps.changed();
+  }
+
+  /** Makes a call wait for the owner. Side effect: writes queue.yaml. Test: test/team-engine.test.ts */
+  private block(job: Job, kind: Waiting["kind"], why?: string): void {
+    job.blocked = kind;
+    job.why = why;
+    this.queue.running = undefined;
+    this.save();
+    this.deps.changed();
+  }
+
+  /** Starts working through the queue unless already doing so. Side effect: runs CLIs. Test: test/team-engine.test.ts */
+  private pump(): void {
+    if (this.pumping || this.closed) return;
+    this.pumping = this.drain()
+      // Only a session file that cannot be written gets here; the next action tries again.
+      .catch(() => {})
+      .finally(() => {
+        this.pumping = undefined;
+        this.deps.changed();
+      });
+  }
+
+  /** Runs calls one by one until none can run. Test: test/team-engine.test.ts */
+  private async drain(): Promise<void> {
+    while (!this.closed) {
+      // A waiting request holds back the rest of its own chain, not your later messages.
+      const held = new Set(this.queue.jobs.filter((j) => j.blocked).map((j) => j.msg));
+      const job = this.queue.jobs.find((j) => !held.has(j.msg));
+      if (!job) return;
+      try {
+        await this.step(job);
+      } catch (error) {
+        this.block(job, "problem", error instanceof Error ? error.message : String(error));
+      }
+    }
+  }
+
+  /** One queued call: the run limit, the run, and what its outcome means. Test: test/team-engine.test.ts */
+  private async step(job: Job): Promise<void> {
+    if ((this.queue.counts[job.msg] ?? 0) >= MAX_RUNS) return this.block(job, "limit");
+    const active: NonNullable<Engine["active"]> = { job };
+    this.active = active;
+    let outcome: Outcome;
+    try {
+      outcome = await this.deps.lock(this.deps.project.directory, () => this.call(job, active));
+    } finally {
+      this.active = undefined;
+    }
+    if (outcome === "quit") return;
+    this.queue.running = undefined;
+    if (outcome === "no-model") return this.block(job, "no-model");
+    if (outcome === "stopped") {
+      this.drop(job.msg);
+      return this.notice(`Stopped ${job.role}.`);
+    }
+    this.finish(job, outcome);
+  }
+
+  /** Records a reply and queues what it asks for. Side effects: writes the chat, queue and logs. Test: test/team-engine.test.ts */
+  private finish(job: Job, { reply, choice, sessionId }: Exclude<Outcome, string>): void {
+    const { role } = job;
+    this.queue.counts[job.msg] = (this.queue.counts[job.msg] ?? 0) + 1;
+    const seen = this.append({ from: role, text: reply, kind: "message", model: choiceLabel(choice), api: this.deps.api(choice) });
+    // The reply itself is already in the role's own session.
+    if (sessionId) this.setSession(role, { key: choiceKey(choice), id: sessionId, seen });
+    if (job.from !== "you" && !job.report) {
+      const log = this.file(`${job.from}-to-${role}.yaml`);
+      this.deps.store.write(log, [
+        ...this.deps.store.read<object[]>(log, []),
+        { at: new Date().toISOString(), request: job.request, answer: reply },
+      ]);
+    }
+
+    let requests = agentRequests(reply);
+    if (requests.length && job.level >= MAX_LEVELS) {
+      this.notice(`The chain reached ${MAX_LEVELS} levels, so ${role}'s request was not run. Send it yourself if you want it.`);
+      requests = [];
+    }
+    const allowed = requests.filter((r) => {
+      if (isRole(r.role) && mayCall(role, r.role)) return true;
+      const reason = isRole(r.role) ? `${role} may not ask ${r.role}.` : `There is no role named ${r.role}.`;
+      this.notice(r.role === "devops" ? `${reason} Only you call devops.` : reason);
+      return false;
+    });
+    const next: Job[] = allowed.map((r) => ({
+      id: this.queue.next++,
+      msg: job.msg,
+      role: r.role,
+      from: role,
+      request: r.request,
+      level: job.level + 1,
+    }));
+    if (next.length) {
+      const from = allowed.map((r) => r.role).join(", ");
+      next.push({ id: this.queue.next++, msg: job.msg, role, from, request: REPORT, level: job.level, report: true });
+    }
+    this.queue.jobs.splice(this.queue.jobs.indexOf(job), 1, ...next);
+    if (!this.queue.jobs.some((j) => j.msg === job.msg)) delete this.queue.counts[job.msg];
+    this.save();
+  }
+
+  /**
+   * One role call, moving along the role's models until one answers. Each model is tried at most
+   * twice, so this ends. Side effects: runs CLIs, writes the role's file and its session.
+   * Test: test/team-engine.test.ts
+   */
+  private async call(job: Job, active: NonNullable<Engine["active"]>): Promise<Outcome> {
+    const { deps } = this;
+    const { role } = job;
+    const tried = new Set<string>();
+    const failures = new Map<string, number>();
+    const skipped: string[] = [];
+    const cancelled = () => (this.closed ? "quit" : active.stop ? "stopped" : undefined);
+    for (;;) {
+      if (cancelled()) return cancelled()!;
+      const models = this.config().roles[role];
+      const choice = models.find((c) => !tried.has(choiceKey(c)) && !deps.availability.get(choiceKey(c)));
+      if (!choice) return "no-model";
+      const key = choiceKey(choice);
+      const ready = await deps.ready(choice.cli);
+      if (cancelled()) return cancelled()!;
+      if (!ready.ok) {
+        tried.add(key);
+        skipped.push(`${choiceLabel(choice)} is ${ready.why}`);
+        continue;
+      }
+
+      const record = this.config().sessions[role];
+      const first = choiceKey(models[0]);
+      if (record?.key !== key && (record || key !== first)) {
+        const mark = deps.availability.get(first);
+        const why = skipped.join("; ") || (mark && key !== first ? `${choiceLabel(models[0])}: ${mark.why}` : "");
+        this.notice(`${role} is now using ${choiceLabel(choice)}${why ? ` (${why})` : ""}.`);
+      }
+      const reviewer = REVIEWERS.includes(role);
+      const resume = !reviewer && record?.key === key ? record : undefined;
+      const chat = this.chat();
+      const file = this.file(`${role}.yaml`);
+      const before = job.handoff ? deps.store.read<Progress | undefined>(file, undefined) : undefined;
+      const git = job.handoff ? await deps.gitState(deps.project.directory) : "";
+      if (cancelled()) return cancelled()!;
+      const prompt = buildPrompt({
+        role,
+        project: deps.project,
+        sessionDir: deps.sessionDir,
+        roleFile: resume ? undefined : deps.skills.roleFile(role),
+        chat: reviewer ? [] : chat.slice(resume?.seen ?? 0),
+        from: job.from,
+        request: job.request,
+        handoff: job.handoff ? { record: before, git } : undefined,
+      });
+      const progress: Progress = {
+        request: job.request,
+        from: job.from,
+        model: key,
+        status: "running",
+        files: before?.files ?? [],
+        commands: before?.commands ?? [],
+        lastMessage: before?.lastMessage ?? "",
+        response: "",
+      };
+      deps.store.write(file, progress);
+      this.queue.running = job.id;
+      this.save();
+
+      const handle = deps.run(
+        { role, choice, prompt, sessionId: resume?.id, cwd: deps.project.directory, extraDirs: [deps.sessionDir, deps.skills.dir] },
+        (update) => this.track(role, key, chat.length, progress, update),
+      );
+      active.choice = choice;
+      active.handle = handle;
+      deps.changed();
+      const result: RunResult = await handle.result;
+      active.handle = undefined;
+
+      progress.status = result.reply ? "done" : result.stopped === "quit" ? "interrupted" : result.stopped === "stop" ? "stopped" : "failed";
+      progress.response = result.reply ?? "";
+      deps.store.write(file, progress);
+      if (result.reply) return { reply: result.reply, choice, sessionId: result.sessionId ?? resume?.id };
+      if (result.stopped === "quit") return "quit";
+      if (result.stopped === "stop") return "stopped";
+
+      // Whoever goes on starts fresh from the files: a cut-off or lost session is not resumed.
+      this.setSession(role, undefined);
+      job.handoff = true;
+      this.save();
+      const now = deps.availability.now();
+      if (result.stopped === "switch") {
+        deps.availability.mark(key, now + RETRY_AFTER_MS, "you switched");
+      } else if (result.limit) {
+        const reset = result.limit.resetsAt ? Math.max(result.limit.resetsAt * 1000, now + 60_000) : now + RETRY_AFTER_MS;
+        deps.availability.mark(key, reset, "limit reached");
+        this.notice(`${choiceLabel(choice)} reached its limit.`);
+      } else {
+        const count = (failures.get(key) ?? 0) + 1;
+        failures.set(key, count);
+        if (count < 2) continue;
+        deps.availability.mark(key, now + RETRY_AFTER_MS, "failed twice");
+        this.notice(`${choiceLabel(choice)} failed twice: ${result.error}.`);
+      }
+      tried.add(key);
+    }
+  }
+
+  /** Keeps the record another model would continue from. Side effect: writes the role's file. Test: test/team-engine.test.ts */
+  private track(role: string, key: string, seen: number, progress: Progress, update: Update): void {
+    if ("session" in update) return this.setSession(role, { key, id: update.session, seen });
+    if ("file" in update && !progress.files.includes(update.file)) progress.files = [...progress.files, update.file].slice(-100);
+    else if ("command" in update) progress.commands = [...progress.commands, update.command.slice(0, 300)].slice(-50);
+    else if ("text" in update && update.text) progress.lastMessage = update.text.slice(-4000);
+    else return;
+    this.deps.store.write(this.file(`${role}.yaml`), progress);
+  }
+}

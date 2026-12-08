@@ -45,12 +45,12 @@ TypeScript only, with `node-pty` and `xterm.js` for the terminal pane. Tauri is 
 
 ## 4. Each CLI
 
-Flags come from `--help` and docs. **No agent run has been tested yet.**
+Flags come from `--help` and docs. The event shapes the app reads are from documented output, and **no limit message has been seen**, so limit detection is best effort. `agy` runs are not built yet (#8).
 
 | CLI | Agent run (all permissions) | Login check | Sign in | Usage and limit |
 | --- | --- | --- | --- | --- |
-| claude | `-p --output-format stream-json --verbose --model --effort --add-dir --dangerously-skip-permissions` | `claude auth status` | `claude auth login` | Usage and reset time from the stream's `rate_limit_event`. Limit from the same event or the `rate_limit` error. |
-| codex | `exec --json -C -m --add-dir --dangerously-bypass-approvals-and-sandbox` | `codex login status` | `codex login` | App server `account/rateLimits/read` |
+| claude | `-p --output-format stream-json --verbose --model --effort --disable-slash-commands --strict-mcp-config --add-dir --dangerously-skip-permissions` | `claude auth status` | `claude auth login` | Usage and reset time from the stream's `rate_limit_event`. Limit from the same event or the `rate_limit` error. |
+| codex | `exec --json -C -m --add-dir --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox` | `codex login status` | `codex login` | App server `account/rateLimits/read` |
 | opencode | `run --format json --dir -m --variant --auto` | `opencode auth list` | `opencode auth login` | Usage `unknown`. Limit from errors. |
 | agy | `-p --output-format stream-json --model --effort --add-dir --dangerously-skip-permissions` | Probably `agy usage --json`, else `unknown` | Interactive `agy` (unconfirmed) | `agy usage --json` |
 
@@ -84,13 +84,13 @@ Agents can open all of these files.
 - A role's first call, and any call after a change of AI or model, a compression or deletion of the chat, or a lost session, starts a new session from the files: role file, project brief, conversation (compressed at a size limit), that role's own file, the new message.
 - `config.yaml` records each role's session id.
 - **Reviewers are the exception:** `code-reviewer` and `issue-reviewer` never get the conversation or another reviewer's report. They start with their role file, the project brief and their assignment, and resume that session only across the rounds of one command.
-- Measured reuse on one resumed call (research.md section 9): Codex 99%, `agy` 82%, Claude 51%, OpenCode 39%. The app records these numbers per call, and step 2 looks into why Claude's is low.
+- Measured reuse on one resumed call (research.md section 9): Codex 99%, `agy` 82%, Claude 51%, OpenCode 39%. Recording these numbers per call is not built yet.
 
 **What a role run loads**
 
 A test run of Claude loaded your hooks, 5 MCP servers and 66 skills. Role runs load less, to make every call cheaper:
 
-- **MCP servers:** off by default, turned on per role in settings (Claude: `--strict-mcp-config`, plus `--mcp-config` for the allowed ones).
+- **MCP servers:** off for Claude (turning them on per role comes with settings, #8; Claude: `--strict-mcp-config`, plus `--mcp-config` for the allowed ones).
 - **Global skills and slash commands:** off (Claude and `agy`: `--disable-slash-commands`). The role file replaces them and says so, because your global instructions point to dev-team skills. Other skills stay reachable through the skill index below.
 - **Global instructions (`CLAUDE.md`) and hooks:** kept, as guardrails for full-permission runs. Check later what each hook adds.
 - **Not used:** `--bare` and `--safe-mode`, which drop instructions and hooks; `--bare` also skips Keychain reads, which would likely break the subscription login.
@@ -148,7 +148,7 @@ A review or discussion stops after 3 rounds, and one with several models needs a
 **Skill index** (other installed skills, since global skills are off)
 
 - `index.md` is about 100 to 200 tokens: one line per plugin, with what it is for and which file to read. `index/{plugin}.md` lists that plugin's skills and the path of each `SKILL.md`. An agent reads them only when it needs something.
-- Each role file has one fixed line pointing to `index.md`, so adding or removing a plugin does not change the cached start of a session.
+- Not built yet (#7). Each role file will have one fixed line pointing to `index.md`, so adding or removing a plugin does not change the cached start of a session.
 - The app writes the index, with no agent or model: it checks the installed plugins at startup and before a new role session, and rewrites it if anything changed.
 - Settings choose which plugins agents may see. The old `my-*` skills are left out.
 - Skills only: a plugin's MCP servers, slash commands and hooks do not come with it, and a skill that needs them may not work.

@@ -1,0 +1,41 @@
+// The window's requests about the team. Every one is checked to come from our own page.
+import { app, dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { TeamApp } from "./app";
+
+/**
+ * Creates the team and connects it to the window. Side effects: creates the app folder and
+ * registers the handlers. Checked by: pnpm smoke:team.
+ */
+export function registerTeam(
+  check: (event: IpcMainInvokeEvent) => void,
+  window: () => BrowserWindow | undefined,
+  changed: () => void,
+): TeamApp {
+  const team = new TeamApp(process.env.AI_DESKTOP_HOME || join(homedir(), ".ai-desktop"), changed);
+  const handle = (channel: string, run: (...args: any[]) => unknown) => {
+    ipcMain.handle(channel, (event, ...args) => {
+      check(event);
+      return run(...args);
+    });
+  };
+  const pick = async (): Promise<string | undefined> => {
+    const picked = await dialog.showOpenDialog(window()!, { defaultPath: app.getPath("home"), properties: ["openDirectory"] });
+    return picked.canceled ? undefined : picked.filePaths[0];
+  };
+  handle("team-view", () => team.view());
+  handle("team-pick-folder", async () => team.pickFolder((await pick()) ?? ""));
+  handle("team-create-project", (name, brief) => team.createProject(name, brief));
+  handle("team-create-session", (project) => team.createSession(project));
+  handle("team-open-session", (project, session) => team.openSession(project, session));
+  handle("team-send", (text) => team.send(text));
+  handle("team-act", (action, role) => team.act(action, role));
+  handle("team-set-models", (role, models) => team.setModels(role, models));
+  handle("team-skills-folder", async () => {
+    const folder = await pick();
+    if (folder) team.setSkillsFolder(folder);
+  });
+  void team.checkAccounts().catch(() => {});
+  return team;
+}

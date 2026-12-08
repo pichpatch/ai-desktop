@@ -1,0 +1,71 @@
+// What a role is sent. A new session gets the role file and the whole conversation; a resumed
+// one only what is new. After a model change it also gets the record of the unfinished work.
+
+export interface Progress {
+  request: string;
+  from: string;
+  model: string;
+  status: "running" | "done" | "stopped" | "interrupted" | "failed";
+  files: string[];
+  commands: string[];
+  lastMessage: string;
+  response: string;
+}
+
+export interface PromptInput {
+  role: string;
+  project: { name: string; brief: string; directory: string };
+  sessionDir: string;
+  /** Only for a new session. */
+  roleFile?: string;
+  /** The conversation to include: all of it, what is new, or nothing for a reviewer. */
+  chat: ChatEntry[];
+  from: string;
+  request: string;
+  handoff?: { record: Progress | undefined; git: string };
+}
+
+const CHAT_MAX = 60_000;
+
+/** The newest messages that fit, oldest first, without the app's notices. Test: test/team-engine.test.ts */
+function conversation(chat: ChatEntry[], file: string): string {
+  const lines = chat.filter((e) => e.kind === "message").map((e) => `[${e.from}] ${e.text}`);
+  let size = 0;
+  let first = lines.length;
+  while (first > 0 && size + lines[first - 1].length <= CHAT_MAX) size += lines[--first].length;
+  const left = first > 0 ? [`(${first} older messages left out; they are in ${file})`] : [];
+  return [...left, ...lines.slice(first)].join("\n\n");
+}
+
+/** Test: test/team-engine.test.ts */
+function handoffText({ record, git }: { record: Progress | undefined; git: string }): string {
+  const list = (items: string[] | undefined) => (items?.length ? items.map((i) => `- ${i}`).join("\n") : "- none recorded");
+  return [
+    "## Unfinished work to continue",
+    "Another run was working on this task and stopped before finishing. Check what is already done before you change anything.",
+    `Files it changed:\n${list(record?.files)}`,
+    `Commands it ran:\n${list(record?.commands)}`,
+    record?.lastMessage ? `Its last message:\n${record.lastMessage}` : "",
+    git,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** The text of one role call. Test: test/team-engine.test.ts */
+export function buildPrompt(input: PromptInput): string {
+  const fresh = input.roleFile !== undefined;
+  const talk = conversation(input.chat, `${input.sessionDir}/conversation.yaml`);
+  const parts = [`You are \`${input.role}\` in the AI Desktop team.`];
+  if (fresh) {
+    parts.push(
+      input.roleFile!,
+      `## Project\n${input.project.name}, in ${input.project.directory}\n${input.project.brief}`.trim(),
+      `The team's files for this session are in ${input.sessionDir}.`,
+    );
+  }
+  if (talk) parts.push(`## ${fresh ? "Conversation so far" : "New since your last turn"}\n\n${talk}`);
+  if (input.handoff) parts.push(handoffText(input.handoff));
+  parts.push(`## Your task now, from ${input.from === "you" ? "the owner" : input.from}\n\n${input.request}`);
+  return parts.join("\n\n");
+}

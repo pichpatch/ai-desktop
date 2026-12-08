@@ -1,0 +1,281 @@
+// The Team view: projects and sessions, the chat, and each role's models. A plain script after
+// renderer.js, whose helpers it uses. Everything from the main process is shown as text.
+declare const team: TeamApi;
+
+// Every function here is checked by `pnpm smoke:team` or by hand.
+
+const MODEL_NAMES: Record<AgentCli, string[]> = {
+  claude: ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+  codex: ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"],
+  opencode: ["opencode-go/deepseek-v4.1-flash"],
+};
+
+const REVIEW_ROLES = ["code-reviewer", "issue-reviewer"];
+
+let teamView: TeamView | undefined;
+let editing = "";
+let dragged = -1;
+
+const chatBox = byId("chat");
+const barBox = byId("bar");
+const message = byId<HTMLTextAreaElement>("message");
+const projectForm = byId<HTMLFormElement>("project-form");
+const projectPath = byId("project-path");
+const modelCli = byId<HTMLSelectElement>("model-cli");
+
+/** Runs a team request and shows why it failed. */
+async function request(run: () => Promise<unknown>): Promise<void> {
+  try {
+    await run();
+  } catch (error) {
+    alert(error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : String(error));
+  }
+}
+
+/** Shows the Team or the CLIs view. */
+function showView(name: "team" | "clis"): void {
+  for (const view of ["team", "clis"]) {
+    byId(`view-${view}`).hidden = view !== name;
+    byId(`tab-${view}`).setAttribute("aria-pressed", String(view === name));
+  }
+}
+
+/** The project list with a button per session. */
+function drawProjects(view: TeamView): void {
+  byId("projects").replaceChildren(
+    ...view.projects.map((project) => {
+      const row = element("li", "");
+      const name = element("div", "project-name", project.name);
+      name.title = project.directory;
+      const sessions = element("div", "sessions");
+      for (const session of project.sessions) {
+        const open = button(session.replace("session-", "Session "), () => void request(() => team.openSession(project.id, session)));
+        open.setAttribute("aria-current", String(view.open?.project === project.id && view.open.session === session));
+        sessions.append(open);
+      }
+      sessions.append(button("+", () => void request(() => team.createSession(project.id))));
+      row.append(name, sessions);
+      return row;
+    }),
+  );
+}
+
+/** The chat, keeping the reader's place unless they are at the end. */
+function drawChat(view: TeamView): void {
+  const atEnd = chatBox.scrollHeight - chatBox.scrollTop - chatBox.clientHeight < 40;
+  const entries = (view.open?.chat ?? []).map((entry) => {
+    const kind = entry.kind === "notice" ? "notice" : entry.from === "you" ? "you" : "agent";
+    const node = element("div", `entry ${kind}`);
+    if (kind !== "notice") {
+      const who = element("div", "who", entry.model ? `${entry.from} · ${entry.model}` : entry.from);
+      if (entry.api) who.append(element("span", "badge", " [api]"));
+      node.append(who);
+    }
+    node.append(element("div", "text", entry.text));
+    return node;
+  });
+  if (!view.open) entries.push(element("div", "entry notice", "Create a project, or open a session on the left."));
+  chatBox.replaceChildren(...entries);
+  if (atEnd) chatBox.scrollTop = chatBox.scrollHeight;
+}
+
+/** The line above the message box: what is running, or what waits for you. */
+function drawBar(view: TeamView): void {
+  const { running, waiting, queued = 0 } = view.open ?? {};
+  const parts: HTMLElement[] = [];
+  const act = (label: string, action: TeamAction) => button(label, () => void request(() => team.act(action)));
+  if (running) {
+    const model = `${running.model.cli} · ${running.model.model}${running.api ? " [api]" : ""}`;
+    const more = queued ? `, ${queued} queued` : "";
+    parts.push(element("span", "", `${running.role} is working · ${model}${more}`), act("Switch model", "switch"), act("Stop", "stop"));
+  } else if (waiting) {
+    parts.push(element("span", "", waiting.text));
+    if (waiting.kind === "limit") parts.push(act("Continue", "continue"));
+    if (waiting.kind === "interrupted" || waiting.kind === "problem") parts.push(act("Retry", "retry"));
+    if (waiting.kind === "no-model") {
+      parts.push(act("Try again", "try-again"), button("Change models", () => edit(waiting.role)));
+    }
+    parts.push(act("Stop", "stop"));
+  } else if (queued) {
+    // One agent runs at a time per project folder.
+    parts.push(element("span", "", `${queued} waiting for this project folder`), act("Stop", "stop"));
+  }
+  barBox.replaceChildren(...parts);
+  barBox.hidden = !parts.length;
+}
+
+/** The role list with its dots. */
+function drawRoles(view: TeamView): void {
+  byId("roles").replaceChildren(
+    ...(view.open?.roles ?? []).map((role) => {
+      const row = element("li", "");
+      const open = button("", () => edit(role.name));
+      const dot = element("span", `dot ${role.state}`);
+      dot.title = role.state === "blocked" ? "needs fixing" : role.state;
+      open.append(dot, element("span", "", role.name));
+      if (role.models[0].api) open.append(element("span", "badge", "[api]"));
+      open.setAttribute("aria-current", String(editing === role.name));
+      row.append(open);
+      return row;
+    }),
+  );
+}
+
+/** Saves a role's list with one entry moved. */
+function move(role: RoleView, from: number, to: number): void {
+  if (to < 0 || to >= role.models.length || from === to || from < 0) return;
+  const models = role.models.map(({ cli, model, effort }) => ({ cli, model, effort }));
+  models.splice(to, 0, ...models.splice(from, 1));
+  void request(() => team.setModels(role.name, models)).then(() => {
+    document.querySelector<HTMLElement>(`#models li:nth-child(${to + 1})`)?.focus();
+  });
+}
+
+/** The model list of the role being edited: drag, or focus a row and press the up and down keys. */
+function drawEditor(view: TeamView): void {
+  const role = view.open?.roles.find((r) => r.name === editing);
+  byId("editor").hidden = !role;
+  if (!role) return;
+  byId("editor-role").textContent = `${role.name}: models, in order`;
+  const warning = byId("editor-warning");
+  warning.hidden = !(REVIEW_ROLES.includes(role.name) && role.models.length < 2);
+  warning.textContent = "A review needs at least 2 models.";
+  const focused = [...document.querySelectorAll("#models li")].indexOf(document.activeElement as Element);
+  byId("models").replaceChildren(
+    ...role.models.map((model, n) => {
+      const row = element("li", "");
+      row.tabIndex = 0;
+      row.draggable = true;
+      row.append(element("div", "", `${model.cli} · ${model.model}`));
+      const facts = [model.effort || "default effort", n === 0 ? "used first" : "fallback"];
+      if (model.api) facts.push("[api]");
+      if (model.until) facts.push(`not available until ${new Date(model.until).toLocaleTimeString()} (${model.why})`);
+      row.append(element("div", "small", facts.join(" · ")));
+      const actions = element("div", "row");
+      const remove = button("Remove", () => {
+        const rest = role.models.filter((_, i) => i !== n).map(({ cli, model, effort }) => ({ cli, model, effort }));
+        void request(() => team.setModels(role.name, rest));
+      });
+      remove.disabled = role.models.length === 1;
+      actions.append(remove);
+      if (model.until) actions.append(button("Try again", () => void request(() => team.act("try-again", role.name))));
+      row.append(actions);
+      row.addEventListener("keydown", (event) => {
+        if (event.target !== row || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+        event.preventDefault();
+        move(role, n, n + (event.key === "ArrowUp" ? -1 : 1));
+      });
+      row.addEventListener("dragstart", () => (dragged = n));
+      row.addEventListener("dragover", (event) => event.preventDefault());
+      row.addEventListener("drop", (event) => {
+        event.preventDefault();
+        move(role, dragged, n);
+        dragged = -1;
+      });
+      return row;
+    }),
+  );
+  if (focused >= 0) document.querySelector<HTMLElement>(`#models li:nth-child(${focused + 1})`)?.focus();
+}
+
+/** Opens a role's model list. */
+function edit(role: string): void {
+  editing = role;
+  if (teamView) {
+    drawRoles(teamView);
+    drawEditor(teamView);
+  }
+}
+
+/** Reads the team again and draws it. */
+async function drawTeam(): Promise<void> {
+  await request(async () => {
+    teamView = await team.view();
+    byId("skills-error").textContent = teamView.skillsError;
+    byId("skills-folder").title = teamView.skillsFolder;
+    drawProjects(teamView);
+    drawChat(teamView);
+    drawBar(teamView);
+    drawRoles(teamView);
+    drawEditor(teamView);
+    byId<HTMLButtonElement>("composer").querySelector("button")!.disabled = !teamView.open;
+  });
+}
+
+// Many changes can arrive together; draw once for them.
+let drawing: ReturnType<typeof setTimeout> | undefined;
+team.onChanged(() => {
+  drawing ??= setTimeout(() => {
+    drawing = undefined;
+    void drawTeam();
+  }, 50);
+});
+
+byId("tab-team").addEventListener("click", () => showView("team"));
+byId("tab-clis").addEventListener("click", () => showView("clis"));
+byId("skills-folder").addEventListener("click", () => void request(() => team.chooseSkillsFolder()));
+byId("new-project").addEventListener("click", () => (projectForm.hidden = !projectForm.hidden));
+byId("project-folder").addEventListener("click", () =>
+  void request(async () => (projectPath.textContent = await team.pickProjectFolder())),
+);
+projectForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const name = byId<HTMLInputElement>("project-name").value;
+  const brief = byId<HTMLTextAreaElement>("project-brief").value;
+  void request(async () => {
+    await team.createProject(name, brief);
+    projectForm.reset();
+    projectForm.hidden = true;
+    projectPath.textContent = "";
+  });
+});
+
+/** Sends the message box; it is kept when sending fails. */
+function sendMessage(): void {
+  const text = message.value;
+  if (!teamView?.open || !text.trim()) return;
+  void request(async () => {
+    await team.send(text);
+    message.value = "";
+    chatBox.scrollTop = chatBox.scrollHeight;
+  });
+}
+
+byId("composer").addEventListener("submit", (event) => {
+  event.preventDefault();
+  sendMessage();
+});
+message.addEventListener("keydown", (event) => {
+  // While a Thai or other input method is composing, Enter belongs to it.
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  sendMessage();
+});
+
+/** Suggests model names for the chosen AI. */
+function suggestModels(): void {
+  byId("model-names").replaceChildren(
+    ...MODEL_NAMES[modelCli.value as AgentCli].map((name) => Object.assign(document.createElement("option"), { value: name })),
+  );
+}
+modelCli.addEventListener("change", suggestModels);
+byId("model-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const role = teamView?.open?.roles.find((r) => r.name === editing);
+  if (!role) return;
+  const name = byId<HTMLInputElement>("model-name");
+  const added: ModelChoice = {
+    cli: modelCli.value as AgentCli,
+    model: name.value.trim(),
+    effort: byId<HTMLSelectElement>("model-effort").value,
+  };
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/:-]{0,99}$/.test(added.model)) return alert("A model name has letters, digits and . _ / : - only.");
+  const models = [...role.models.map(({ cli, model, effort }) => ({ cli, model, effort })), added];
+  void request(async () => {
+    await team.setModels(role.name, models);
+    name.value = "";
+  });
+});
+
+suggestModels();
+void drawTeam();

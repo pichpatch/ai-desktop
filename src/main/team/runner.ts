@@ -1,0 +1,139 @@
+// Runs one CLI for one role call and follows its JSON lines. Each run leads its own process
+// group, so stopping it also stops what it started.
+import { type ChildProcess, spawn } from "node:child_process";
+import { commandFor, LIMIT, readEvent, type RunSpec, type Update } from "./adapters";
+
+export type StopWhy = "stop" | "switch" | "quit";
+
+export interface RunResult {
+  /** The final reply; present only when the turn ended well. */
+  reply?: string;
+  sessionId?: string;
+  limit?: { resetsAt?: number };
+  /** Why there is no reply. */
+  error?: string;
+  stopped?: StopWhy;
+}
+
+export interface Handle {
+  result: Promise<RunResult>;
+  stop(why: StopWhy): void;
+}
+
+const KILL_AFTER_MS = 2000;
+// A single line longer than this is dropped, so a run cannot use up the memory.
+const LINE_MAX = 20_000_000;
+const running = new Set<{ child: ChildProcess; why?: StopWhy }>();
+
+/** Signals a run's whole process group. Test: test/team-files.test.ts */
+function signal(child: ChildProcess, name: NodeJS.Signals): void {
+  try {
+    if (child.pid) process.kill(-child.pid, name);
+  } catch {
+    // already gone
+  }
+}
+
+/** Kills every run at once; used when the app quits. Test: test/team-files.test.ts */
+export function stopAllRuns(): void {
+  for (const run of running) {
+    run.why = "quit";
+    signal(run.child, "SIGKILL");
+  }
+}
+
+/**
+ * Starts a role run. Side effects: starts the CLI with full permissions in `spec.cwd`, which
+ * uses quota. `onUpdate` gets the progress as it arrives. Test: test/team-files.test.ts
+ */
+export function runCli(binary: string, spec: RunSpec, env: NodeJS.ProcessEnv, onUpdate: (update: Update) => void): Handle {
+  const { args, stdin } = commandFor(spec);
+  const child = spawn(binary, args, { cwd: spec.cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
+  const run: { child: ChildProcess; why?: StopWhy } = { child };
+  running.add(run);
+  let force: ReturnType<typeof setTimeout> | undefined;
+
+  const result = new Promise<RunResult>((resolve) => {
+    let rest = "";
+    let errors = "";
+    let text = "";
+    let sessionId: string | undefined;
+    let done: string | undefined;
+    let failed: string | undefined;
+    let limit: { resetsAt?: number } | undefined;
+    let ended = false;
+
+    const take = (line: string) => {
+      let updates: Update[];
+      try {
+        updates = readEvent(spec.choice.cli, JSON.parse(line));
+      } catch {
+        return;
+      }
+      for (const update of updates) {
+        if ("session" in update) {
+          if (update.session === sessionId) continue;
+          sessionId = update.session;
+        } else if ("text" in update) text = update.replace ? update.text : text + update.text;
+        else if ("done" in update) done = update.done;
+        else if ("failed" in update) failed = update.failed;
+        else if ("limit" in update) limit = { ...limit, ...update.limit };
+        try {
+          onUpdate(update);
+        } catch {
+          // Recording progress failed (a damaged file); it must not take the app down.
+        }
+      }
+    };
+
+    const finish = (code: number | null) => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(force);
+      running.delete(run);
+      if (rest) take(rest);
+      if (run.why) return resolve({ stopped: run.why });
+      // OpenCode has no closing event: it ends well when it exits well.
+      const clean = spec.choice.cli === "opencode" ? code === 0 && !failed && !limit : done !== undefined;
+      const reply = clean ? (done || text).trim() : "";
+      const session = sessionId ? { sessionId } : {};
+      if (reply) return resolve({ reply, ...session });
+      if (limit || LIMIT.test(errors)) return resolve({ limit: limit ?? {}, ...session });
+      resolve({ error: failed ?? `ended with code ${code} without a reply`, ...session });
+    };
+
+    child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
+      const lines = (rest + chunk).split("\n");
+      rest = lines.pop()!;
+      if (rest.length > LINE_MAX) rest = "";
+      lines.forEach(take);
+    });
+    // Kept only to recognise a limit; it is never shown or saved.
+    child.stderr!.setEncoding("utf8").on("data", (chunk: string) => (errors = (errors + chunk).slice(-4000)));
+    child.stdin!.on("error", () => {});
+    child.stdin!.end(stdin);
+    child.on("error", (error) => {
+      failed = error.message;
+      finish(-1);
+    });
+    child.on("close", finish);
+    // A program left behind by the agent can hold the pipes open; do not wait for it.
+    child.on("exit", (code) => {
+      setTimeout(() => {
+        child.stdout!.destroy();
+        child.stderr!.destroy();
+        finish(code);
+      }, 2000).unref();
+    });
+  });
+
+  return {
+    result,
+    stop(why) {
+      if (!running.has(run) || run.why) return;
+      run.why = why;
+      signal(child, "SIGTERM");
+      force = setTimeout(() => signal(child, "SIGKILL"), KILL_AFTER_MS);
+    },
+  };
+}

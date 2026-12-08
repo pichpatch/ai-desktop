@@ -6,6 +6,8 @@ export interface Verdict {
   state: CliState;
   detail: string;
   usage?: CliUsage;
+  /** OpenCode providers signed in with a subscription, as model prefixes. */
+  subscriptions?: string[];
 }
 
 export interface Cli {
@@ -58,8 +60,9 @@ export function parseOpencode(output: string, exitCode: number): Verdict {
   const total = /(\d+)\s+credentials?/.exec(text);
   if (exitCode !== 0 || !total) return UNKNOWN;
   if (total[1] === "0") return { state: "logged-out", detail: "No providers" };
-  const providers = [...text.matchAll(/^●\s+(.+?)\s+(api|oauth)\s*$/gm)].map((m) => m[1]);
-  return { state: "logged-in", detail: providers.join(", ") || `${total[1]} providers` };
+  const rows = [...text.matchAll(/^●\s+(.+?)\s+(api|oauth)\s*$/gm)];
+  const subscriptions = rows.filter((m) => m[2] === "oauth").map((m) => m[1].toLowerCase().replace(/\s+/g, "-"));
+  return { state: "logged-in", detail: rows.map((m) => m[1]).join(", ") || `${total[1]} providers`, subscriptions };
 }
 
 /** `agy usage --json` to a verdict; logged in only when it shows real usage. Test: test/main.test.ts */

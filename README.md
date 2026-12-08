@@ -1,6 +1,13 @@
 # AI Desktop
 
-A macOS app that drives the official `claude`, `codex`, `opencode` and `agy` CLIs. This is the step 1 prototype: login status and one terminal. See [docs/plan.md](docs/plan.md).
+A macOS app that drives the official `claude`, `codex`, `opencode` and `agy` CLIs as a team of roles. See [docs/plan.md](docs/plan.md).
+
+## What exists today
+
+- **Team:** projects and sessions, a chat where a message with no `@` goes to `pm`, `@role` messages, agents asking each other, and automatic fallback to a role's next model. Runs use `claude`, `codex` or `opencode` with all permissions, one agent at a time per project folder. Workflow commands such as `/issue` are not built yet.
+- **CLIs:** login status, remaining usage and one terminal, to sign in or use a CLI by hand.
+
+The app keeps its files in `~/.ai-desktop/`. Role files are built from your dev-team skills folder (`~/Documents/code/dev-team/skills` unless you choose another with **Skills folder…**).
 
 ## Run
 
@@ -24,4 +31,23 @@ pnpm test
 pnpm smoke
 ```
 
+```bash
+pnpm smoke:team
+```
+
 `pnpm smoke` opens the app as Finder would, reads the four statuses, opens the Claude terminal, presses an arrow key, stops it, then quits with a terminal open and checks that nothing is left running. It signs in to nothing and sends no prompt. It saves screenshots, which can show your account name, to a private temporary folder that it prints.
+
+`pnpm smoke:team` drives the Team view with stand-in CLIs in a temporary folder: no model, quota or real project is used.
+
+## Code
+
+| File | What it does |
+| --- | --- |
+| `src/main/main.ts` | Window, CLI status and terminal requests |
+| `src/main/clis.ts`, `env.ts`, `status.ts`, `usage.ts`, `terminal.ts`, `page.ts` | The four CLIs: finding them, login status, usage, the terminal |
+| `src/main/team/engine.ts` | Who runs next, the `@` chain and its limits, fallback and handoff |
+| `src/main/team/adapters.ts`, `runner.ts` | Each CLI's run arguments and events; the child process |
+| `src/main/team/prompt.ts`, `mentions.ts`, `roles.ts` | What a role is sent, who a message is for, the 16 roles and their default models |
+| `src/main/team/store.ts`, `skills.ts` | The app's YAML files; building one file per role |
+| `src/main/team/app.ts`, `ipc.ts` | Joining the engine to the real CLIs, git and the window |
+| `src/renderer/renderer.ts`, `team.ts` | The CLIs view and the Team view |
