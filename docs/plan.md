@@ -45,7 +45,7 @@ TypeScript only, with `node-pty` and `xterm.js` for the terminal pane. Tauri is 
 
 ## 4. Each CLI
 
-Flags come from `--help` and docs. The event shapes the app reads are from documented output, and **no limit message has been seen**, so limit detection is best effort. `agy` runs are not built yet (#8).
+Flags come from `--help` and docs. One real run on 2026-12-08 (`pm` on OpenCode, `dev` on Claude, then Codex, with a faked limit) finished a task across the handoff, so the run flags and the main events work for those three. Resuming a Claude or Codex role session has not been tried in the app, and **no limit message has been seen**, so limit detection is best effort. `agy` runs are not built yet (#8).
 
 | CLI | Agent run (all permissions) | Login check | Sign in | Usage and limit |
 | --- | --- | --- | --- | --- |
