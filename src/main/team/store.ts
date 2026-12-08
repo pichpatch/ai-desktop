@@ -76,7 +76,13 @@ export class Store {
       .filter((entry) => entry.isDirectory() && existsSync(join(this.root, entry.name, "project.yaml")))
       .map((entry) => {
         const dir = join(this.root, entry.name);
-        const data = this.read<Partial<ProjectView>>(join(dir, "project.yaml"), {});
+        let data: Partial<ProjectView>;
+        try {
+          data = this.read<Partial<ProjectView>>(join(dir, "project.yaml"), {});
+        } catch {
+          // One damaged project must not hide the others.
+          data = { name: `${entry.name} (project.yaml cannot be read)` };
+        }
         const sessions = readdirSync(dir)
           .filter((n) => SESSION.test(n))
           .sort((a, b) => Number(a.slice(8)) - Number(b.slice(8)));
