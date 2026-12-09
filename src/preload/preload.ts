@@ -25,6 +25,7 @@ const team: TeamApi = {
   openSession: (project, session) => ipcRenderer.invoke("team-open-session", project, session),
   send: (text) => ipcRenderer.invoke("team-send", text),
   act: (action, role) => ipcRenderer.invoke("team-act", action, role),
+  command: (action) => ipcRenderer.invoke("team-command", action),
   setModels: (role, models) => ipcRenderer.invoke("team-set-models", role, models),
   chooseSkillsFolder: () => ipcRenderer.invoke("team-skills-folder"),
   onChanged: (listener) => {

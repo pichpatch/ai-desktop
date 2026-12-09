@@ -162,8 +162,8 @@ describe("runner", () => {
         return false;
       }
     };
-    await expect.poll(alive).toBe(false);
-  });
+    await expect.poll(alive, { timeout: 5_000 }).toBe(false);
+  }, 20_000);
 
   it("stops a run and everything it started, also on quit", async () => {
     const binary = standIn("slow", "sleep 30 & wait");

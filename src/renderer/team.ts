@@ -81,7 +81,9 @@ function drawChat(view: TeamView): void {
 
 /** The line above the message box: what is running, or what waits for you. */
 function drawBar(view: TeamView): void {
-  const { running, waiting, queued = 0 } = view.open ?? {};
+  const { running, queued = 0, command } = view.open ?? {};
+  // A paused command shows Resume above; its cut call needs no second button.
+  const waiting = command?.status === "paused" && view.open?.waiting?.msg === command.msg ? undefined : view.open?.waiting;
   const parts: HTMLElement[] = [];
   const act = (label: string, action: TeamAction) => button(label, () => void request(() => team.act(action)));
   if (running) {
@@ -102,6 +104,58 @@ function drawBar(view: TeamView): void {
   }
   barBox.replaceChildren(...parts);
   barBox.hidden = !parts.length;
+}
+
+const ENDED: CommandStatus[] = ["done", "stopped"];
+const MARKS = { done: "✓", current: "●", waiting: "○", skipped: "–" };
+
+/** The step bar of the running command: its steps, status and what you can do. */
+function drawSteps(view: TeamView): void {
+  const command = view.open?.command;
+  const box = byId("steps");
+  box.hidden = !command;
+  if (!command) return box.replaceChildren();
+  const act = (label: string, action: string) => button(label, () => void request(() => team.command(action)));
+  const head = element("div", "row");
+  head.append(element("strong", "", `/${command.name}${command.issue ? ` #${command.issue}` : ""}`));
+  for (const step of command.steps) head.append(element("span", `step ${step.state}`, `${MARKS[step.state]} ${step.label}`));
+  const line = element("div", "row");
+  const status = command.status.replaceAll("-", " ");
+  const state = command.blocked ? `${command.status === "no-model" ? status : "waiting for you"} (see below)` : status;
+  line.append(element("span", "", [state, command.round, command.tokens].filter(Boolean).join(" · ")));
+  for (const model of command.unavailable) line.append(element("span", "warning", `${model} not available`));
+  for (const { key, yes } of command.answers) line.append(act(`${key}: ${yes ? "yes" : "no"}`, `answer:${key}`));
+  if (command.why) line.append(element("span", "", command.why));
+  if (command.status === "running") line.append(act("Pause", "pause"));
+  if (command.status === "paused") line.append(act("Resume", "resume"));
+  if (command.status === "waiting" && (command.waits === "ceiling" || command.waits === "owner")) line.append(act("Continue", "continue"));
+  command.options.forEach((label, i) => line.append(act(label, `option:${i}`)));
+  if (command.status === "too-few-answers") {
+    line.append(act("Try again", "try-again"), button("Change models", () => edit(command.role!)));
+  }
+  if (command.status === "round-limit") line.append(act("Pass it", "pass"));
+  line.append(ENDED.includes(command.status) ? act("Close", "close") : act("Stop", "stop"));
+  box.replaceChildren(head, line);
+}
+
+/** The commands that match what is typed after "/". */
+function drawCommandList(): void {
+  const typed = /^\/([a-z0-9-]*)$/.exec(message.value)?.[1];
+  const found = typed === undefined ? [] : (teamView?.commands ?? []).filter((c) => c.name.startsWith(typed));
+  const list = byId("command-list");
+  list.hidden = !found.length;
+  list.replaceChildren(
+    ...found.map((command) => {
+      const row = element("li", "");
+      const pick = button(`/${command.name}`, () => {
+        message.value = `/${command.name} `;
+        message.focus();
+        drawCommandList();
+      });
+      row.append(pick, element("span", command.refused ? "warning" : "small", command.refused ?? command.about));
+      return row;
+    }),
+  );
 }
 
 /** The role list with its dots. */
@@ -195,7 +249,9 @@ async function drawTeam(): Promise<void> {
     byId("skills-folder").title = teamView.skillsFolder;
     drawProjects(teamView);
     drawChat(teamView);
+    drawSteps(teamView);
     drawBar(teamView);
+    drawCommandList();
     drawRoles(teamView);
     drawEditor(teamView);
     byId<HTMLButtonElement>("composer").querySelector("button")!.disabled = !teamView.open;
@@ -237,6 +293,7 @@ function sendMessage(): void {
   void request(async () => {
     await team.send(text);
     message.value = "";
+    drawCommandList();
     chatBox.scrollTop = chatBox.scrollHeight;
   });
 }
@@ -245,6 +302,7 @@ byId("composer").addEventListener("submit", (event) => {
   event.preventDefault();
   sendMessage();
 });
+message.addEventListener("input", drawCommandList);
 message.addEventListener("keydown", (event) => {
   // While a Thai or other input method is composing, Enter belongs to it.
   if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;

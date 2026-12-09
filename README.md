@@ -4,7 +4,8 @@ A macOS app that drives the official `claude`, `codex`, `opencode` and `agy` CLI
 
 ## What exists today
 
-- **Team:** projects and sessions, a chat where a message with no `@` goes to `pm`, `@role` messages, agents asking each other, and automatic fallback to a role's next model. Runs use `claude`, `codex` or `opencode` with all permissions, one agent at a time per project folder. Workflow commands such as `/issue` are not built yet.
+- **Team:** projects and sessions, a chat where a message with no `@` goes to `pm`, `@role` messages, agents asking each other, and automatic fallback to a role's next model. Runs use `claude`, `codex` or `opencode` with all permissions, one agent at a time per project folder.
+- **Commands:** `/issue` and `/review-issue`, with a step bar, review by every `issue-reviewer` model, and your own command files in `~/.ai-desktop/commands/`. `/implement`, `/review-pr`, `/brainstorm` and `/pentest` are not built yet. The GitHub commands need a git project with a GitHub remote and a signed-in `gh`.
 - **CLIs:** login status, remaining usage and one terminal, to sign in or use a CLI by hand.
 
 The app keeps its files in `~/.ai-desktop/`. Role files are built from your dev-team skills folder (`~/Documents/code/dev-team/skills` unless you choose another with **Skills folder…**).
@@ -57,5 +58,7 @@ pnpm build && pnpm exec electron scripts/real-handoff.cjs <your dev-team skills 
 | `src/main/team/adapters.ts`, `runner.ts` | Each CLI's run arguments and events; the child process |
 | `src/main/team/prompt.ts`, `mentions.ts`, `roles.ts` | What a role is sent, who a message is for, the 16 roles and their default models |
 | `src/main/team/store.ts`, `skills.ts` | The app's YAML files; building one file per role |
+| `src/main/team/commands.ts`, `command-run.ts` | Command files and their load checks; running steps, review rounds and questions to you |
+| `src/main/team/consult.ts`, `endings.ts`, `github.ts` | One answer from one review model; the reply lines a command reads; `git` and `gh` |
 | `src/main/team/app.ts`, `ipc.ts` | Joining the engine to the real CLIs, git and the window |
 | `src/renderer/renderer.ts`, `team.ts` | The CLIs view and the Team view |

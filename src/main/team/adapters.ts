@@ -19,6 +19,8 @@ export type Update =
   | { file: string }
   | { command: string }
   | { text: string; replace?: boolean }
+  /** Tokens of this run, or with `total` of the whole session so far. */
+  | { tokens: number; total?: boolean }
   /** The CLI says the turn ended well; the text is the reply, or "" for the text seen so far. */
   | { done: string }
   | { failed: string }
@@ -71,6 +73,12 @@ function tool(name: string, input: any): Update[] {
   return WRITES.includes(name) && typeof file === "string" ? [{ file }] : [];
 }
 
+/** The sum of the token counts a CLI reports, as one update; nothing when it reports none. Test: test/team-parse.test.ts */
+function spent(counts: unknown[], total?: boolean): Update[] {
+  const numbers = counts.filter((n): n is number => typeof n === "number");
+  return numbers.length ? [{ tokens: numbers.reduce((a, b) => a + b, 0), ...(total ? { total } : {}) }] : [];
+}
+
 /** Test: test/team-parse.test.ts */
 function claudeEvent(event: any): Update[] {
   if (event.type === "system") return typeof event.session_id === "string" ? [{ session: event.session_id }] : [];
@@ -88,8 +96,10 @@ function claudeEvent(event: any): Update[] {
     });
   }
   if (event.type !== "result") return [];
-  if (event.is_error || event.subtype !== "success") return [failure(event.result ?? event.errors ?? event.subtype)];
-  return [{ done: String(event.result ?? "") }];
+  const u = event.usage;
+  const used = spent([u?.input_tokens, u?.cache_creation_input_tokens, u?.cache_read_input_tokens, u?.output_tokens]);
+  if (event.is_error || event.subtype !== "success") return [...used, failure(event.result ?? event.errors ?? event.subtype)];
+  return [...used, { done: String(event.result ?? "") }];
 }
 
 /** Test: test/team-parse.test.ts */
@@ -101,7 +111,8 @@ function codexEvent(event: any): Update[] {
     return (item.changes ?? []).map((change: any) => ({ file: String(change.path) }));
   }
   if (event.type === "item.completed" && item?.type === "agent_message") return [{ text: String(item.text), replace: true }];
-  if (event.type === "turn.completed") return [{ done: "" }];
+  // Codex counts a resumed session from its start.
+  if (event.type === "turn.completed") return [...spent([event.usage?.input_tokens, event.usage?.output_tokens], true), { done: "" }];
   if (event.type === "turn.failed") return [failure(event.error?.message)];
   return event.type === "error" ? [failure(event.message)] : [];
 }
@@ -110,6 +121,10 @@ function codexEvent(event: any): Update[] {
 function opencodeEvent(event: any): Update[] {
   const session: Update[] = typeof event.sessionID === "string" ? [{ session: event.sessionID }] : [];
   const part = event.part;
+  if (event.type === "step_finish") {
+    const t = part?.tokens;
+    return [...session, ...spent([t?.input, t?.output, t?.reasoning, t?.cache?.read, t?.cache?.write])];
+  }
   if (event.type === "text") return [...session, { text: String(part?.text ?? "") }];
   // The reply is what is said after the last tool.
   if (event.type === "tool_use") return [...session, { text: "", replace: true }, ...tool(part?.tool, part?.state?.input)];

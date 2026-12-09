@@ -31,9 +31,11 @@
       </aside>
       <main>
         <div id="chat" aria-live="polite"></div>
+        <div id="steps" role="status" hidden></div>
         <div id="bar" role="status" hidden></div>
+        <ul id="command-list" hidden></ul>
         <form id="composer">
-          <textarea id="message" rows="3" aria-label="Message" placeholder="Message pm, or start with @role"></textarea>
+          <textarea id="message" rows="3" aria-label="Message" placeholder="Message pm, start with @role, or type / for commands"></textarea>
           <button type="submit">Send</button>
         </form>
       </main>
