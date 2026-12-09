@@ -33,25 +33,31 @@ export class OpencodeUsage {
     private request: typeof fetch = fetch,
   ) {}
 
-  /** Saves the key you typed; returns why not, else "". Side effect: writes the encrypted file. */
+  /** Saves the key you typed; returns why not, else "". Side effect: writes the encrypted file. Test: test/opencode-usage.test.ts */
   save(key: unknown): string {
     const text = typeof key === "string" ? key.trim() : "";
     // One word of printable characters, so it cannot add a header of its own.
     if (!/^[\x21-\x7e]{10,500}$/.test(text)) return "That does not look like a key.";
     if (!this.vault.isEncryptionAvailable()) return "This Mac cannot encrypt the key, so it is not saved.";
-    mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
-    writeFileSync(this.file, this.vault.encryptString(text), { mode: 0o600 });
-    // The mode above is only used for a new file.
-    chmodSync(this.file, 0o600);
+    try {
+      const secret = this.vault.encryptString(text);
+      mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
+      writeFileSync(this.file, secret, { mode: 0o600 });
+      // The mode above is only used for a new file.
+      chmodSync(this.file, 0o600);
+    } catch {
+      // A refused Keychain prompt or a folder that cannot be written.
+      return "The key could not be saved.";
+    }
     return "";
   }
 
-  /** Deletes the saved key, if there is one. */
+  /** Deletes the saved key, if there is one. Test: test/opencode-usage.test.ts */
   forget(): void {
     rmSync(this.file, { force: true });
   }
 
-  /** The usage to show. Side effect: with a saved key, one request to the usage address; no quota used. */
+  /** The usage to show. Side effect: with a saved key, one request to the usage address, with no prompt. Test: test/opencode-usage.test.ts */
   async read(): Promise<CliUsage> {
     if (!existsSync(this.file)) return { windows: [], note: "Add your OpenCode Go key to see usage", key: false };
     const none = (note: string) => ({ windows: [], note, key: true });

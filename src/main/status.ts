@@ -38,7 +38,10 @@ async function currentPath(): Promise<string> {
   return CLIS.every((cli) => findBinary(cli.id, path)) ? path : searchPath(true);
 }
 
-/** The usage to show for a CLI. Side effect: for Claude and Codex, starts it. Test: test/status.test.ts */
+/**
+ * The usage to show for a CLI. Side effects: starts Claude or Codex; for OpenCode with a saved key,
+ * one request to its usage address. Test: test/status.test.ts
+ */
 async function usageOf(
   cli: Cli,
   binary: string | undefined,
@@ -46,8 +49,11 @@ async function usageOf(
   verdict: Verdict,
   opencode?: () => Promise<CliUsage>,
 ): Promise<CliUsage> {
-  // A saved key works whatever the CLI's own sign-in says, and must stay removable.
-  if (cli.id === "opencode" && binary && opencode) return opencode();
+  // A saved key works whatever the CLI says, and must stay removable when the CLI is gone.
+  if (cli.id === "opencode" && opencode) {
+    const usage = await opencode();
+    return binary || usage.key ? usage : { windows: [], note: "" };
+  }
   if (!binary || verdict.state !== "logged-in") return { windows: [], note: "" };
   if (cli.id === "codex") return codexUsage(binary, childEnv(process.env, path));
   if (cli.id === "claude") return claudeUsage(binary, childEnv(process.env, path));

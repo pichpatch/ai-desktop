@@ -79,6 +79,12 @@ describe("OpenCode usage", () => {
     expect(() => statSync(file)).toThrow();
   });
 
+  it("says so when saving fails, such as a refused Keychain prompt", () => {
+    const refused = { ...vault, encryptString: () => { throw new Error("denied"); } };
+    const usage = new OpencodeUsage(join(dir, "denied", "key"), refused);
+    expect(usage.save(KEY)).toBe("The key could not be saved.");
+  });
+
   it.each([
     [401, "refused the key"],
     [403, "not covered"],

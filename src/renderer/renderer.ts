@@ -118,7 +118,10 @@ function usageBlock(usage: CliUsage): HTMLElement {
   return block;
 }
 
-/** The field for your OpenCode usage key. The key is sent to the main process and not kept here. */
+/**
+ * The field for your OpenCode usage key. Saving sends it to the main process, which keeps it, and
+ * checks the CLIs again. Checked by hand.
+ */
 function keyForm(): HTMLElement {
   const form = document.createElement("form");
   form.className = "key";
@@ -143,7 +146,7 @@ function keyForm(): HTMLElement {
   return form;
 }
 
-/** Removes the saved key after asking. */
+/** Removes the saved key after asking, then checks the CLIs again. Checked by hand. */
 async function forgetKey(): Promise<void> {
   if (!confirm("Forget the saved OpenCode usage key?")) return;
   await desktop.usageKey("");
