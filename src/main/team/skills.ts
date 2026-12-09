@@ -67,7 +67,7 @@ export function buildSkills(sourceFolder: string, out: string): void {
   const source = resolve(sourceFolder);
   const skill = (folder: string) => join(source, folder, "SKILL.md");
   const missing = ROLES.map((role) => skill(folderOf(role))).find((file) => !existsSync(file));
-  if (missing) throw new Error(`Not a dev-team skills folder, no ${missing}`);
+  if (missing) throw new Error(`Press "Skills folder…" and choose one with a folder per role; no ${missing}`);
   mkdirSync(out, { recursive: true, mode: 0o700 });
 
   // devops has a script and examples beside its skill.

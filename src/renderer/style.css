@@ -58,7 +58,10 @@ nav { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-bo
 aside.right { border-right: 0; border-left: 1px solid var(--line); }
 input, textarea, select { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }
 textarea { resize: vertical; }
-#project-form { display: grid; gap: 6px; padding: 12px; border-bottom: 1px solid var(--line); }
+/* A grid column is otherwise as wide as its widest field, which pushes the form out of its panel. */
+#project-form, #model-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+#project-form { padding: 12px; border-bottom: 1px solid var(--line); }
+#project-path { overflow-wrap: anywhere; }
 #project-form[hidden], #bar[hidden], #editor[hidden] { display: none; }
 .project-name { font-weight: 600; overflow-wrap: anywhere; }
 .sessions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
@@ -84,7 +87,7 @@ button[aria-current="true"] { border-color: var(--green); }
 #editor { border-top: 1px solid var(--line); padding: 10px 12px; overflow: auto; flex: 1 1 60%; min-height: 0; }
 #models { margin: 8px 0; padding-left: 18px; }
 #models li { border: 1px solid var(--line); border-radius: 6px; padding: 6px; margin-bottom: 4px; cursor: grab; overflow-wrap: anywhere; }
-#model-form { display: grid; gap: 4px; }
+#model-form { gap: 4px; }
 .warning { color: #d29922; margin: 4px 0; }
 .small { color: var(--muted); font-size: 12px; }
 .row { display: flex; gap: 4px; margin-top: 4px; }
