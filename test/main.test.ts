@@ -19,7 +19,7 @@ describe("login status", () => {
 
   it("reads opencode's coloured list", () => {
     const out = "┌  Credentials \u001b[90m~/x/auth.json\n│\n●  OpenCode Go \u001b[90mapi\n│\n●  OpenAI \u001b[90moauth\n│\n└  2 credentials\n";
-    expect(parseOpencode(out, 0)).toEqual({ state: "logged-in", detail: "OpenCode Go, OpenAI" });
+    expect(parseOpencode(out, 0)).toEqual({ state: "logged-in", detail: "OpenCode Go, OpenAI", subscriptions: ["openai"] });
     expect(parseOpencode("└  0 credentials\n", 0).state).toBe("logged-out");
     expect(parseOpencode(out, 1).state).toBe("unknown");
   });

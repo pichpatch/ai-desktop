@@ -1,0 +1,207 @@
+// Joins the team engine to this Mac: the real CLIs, git, the skills folder and the app folder.
+import { execFile } from "node:child_process";
+import { join } from "node:path";
+import { findCli, type Verdict } from "../clis";
+import { childEnv, findBinary, searchPath } from "../env";
+import { ask } from "../status";
+import { isPayAsYouGo, type RunSpec, type Update } from "./adapters";
+import { Availability, createLock, Engine } from "./engine";
+import { type Handle, runCli, stopAllRuns } from "./runner";
+import { buildSkills } from "./skills";
+import { Store } from "./store";
+
+const GIT_MAX = 20_000;
+
+/** One git answer, "" on any failure. Side effect: runs git. Checked by: pnpm smoke:team. */
+function git(directory: string, args: string[]): Promise<string> {
+  return new Promise((resolve) => {
+    execFile("git", ["-C", directory, ...args], { timeout: 20_000, maxBuffer: 4_000_000, encoding: "utf8" }, (error, stdout) => {
+      if (error && !stdout) return resolve("");
+      resolve(stdout.length > GIT_MAX ? `${stdout.slice(0, GIT_MAX)}\n(cut short; run git ${args[0]} to see all)` : stdout.trimEnd());
+    });
+  });
+}
+
+/** What git says about the project, for a model that takes over; "" without git. Test: test/team-app.test.ts */
+export async function gitState(directory: string): Promise<string> {
+  const branch = await git(directory, ["branch", "--show-current"]);
+  const status = await git(directory, ["status", "--porcelain", "--untracked-files=all"]);
+  // A project's own diff tools are not run.
+  const diff = await git(directory, ["diff", "--no-ext-diff", "--no-textconv", "HEAD"]);
+  const worktrees = await git(directory, ["worktree", "list"]);
+  if (!worktrees) return "";
+  return [`Branch: ${branch}`, `Worktrees:\n${worktrees}`, `git status:\n${status || "clean"}`, diff && `git diff:\n${diff}`]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+export class TeamApp {
+  private readonly store: Store;
+  private readonly availability = new Availability();
+  private readonly lock = createLock();
+  private readonly engines = new Map<string, Engine>();
+  private readonly verdicts = new Map<AgentCli, Verdict>();
+  private opened: { project: string; session: string } | undefined;
+  private picked = "";
+  private path = "";
+  private skillsError = "";
+
+  /** Side effect: creates the app folder. Checked by: pnpm smoke:team. */
+  constructor(
+    root: string,
+    private readonly changed: () => void,
+  ) {
+    this.store = new Store(root);
+    this.skillsError = this.buildRoles();
+  }
+
+  /** Where the built role files are. Checked by: pnpm smoke:team. */
+  private get skillsDir(): string {
+    return join(this.store.root, "skills");
+  }
+
+  /** Writes the role files again; returns why it cannot, or "". Side effect: writes skills/. Checked by: pnpm smoke:team. */
+  private buildRoles(): string {
+    try {
+      buildSkills(this.store.skillsFolder(), this.skillsDir);
+      return "";
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  /** Whether a CLI can run now. Side effect: runs its status command. Checked by: pnpm smoke:team. */
+  private async ready(cli: AgentCli): Promise<{ ok: boolean; why: string }> {
+    this.path = await searchPath();
+    let binary = findBinary(cli, this.path);
+    if (!binary) binary = findBinary(cli, (this.path = await searchPath(true)));
+    if (!binary) return { ok: false, why: "not installed" };
+    const verdict = await ask(findCli(cli), binary, this.path);
+    this.verdicts.set(cli, verdict);
+    return verdict.state === "logged-out" ? { ok: false, why: "signed out" } : { ok: true, why: "" };
+  }
+
+  /** Starts the real CLI for a role call. Side effect: uses quota. Checked by: pnpm smoke:team. */
+  private run(spec: RunSpec, onUpdate: (update: Update) => void): Handle {
+    const binary = findBinary(spec.choice.cli, this.path);
+    if (!binary) return { result: Promise.resolve({ error: "not installed" }), stop: () => {} };
+    // Subscription runs get no API-key variables.
+    return runCli(binary, spec, childEnv(process.env, this.path), onUpdate);
+  }
+
+  /** The session's engine, made on first use. Side effect: writes its config. Checked by: pnpm smoke:team. */
+  private engine(project: string, session: string): Engine {
+    const sessionDir = this.store.sessionDir(project, session);
+    let engine = this.engines.get(sessionDir);
+    if (engine) return engine;
+    const found = this.store.projects().find((p) => p.id === project)!;
+    engine = new Engine({
+      store: this.store,
+      sessionDir,
+      project: found,
+      skills: {
+        dir: this.skillsDir,
+        roleFile: (role) => {
+          this.skillsError = this.buildRoles();
+          if (this.skillsError) throw new Error(this.skillsError);
+          return this.store.readText(join(this.skillsDir, `${role}.md`));
+        },
+      },
+      ready: (cli) => this.ready(cli),
+      api: (choice) => isPayAsYouGo(choice, this.verdicts.get(choice.cli)),
+      run: (spec, onUpdate) => this.run(spec, onUpdate),
+      gitState,
+      availability: this.availability,
+      lock: this.lock,
+      changed: this.changed,
+    });
+    this.engines.set(sessionDir, engine);
+    return engine;
+  }
+
+  /** The open session's engine. Checked by: pnpm smoke:team. */
+  private current(): Engine {
+    if (!this.opened) throw new Error("No session is open");
+    return this.engine(this.opened.project, this.opened.session);
+  }
+
+  /** Reads the login states once, so `[api]` labels are right before a run. Side effect: runs status commands. Checked by: pnpm smoke:team. */
+  async checkAccounts(): Promise<void> {
+    await Promise.all((["claude", "codex", "opencode"] as const).map((cli) => this.ready(cli)));
+    this.changed();
+  }
+
+  /** Everything the window shows. Checked by: pnpm smoke:team. */
+  view(): TeamView {
+    let open: TeamView["open"];
+    let sessionError = "";
+    try {
+      if (this.opened) open = { ...this.opened, ...this.current().view() };
+    } catch (error) {
+      // A damaged session file must not take the project list with it.
+      sessionError = error instanceof Error ? error.message : String(error);
+    }
+    const { skillsError } = this;
+    return { projects: this.store.projects(), skillsFolder: this.store.skillsFolder(), skillsError, sessionError, open };
+  }
+
+  /** The folder chosen in the dialog; only this one can become a project. Checked by: pnpm smoke:team. */
+  pickFolder(folder: string): string {
+    this.picked = folder;
+    return folder;
+  }
+
+  /** A project in the picked folder, with its first session. Side effect: writes files. Checked by: pnpm smoke:team. */
+  createProject(name: unknown, brief: unknown): void {
+    if (!this.picked) throw new Error("Choose the project folder first");
+    const id = this.store.createProject(String(name).slice(0, 100), String(brief).slice(0, 4000), this.picked);
+    this.picked = "";
+    this.createSession(id);
+  }
+
+  /** A new session, opened. Side effect: writes files. Checked by: pnpm smoke:team. */
+  createSession(project: unknown): void {
+    this.openSession(project, this.store.createSession(String(project)));
+  }
+
+  /** Shows a session. Checked by: pnpm smoke:team. */
+  openSession(project: unknown, session: unknown): void {
+    this.engine(String(project), String(session));
+    this.opened = { project: String(project), session: String(session) };
+    this.changed();
+  }
+
+  /** Your message to the open session. Side effect: starts runs. Checked by: pnpm smoke:team. */
+  send(text: unknown): void {
+    if (typeof text === "string") this.current().send(text.slice(0, 20_000));
+  }
+
+  /** A button of the status bar or the roles panel. Checked by: pnpm smoke:team. */
+  act(action: unknown, role?: unknown): void {
+    const engine = this.current();
+    if (action === "stop") engine.stop();
+    else if (action === "switch") engine.switchModel();
+    else if (action === "continue") engine.proceed();
+    else if (action === "retry") engine.retry();
+    else if (action === "try-again") engine.tryAgain(typeof role === "string" ? role : undefined);
+    else throw new Error("Unknown action");
+  }
+
+  /** Saves a role's model list. Side effect: writes config.yaml. Checked by: pnpm smoke:team. */
+  setModels(role: unknown, models: unknown): void {
+    this.current().setModels(String(role), models);
+  }
+
+  /** Uses another skills folder. Side effect: writes settings and role files. Checked by: pnpm smoke:team. */
+  setSkillsFolder(folder: string): void {
+    this.store.setSkillsFolder(folder);
+    this.skillsError = this.buildRoles();
+    this.changed();
+  }
+
+  /** Ends every run, keeping each as interrupted. Side effect: kills the CLIs. Test: test/team-files.test.ts (stopAllRuns) */
+  shutdown(): void {
+    for (const engine of this.engines.values()) engine.shutdown();
+    stopAllRuns();
+  }
+}

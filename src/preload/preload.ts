@@ -17,4 +17,20 @@ const api: DesktopApi = {
   },
 };
 
+const team: TeamApi = {
+  view: () => ipcRenderer.invoke("team-view"),
+  pickProjectFolder: () => ipcRenderer.invoke("team-pick-folder"),
+  createProject: (name, brief) => ipcRenderer.invoke("team-create-project", name, brief),
+  createSession: (project) => ipcRenderer.invoke("team-create-session", project),
+  openSession: (project, session) => ipcRenderer.invoke("team-open-session", project, session),
+  send: (text) => ipcRenderer.invoke("team-send", text),
+  act: (action, role) => ipcRenderer.invoke("team-act", action, role),
+  setModels: (role, models) => ipcRenderer.invoke("team-set-models", role, models),
+  chooseSkillsFolder: () => ipcRenderer.invoke("team-skills-folder"),
+  onChanged: (listener) => {
+    ipcRenderer.on("team-changed", () => listener());
+  },
+};
+
 contextBridge.exposeInMainWorld("desktop", api);
+contextBridge.exposeInMainWorld("team", team);

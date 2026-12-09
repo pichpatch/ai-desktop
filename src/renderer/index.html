@@ -11,6 +11,61 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
+    <nav>
+      <button id="tab-team" type="button" class="tab" aria-pressed="true">Team</button>
+      <button id="tab-clis" type="button" class="tab" aria-pressed="false">CLIs</button>
+      <span id="skills-error" role="alert"></span>
+      <button id="skills-folder" type="button">Skills folder…</button>
+    </nav>
+    <div id="view-team" class="view">
+      <aside>
+        <header><h1>Projects</h1><button id="new-project" type="button">New</button></header>
+        <form id="project-form" hidden>
+          <input id="project-name" placeholder="Name" aria-label="Project name" maxlength="100" required />
+          <textarea id="project-brief" placeholder="Brief (what is this project?)" aria-label="Project brief" rows="3" maxlength="4000"></textarea>
+          <button id="project-folder" type="button">Choose folder…</button>
+          <span id="project-path" class="label"></span>
+          <button type="submit">Create</button>
+        </form>
+        <ul id="projects"></ul>
+      </aside>
+      <main>
+        <div id="chat" aria-live="polite"></div>
+        <div id="bar" role="status" hidden></div>
+        <form id="composer">
+          <textarea id="message" rows="3" aria-label="Message" placeholder="Message pm, or start with @role"></textarea>
+          <button type="submit">Send</button>
+        </form>
+      </main>
+      <aside class="right">
+        <header><h1>Roles</h1></header>
+        <ul id="roles"></ul>
+        <section id="editor" hidden>
+          <strong id="editor-role"></strong>
+          <p id="editor-warning" class="warning" hidden></p>
+          <ol id="models"></ol>
+          <form id="model-form">
+            <select id="model-cli" aria-label="AI">
+              <option value="claude">claude</option>
+              <option value="codex">codex</option>
+              <option value="opencode">opencode</option>
+            </select>
+            <input id="model-name" list="model-names" placeholder="model" aria-label="Model" required />
+            <datalist id="model-names"></datalist>
+            <select id="model-effort" aria-label="Effort">
+              <option value="">default effort</option>
+              <option>low</option>
+              <option selected>medium</option>
+              <option>high</option>
+              <option>xhigh</option>
+              <option>max</option>
+            </select>
+            <button type="submit">Add</button>
+          </form>
+        </section>
+      </aside>
+    </div>
+    <div id="view-clis" class="view" hidden>
     <aside>
       <header>
         <h1>AI Desktop</h1>
@@ -31,8 +86,10 @@
       <div id="terminal"></div>
       <p id="empty">Press <strong>Open</strong> on the left.</p>
     </main>
+    </div>
     <script src="vendor/xterm.js"></script>
     <script src="vendor/addon-fit.js"></script>
     <script src="renderer.js"></script>
+    <script src="team.js"></script>
   </body>
 </html>

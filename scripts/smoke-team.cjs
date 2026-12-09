@@ -1,0 +1,101 @@
+// Drives the built Team view with stand-in CLIs: no model, quota or real project is used.
+// Run: pnpm smoke:team [output folder]
+const { app, BrowserWindow, dialog } = require("electron");
+const { mkdirSync, mkdtempSync, writeFileSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const { join, resolve } = require("node:path");
+
+const out = process.argv[2] ? resolve(process.argv[2]) : mkdtempSync(join(tmpdir(), "ai-desktop-team-smoke-"));
+const project = join(out, "project");
+const skills = join(out, "skills-source");
+mkdirSync(project, { recursive: true });
+process.env.AI_DESKTOP_HOME = join(out, "app-home");
+
+// A minimal skills folder, so the run does not depend on yours.
+const { ROLES } = require("../dist/main/team/roles.js");
+for (const role of ROLES) {
+  const folder = join(skills, role === "cyber-security" ? "cybersecurity" : role);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "SKILL.md"), `# ${role}\n`);
+}
+mkdirSync(process.env.AI_DESKTOP_HOME, { recursive: true });
+writeFileSync(join(process.env.AI_DESKTOP_HOME, "settings.yaml"), `skillsFolder: ${JSON.stringify(skills)}\n`);
+
+// Stand-ins replace the login check and the runs before the app starts.
+require("../dist/main/team/app.js").TeamApp.prototype.ready = async () => ({ ok: true, why: "" });
+const calls = [];
+require("../dist/main/team/app.js").TeamApp.prototype.run = function (spec, onUpdate) {
+  calls.push(`${spec.role}:${spec.choice.cli}`);
+  let end;
+  const result = new Promise((done) => (end = done));
+  if (spec.role === "pm") setTimeout(() => end({ reply: calls.length === 1 ? "I will ask dev.\n\n@dev: <b>add</b> a button" : "Done: the button is there.", sessionId: "a" }), 200);
+  else if (spec.choice.cli === "claude") setTimeout(() => { onUpdate({ command: "pnpm test" }); end({ limit: {} }); }, 200);
+  else if (calls.length < 5) setTimeout(() => end({ reply: "Button added.", sessionId: "b" }), 200);
+  // Any later call stays running until it is stopped.
+  return { result, stop: (why) => end({ stopped: why }) };
+};
+dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [project] });
+require("../dist/main/main.js");
+
+const failed = [];
+const errors = [];
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+async function main() {
+  await app.whenReady();
+  await sleep(500);
+  const window = BrowserWindow.getAllWindows()[0];
+  window.webContents.on("console-message", (event) => {
+    if (event.level === "error" || event.level === "warning") errors.push(event.message);
+  });
+  const page = (code) => window.webContents.executeJavaScript(code);
+  const until = async (code, label, ms = 10_000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (await page(code)) return;
+      await sleep(100);
+    }
+    failed.push(label);
+  };
+  const shot = async (name) => writeFileSync(join(out, name), (await window.webContents.capturePage()).toPNG());
+  const chat = "document.getElementById('chat').innerText";
+  const send = (text) => page(`document.getElementById('message').value = ${JSON.stringify(text)}; document.getElementById('composer').requestSubmit()`);
+
+  await page("document.getElementById('new-project').click(); document.getElementById('project-name').value = 'Demo'; document.getElementById('project-folder').click()");
+  await sleep(300);
+  await page("document.getElementById('project-form').requestSubmit()");
+  await until("document.querySelectorAll('#roles li').length === 16", "16 roles");
+
+  await send("add a button");
+  await until(`${chat}.includes('Done: the button is there.')`, "pm, dev and pm again answer");
+  const text = await page(chat);
+  for (const part of ["reached its limit", "dev is now using codex", "codex · gpt-6.2-astra", "<b>add</b>"]) {
+    if (!text.includes(part)) failed.push(`chat shows ${part}`);
+  }
+  if (await page("document.querySelector('#chat b') !== null")) failed.push("agent text stays text");
+  await shot("team-chat.png");
+
+  await send("@dev wait");
+  await until("document.getElementById('bar').innerText.includes('is working')", "running bar");
+  await shot("team-running.png");
+  await page("[...document.querySelectorAll('#bar button')].find(b => b.textContent === 'Stop').click()");
+  await until("document.getElementById('bar').hidden", "Stop ends it");
+
+  await page("[...document.querySelectorAll('#roles button')].find(b => b.innerText.includes('code-reviewer')).click()");
+  await until("document.querySelectorAll('#models li').length === 2", "model list");
+  await page("document.querySelector('#models li').focus()");
+  window.webContents.focus();
+  window.webContents.sendInputEvent({ type: "keyDown", keyCode: "Down" });
+  window.webContents.sendInputEvent({ type: "keyUp", keyCode: "Down" });
+  await until("document.querySelector('#models li').innerText.includes('gpt-6.2-astra')", "down key reorders");
+  await page("document.querySelector('#models li button').click()");
+  await until("document.querySelectorAll('#models li').length === 1 && !document.getElementById('editor-warning').hidden", "warning under 2 models");
+  await shot("team-models.png");
+}
+
+main()
+  .catch((error) => failed.push(String(error)))
+  .finally(() => {
+    console.log(JSON.stringify({ calls, failed, errors, screenshots: out }, null, 2));
+    app.exit(failed.length || errors.length ? 1 : 0);
+  });
