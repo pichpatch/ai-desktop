@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEFAULTS, flatten, loadCommands, parseCommand, saveCommand } from "../src/main/team/commands";
+import { commandList, DEFAULTS, flatten, loadCommands, parseCommand, removeCommand, saveCommand } from "../src/main/team/commands";
 import { needsOwner, numberOf, partsOf, verdictOf, yesOrNo } from "../src/main/team/endings";
 import { hub } from "../src/main/team/github";
 
@@ -14,7 +14,7 @@ describe("command files (AC-10, IT-06)", () => {
   it("reads the defaults, with review-issue's steps inside issue", () => {
     const { commands, refused } = loadCommands(temp());
     expect([...refused]).toEqual([]);
-    expect([...commands.keys()]).toEqual(["issue", "review-issue", "implement", "review-pr"]);
+    expect([...commands.keys()]).toEqual(["issue", "review-issue", "implement", "review-pr", "brainstorm", "pentest"]);
     expect(flatten("implement", commands).map((s) => (s.kind === "role" ? s.roles[0] : s.kind))).toEqual([
       "design", "dev", "qa", "code-reviewer", "tech-lead", "cyber-security", "design-tester", "code-reviewer",
     ]);
@@ -23,7 +23,7 @@ describe("command files (AC-10, IT-06)", () => {
       "po", "design-lead", "design-tester", "tech-lead", "cyber-security", "qa-lead", "ask", "issue-reviewer",
     ]);
     expect(steps.at(-1)).toMatchObject({ command: "review-issue", all: true, review: true, fixer: "owner-of-part", rounds: 3 });
-    expect(Object.keys(DEFAULTS)).toEqual(["issue", "review-issue", "implement", "review-pr"]);
+    expect(Object.keys(DEFAULTS)).toEqual(["issue", "review-issue", "implement", "review-pr", "brainstorm", "pentest"]);
   });
 
   it.each([
@@ -50,7 +50,7 @@ describe("command files (AC-10, IT-06)", () => {
     writeFileSync(join(folder, "b.yaml"), file("  - {run: a}", "b"));
     writeFileSync(join(folder, "gone.yaml"), file("  - {run: nothing}", "gone"));
     const { commands, refused } = loadCommands(folder);
-    expect([...commands.keys()]).toEqual(["issue", "review-issue", "implement", "review-pr"]);
+    expect([...commands.keys()]).toEqual(["issue", "review-issue", "implement", "review-pr", "brainstorm", "pentest"]);
     expect(refused.get("a")).toMatch(/^line 4: /);
     expect(refused.get("gone")).toContain('there is no command "nothing"');
 
@@ -69,8 +69,25 @@ describe("command files (AC-10, IT-06)", () => {
     const { commands, refused } = loadCommands(folder);
     expect(commands.has("review-issue")).toBe(false);
     // issue runs review-issue and implement switches to issue, so neither can be used.
-    expect([...commands.keys()]).toEqual(["review-pr"]);
+    expect([...commands.keys()]).toEqual(["review-pr", "brainstorm", "pentest"]);
     expect(refused.size).toBe(3);
+  });
+});
+
+describe("the Commands screen (AC-26)", () => {
+  it("lists defaults and yours, resets a default, and keeps a command another one runs", () => {
+    const folder = temp();
+    saveCommand(folder, "mine", file("  - {role: dev, do: x}"));
+    saveCommand(folder, "both", file("  - {run: mine}", "both"));
+    saveCommand(folder, "brainstorm", file("  - {role: dev, do: x}", "brainstorm"));
+    const listed = () => Object.fromEntries(commandList(folder).map((c) => [c.name, `${c.builtin} ${c.custom}`]));
+    expect(listed()).toMatchObject({ issue: "true false", brainstorm: "true true", mine: "false true" });
+    expect(() => removeCommand(folder, "mine")).toThrow("/both runs /mine");
+    removeCommand(folder, "brainstorm");
+    removeCommand(folder, "both");
+    removeCommand(folder, "mine");
+    expect(listed()).toMatchObject({ brainstorm: "true false" });
+    expect(Object.keys(listed())).toHaveLength(6);
   });
 });
 

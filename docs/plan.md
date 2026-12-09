@@ -149,7 +149,7 @@ Only your own message starts a command. Each command is a readable file of steps
 
 A review or discussion stops after 3 rounds, and one with several models needs at least 2 answers. Then you decide.
 
-**How a command runs** (built: `/issue`, `/review-issue`, `/implement`, `/review-pr`)
+**How a command runs**
 
 - The app's own code runs the steps, counts rounds and runs, and sets `ready to implement` only after the review passed or you passed it. Models write, review and answer `pm`'s yes or no questions, which you can change on the step bar.
 - A role step goes through the same queue as an `@` message, so it can ask other roles, fall back and hand off. A review by every model runs them side by side, each in its own checkout and its own session for the command; without a git commit they take turns in the project folder.
@@ -157,6 +157,8 @@ A review or discussion stops after 3 rounds, and one with several models needs a
 - `/implement` on an Issue without `ready to implement` runs `/issue` first, then asks before building. `design`, `dev` and `qa` share one branch, made from the remote's default branch, in one checkout; a typed `/review-pr` uses a checkout of the PR's branch. PRs from forks are refused.
 - The building and fixing roles run in the branch checkout, so your own checkout is not touched; the leads review from the project folder with their earlier session. A PR from the default branch is refused.
 - Each review round of a PR uses its current head and waits when commits are not pushed or the PR does not close the Issue. Code the leads' concerns changed goes back to `code-reviewer`. The app marks the PR ready only for `/implement`, after the reviews passed, and never merges.
+- `/brainstorm` lists every registered model by letter for you to choose, each with a role if you like; for `#issue`, `pm` gives the roles. Its models speak at the same time and `pm` sums up each round. `/pentest` models take turns on one target.
+- A pentest target other than `localhost`, `127.0.0.1`, `::1`, `*.localhost` or `*.test` starts only after you type `yes` and the target, again after a restart. Keeping to it and undoing test changes rest on the role skills.
 - It waits for you at a question, a `Needs owner:` line, 60 agent runs, too few answers, the round limit or when no model is available, and sends a macOS notification when the app is not in front.
 
 **Skill index** (other installed skills, since global skills are off)

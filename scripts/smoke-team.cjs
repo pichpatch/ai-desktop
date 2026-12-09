@@ -101,7 +101,7 @@ async function main() {
   await shot("team-models.png");
 
   await page("const m = document.getElementById('message'); m.value = '/'; m.dispatchEvent(new Event('input'))");
-  await until("document.querySelectorAll('#command-list li').length === 5", "/ lists the commands");
+  await until("document.querySelectorAll('#command-list li').length === 7", "/ lists the commands");
   await shot("team-commands.png");
   await send("/issue an idea");
   await until(`${chat}.includes('did not start')`, "a folder without git is named");
@@ -113,6 +113,37 @@ async function main() {
   await until(`${steps}.includes('done')`, "the option ends the command");
   await page("[...document.querySelectorAll('#steps button')].find(b => b.textContent === 'Close').click()");
   await until("document.getElementById('steps').offsetHeight === 0", "Close hides the step bar");
+
+  const click = (id) => page(`document.getElementById('${id}').click()`);
+  const type = (text) => page(`document.getElementById('command-text').value = ${JSON.stringify(text)}`);
+  const listed = "document.getElementById('command-files').innerText";
+  const shown = "document.getElementById('command-error').innerText";
+  await click("tab-commands");
+  await until("document.querySelectorAll('#command-files li').length === 7", "Commands screen lists them");
+  await click("command-new");
+  await type("name: tidy\nabout: Tidy up\nsteps:\n  - {role: tehc-lead, do: x}\n");
+  await click("command-save");
+  await until(`${shown}.includes('line 4: unknown role')`, "a refused save names the line");
+  await shot("team-commands-screen.png");
+  await page("window.confirm = () => false; true");
+  await click("tab-team");
+  await sleep(200);
+  if (await page("document.getElementById('view-commands').hidden")) failed.push("leaving unsaved changes asks");
+  await type("name: tidy\nabout: Tidy up\nsteps:\n  - {role: dev, do: x}\n");
+  await click("command-save");
+  await until(`${listed}.includes('/tidy')`, "a new command is saved");
+  await click("command-copy");
+  await click("command-save");
+  await until(`${listed}.includes('/tidy-copy')`, "a copy is saved");
+  await page("window.confirm = () => true; true");
+  await click("command-delete");
+  await until(`!${listed}.includes('/tidy-copy')`, "your own command is deleted");
+  await page("[...document.querySelectorAll('#command-files button')].find(b => b.textContent === '/brainstorm').click()");
+  await page("const t = document.getElementById('command-text'); t.value = t.value.replace('Several models', 'Many models')");
+  await click("command-save");
+  await until(`${listed}.includes('changed')`, "a default can be changed");
+  await click("command-reset");
+  await until(`!${listed}.includes('changed') && document.getElementById('command-text').value.includes('Several models')`, "and reset");
 }
 
 main()

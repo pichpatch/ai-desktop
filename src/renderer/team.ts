@@ -32,9 +32,14 @@ async function request(run: () => Promise<unknown>): Promise<void> {
   }
 }
 
-/** Shows the Team or the CLIs view. */
-function showView(name: "team" | "clis"): void {
-  for (const view of ["team", "clis"]) {
+/** Shows one of the views; leaving unsaved command changes asks first. */
+function showView(name: "team" | "commands" | "clis"): void {
+  const leaving = !byId("view-commands").hidden && name !== "commands";
+  if (leaving && !mayLeaveCommand()) return;
+  // Changes you chose to leave are dropped.
+  if (leaving) commandText.value = savedText;
+  if (name === "commands") void loadCommandFiles();
+  for (const view of ["team", "commands", "clis"]) {
     byId(`view-${view}`).hidden = view !== name;
     byId(`tab-${view}`).setAttribute("aria-pressed", String(view === name));
   }
@@ -117,7 +122,8 @@ function drawSteps(view: TeamView): void {
   if (!command) return box.replaceChildren();
   const act = (label: string, action: string) => button(label, () => void request(() => team.command(action)));
   const head = element("div", "row");
-  head.append(element("strong", "", [`/${command.name}`, command.issue ? `#${command.issue}` : "", command.pr ? `PR #${command.pr}` : ""].filter(Boolean).join(" ")));
+  const numbers = [command.issue ? `#${command.issue}` : "", command.pr ? `PR #${command.pr}` : ""];
+  head.append(element("strong", "", [`/${command.name}`, ...numbers].filter(Boolean).join(" ")));
   for (const step of command.steps) head.append(element("span", `step ${step.state}`, `${MARKS[step.state]} ${step.label}`));
   const line = element("div", "row");
   const status = command.status.replaceAll("-", " ");
@@ -131,7 +137,8 @@ function drawSteps(view: TeamView): void {
   if (command.status === "waiting" && (command.waits === "ceiling" || command.waits === "owner")) line.append(act("Continue", "continue"));
   command.options.forEach((label, i) => line.append(act(label, `option:${i}`)));
   if (command.status === "too-few-answers") {
-    line.append(act("Try again", "try-again"), button("Change models", () => edit(command.role!)));
+    const change = command.role ? button("Change models", () => edit(command.role!)) : act("Change models", "choose-again");
+    line.append(act("Try again", "try-again"), change);
   }
   if (command.status === "round-limit") line.append(act("Pass it", "pass"));
   line.append(ENDED.includes(command.status) ? act("Close", "close") : act("Stop", "stop"));
@@ -268,6 +275,7 @@ team.onChanged(() => {
 });
 
 byId("tab-team").addEventListener("click", () => showView("team"));
+byId("tab-commands").addEventListener("click", () => showView("commands"));
 byId("tab-clis").addEventListener("click", () => showView("clis"));
 byId("skills-folder").addEventListener("click", () => void request(() => team.chooseSkillsFolder()));
 byId("new-project").addEventListener("click", () => (projectForm.hidden = !projectForm.hidden));

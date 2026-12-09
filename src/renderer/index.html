@@ -13,6 +13,7 @@
   <body>
     <nav>
       <button id="tab-team" type="button" class="tab" aria-pressed="true">Team</button>
+      <button id="tab-commands" type="button" class="tab" aria-pressed="false">Commands</button>
       <button id="tab-clis" type="button" class="tab" aria-pressed="false">CLIs</button>
       <span id="skills-error" role="alert"></span>
       <button id="skills-folder" type="button">Skills folder…</button>
@@ -67,6 +68,22 @@
         </section>
       </aside>
     </div>
+    <div id="view-commands" class="view" hidden>
+      <aside>
+        <header><h1>Commands</h1><button id="command-new" type="button">New</button></header>
+        <ul id="command-files"></ul>
+      </aside>
+      <main>
+        <textarea id="command-text" spellcheck="false" aria-label="Command file"></textarea>
+        <p id="command-error" class="warning" role="alert"></p>
+        <div class="row">
+          <button id="command-save" type="button">Save</button>
+          <button id="command-copy" type="button">Copy</button>
+          <button id="command-reset" type="button">Reset to default</button>
+          <button id="command-delete" type="button">Delete</button>
+        </div>
+      </main>
+    </div>
     <div id="view-clis" class="view" hidden>
     <aside>
       <header>
@@ -92,6 +109,7 @@
     <script src="vendor/xterm.js"></script>
     <script src="vendor/addon-fit.js"></script>
     <script src="renderer.js"></script>
+    <script src="commands.js"></script>
     <script src="team.js"></script>
   </body>
 </html>

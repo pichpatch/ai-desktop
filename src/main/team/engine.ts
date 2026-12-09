@@ -87,6 +87,9 @@ interface Job {
   cwd?: string;
 }
 
+/** The name a role's saved session has for the folder it was made in. Test: test/team-engine.test.ts */
+const sessionName = (role: string, cwd?: string): string => (cwd ? `${role} ${cwd}` : role);
+
 /** What a running command is told about the calls it asked for. */
 export interface Hooks {
   /** Whether a call of this request may start now. */
@@ -115,7 +118,8 @@ interface Queue {
 
 interface Config {
   roles: Record<string, ModelChoice[]>;
-  sessions: Record<string, { key: string; id: string; seen: number; cwd?: string }>;
+  /** By role, and by role and checkout: a CLI keeps its sessions by folder. */
+  sessions: Record<string, { key: string; id: string; seen: number }>;
 }
 
 /** `seen` is how much of the chat the run was given. */
@@ -146,7 +150,7 @@ export class Engine {
     this.writeConfig(this.config());
     if (cut) {
       cut.handoff = true;
-      this.setSession(cut.role, undefined);
+      this.setSession(cut.role, cut.cwd, undefined);
     }
     this.save();
   }
@@ -212,10 +216,10 @@ export class Engine {
   }
 
   /** Remembers or forgets a role's CLI session. Side effect: writes config.yaml. Test: test/team-engine.test.ts */
-  private setSession(role: string, session: Config["sessions"][string] | undefined): void {
+  private setSession(role: string, cwd: string | undefined, session: Config["sessions"][string] | undefined): void {
     const config = this.config();
-    if (session) config.sessions[role] = session;
-    else delete config.sessions[role];
+    if (session) config.sessions[sessionName(role, cwd)] = session;
+    else delete config.sessions[sessionName(role, cwd)];
     this.writeConfig(config);
   }
 
@@ -541,7 +545,7 @@ export class Engine {
     this.append({ from: role, text: reply, kind: "message", model: choiceLabel(choice), api: this.deps.api(choice) });
     if (job.level === 1) this.replies.set(job.msg, reply);
     // What arrived while it ran is sent next time.
-    if (sessionId) this.setSession(role, { cwd: job.cwd, key: choiceKey(choice), id: sessionId, seen });
+    if (sessionId) this.setSession(role, job.cwd, { key: choiceKey(choice), id: sessionId, seen });
     // Whose request this reply answers, if a role asked.
     const byRole = isRole(job.from);
     const asked = job.report ? job.asked : byRole ? { from: job.from, request: job.request, id: job.id } : undefined;
@@ -595,6 +599,7 @@ export class Engine {
       if (cancelled()) return cancelled()!;
       // Checked before every run, so a moved folder is not counted against a model.
       if (!existsSync(deps.project.directory)) throw new Error(`the project folder ${deps.project.directory} is not there`);
+      if (job.cwd && !existsSync(job.cwd)) throw new Error(`the checkout ${job.cwd} is not there`);
       const models = this.config().roles[role];
       const choice = models.find((c) => !tried.has(choiceKey(c)) && !deps.availability.get(choiceKey(c)));
       if (!choice) return "no-model";
@@ -607,7 +612,7 @@ export class Engine {
         continue;
       }
 
-      const record = this.config().sessions[role];
+      const record = this.config().sessions[sessionName(role, job.cwd)];
       const first = choiceKey(models[0]);
       if (record?.key !== key && (record || key !== first)) {
         const mark = deps.availability.get(first);
@@ -615,8 +620,7 @@ export class Engine {
         this.notice(`${role} is now using ${choiceLabel(choice)}${why ? ` (${why})` : ""}.`);
       }
       const reviewer = REVIEWERS.includes(role);
-      // A CLI keeps its sessions by folder, so one is resumed only where it was made.
-      const resume = !reviewer && record?.key === key && (record.cwd ?? "") === (job.cwd ?? "") ? record : undefined;
+      const resume = !reviewer && record?.key === key ? record : undefined;
       const cwd = job.cwd ?? deps.project.directory;
       const chat = this.chat();
       const file = this.file(`${role}.yaml`);
@@ -676,7 +680,7 @@ export class Engine {
       if (result.stopped === "stop") return "stopped";
 
       // Whoever goes on starts fresh from the files: a cut-off or lost session is not resumed.
-      this.setSession(role, undefined);
+      this.setSession(role, job.cwd, undefined);
       job.handoff = true;
       this.save();
       const now = deps.availability.now();
@@ -700,7 +704,7 @@ export class Engine {
   /** Keeps the record another model would continue from. Side effect: writes the role's file. Test: test/team-engine.test.ts */
   private track(job: Job, key: string, seen: number, progress: Progress, update: Update): void {
     const { role } = job;
-    if ("session" in update) return this.setSession(role, { cwd: job.cwd, key, id: update.session, seen });
+    if ("session" in update) return this.setSession(role, job.cwd, { key, id: update.session, seen });
     if ("file" in update && !progress.files.includes(update.file)) progress.files = [...progress.files, update.file].slice(-100);
     else if ("command" in update) progress.commands = [...progress.commands, update.command.slice(0, 300)].slice(-50);
     else if ("text" in update && update.text) progress.lastMessage = update.text.slice(-4000);

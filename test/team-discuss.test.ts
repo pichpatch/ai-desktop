@@ -1,0 +1,186 @@
+// /brainstorm and /pentest with a fake CLI: no real model is used and nothing is tested for real.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import type { RunSpec } from "../src/main/team/adapters";
+import { saveCommand } from "../src/main/team/commands";
+import { assignedRoles, chosenModels, distinctModels, targetOf } from "../src/main/team/discuss";
+import { type Behave, harness, press, say, type } from "./command-harness";
+
+const MODELS: ModelChoice[] = [
+  { cli: "claude", model: "a", effort: "" },
+  { cli: "codex", model: "b", effort: "" },
+  { cli: "claude", model: "a", effort: "high" },
+];
+const speaking = (spec: RunSpec) => spec.role !== "pm";
+/** Everyone disagrees in round 1 and agrees after it; pm sums up. */
+const agreeInRound2: Behave = (spec) => {
+  if (spec.role === "pm") return say("Summary.");
+  const first = spec.prompt.includes("This is round 1");
+  return { reply: first ? "My view.\nVerdict: concerns" : "Agreed.\nVerdict: accept", sessionId: `${spec.choice.cli}-${spec.choice.model}` };
+};
+const answer = async (h: ReturnType<typeof harness>, text: string) => {
+  expect(h.runner.message(text)).toBe(true);
+  await h.idle();
+};
+
+describe("what you type", () => {
+  it("reads chosen letters and roles, and names what is wrong", () => {
+    const models = distinctModels([MODELS]);
+    expect(models).toHaveLength(2);
+    expect(chosenModels("a:po, b", models)).toEqual([{ choice: models[0], role: "po" }, { choice: models[1], role: undefined }]);
+    expect(chosenModels("a a", models)).toContain("at least 2");
+    expect(chosenModels("a z", models)).toContain('"z"');
+    expect(chosenModels("a:boss b", models)).toContain("no role named boss");
+    expect(assignedRoles("a: tech-lead\nb) `qa-lead`\nc: nobody", chosenModels("a b", models) as never)).toMatchObject([
+      { role: "tech-lead" },
+      { role: "qa-lead" },
+    ]);
+  });
+
+  it.each(["localhost", "http://localhost:3000/x", "127.0.0.1:8080", "::1", "[::1]:80", "shop.test", "a.b.localhost"])(
+    "SEC-3 %s is on this machine",
+    (target) => expect(targetOf(target)).toMatchObject({ local: true }),
+  );
+  it.each([
+    "shop.example.com",
+    "http://192.168.1.10",
+    "10.0.0.1",
+    "localhost.example.com",
+    "127.1",
+    "https://example.com/localhost",
+    "test",
+    "my.test.example.com",
+  ])("SEC-3 %s needs your yes", (target) => expect(targetOf(target)).toMatchObject({ local: false }));
+  it.each([
+    "localhost and shop.example.com",
+    "http://localhost@shop.example.com",
+    "localhost\\@x.com",
+    "",
+    "http://",
+    "shop.example.com:443/x://localhost",
+    "evil.com://localhost",
+    "ftp:x://127.0.0.1",
+    "a.b.c:/x://a.localhost",
+  ])(
+    "SEC-3 %s is not one target",
+    (target) => expect(targetOf(target)).toBeUndefined(),
+  );
+});
+
+describe("/brainstorm (AC-23, AC-24)", () => {
+  it("IT-16 runs 2 rounds with 2 summaries, each model resuming its session", async () => {
+    const h = harness(agreeInRound2);
+    await type(h, "brainstorm", "a logo");
+    expect(h.view()).toMatchObject({ status: "waiting", waits: "participants" });
+    expect(h.chat()).toMatch(/a\) \w+ · \S+/);
+    expect(h.calls).toEqual([]);
+    await answer(h, "a");
+    expect(h.chat()).toContain("at least 2 different models");
+    await answer(h, "a b c:po");
+    expect(h.view().status).toBe("done");
+    const speakers = h.calls.filter(speaking);
+    expect(speakers).toHaveLength(6);
+    expect(h.calls.filter((c) => c.role === "pm")).toHaveLength(2);
+    expect(speakers[0].prompt).toContain("running as the model");
+    expect(speakers[0].prompt).toContain("The topic: a logo");
+    expect(speakers[2].prompt).toContain("ROLE FILE OF po");
+    // The second round resumes each session and sends the others' words with pm's summary.
+    expect(speakers.slice(3).every((c) => c.sessionId)).toBe(true);
+    expect(speakers[3].prompt).toContain("My view.");
+    expect(speakers[3].prompt).toContain("pm's summary");
+    expect(speakers[3].prompt).not.toContain("The topic: a logo");
+  });
+
+  it("stops after 3 rounds without agreement; you close it", async () => {
+    const h = harness((spec) => say(spec.role === "pm" ? "Report." : "No.\nVerdict: concerns"));
+    await type(h, "brainstorm", "a logo");
+    await answer(h, "a b");
+    expect(h.view()).toMatchObject({ status: "round-limit", round: "round 3 of 3" });
+    expect(h.calls.filter(speaking)).toHaveLength(6);
+    await press(h, "pass");
+    expect(h.view().status).toBe("done");
+  });
+
+  it("needs 2 answers, and lets you choose others", async () => {
+    const h = harness((spec, nth) => (spec.choice.cli === "codex" ? { limit: {} } : agreeInRound2(spec, nth)));
+    await type(h, "brainstorm", "a logo");
+    await answer(h, "a b");
+    expect(h.view().status).toBe("too-few-answers");
+    await press(h, "choose-again");
+    expect(h.view().waits).toBe("participants");
+  });
+
+  it("reads the Issue for #N and shows each model's role", async () => {
+    const h = harness((spec, nth) =>
+      spec.role === "pm" && spec.prompt.includes("Give each participant a role") ? say("a: tech-lead\nb: qa-lead") : agreeInRound2(spec, nth),
+    );
+    await type(h, "brainstorm", "#7");
+    await answer(h, "a b");
+    expect(h.chat()).toMatch(/Taking part: .* as tech-lead, .* as qa-lead\./);
+    expect(h.calls.find((c) => c.role === "tech-lead")!.prompt).toContain("The topic is Issue #7");
+  });
+});
+
+describe("/pentest (AC-25)", () => {
+  it("IT-17 runs no model on a remote target before the typed yes naming it", async () => {
+    const h = harness(agreeInRound2);
+    await type(h, "pentest", "shop.example.com");
+    expect(h.view()).toMatchObject({ status: "waiting", waits: "target" });
+    for (const words of ["yes", "ok", "yes other.example.com", "yes shop.example.com please"]) await answer(h, words);
+    await press(h, "continue");
+    expect(h.calls).toEqual([]);
+    await answer(h, "yes shop.example.com");
+    expect(h.calls.length).toBeGreaterThan(0);
+    expect(h.calls[0].prompt).toContain("The target is shop.example.com. Test only this target.");
+  });
+
+  it("asks for the yes again after a restart, even if the saved file says it was given", async () => {
+    const h = harness(() => "hang");
+    await type(h, "pentest", "shop.example.com");
+    h.runner.message("yes shop.example.com");
+    await h.idle();
+    h.runner.shutdown();
+    h.calls.length = 0;
+    const again = h.start(agreeInRound2);
+    await again.runner.act("resume");
+    await h.idle();
+    expect(again.runner.view()).toMatchObject({ status: "waiting", waits: "target" });
+    expect(h.calls).toEqual([]);
+  });
+
+  it("starts on a local target and takes turns, each hearing the one before", async () => {
+    const h = harness(agreeInRound2);
+    await type(h, "pentest", "http://localhost:3000");
+    expect(h.view().status).toBe("done");
+    const speakers = h.calls.filter(speaking);
+    expect(speakers.map((c) => c.role)).toEqual(Array(4).fill("cyber-security"));
+    expect(speakers[1].prompt).toContain("My view.");
+  });
+
+  it("keeps the target confirmation however the pentest file is changed", async () => {
+    const h = harness(agreeInRound2);
+    const file = "name: pentest\nabout: x\ntakes: topic\nsteps:\n  - {discuss: chosen, do: test it}\n";
+    expect(() => saveCommand(join(h.root, "commands"), "pentest", file)).toThrow('keeps "takes: target"');
+    mkdirSync(join(h.root, "commands"), { recursive: true });
+    writeFileSync(join(h.root, "commands", "pentest.yaml"), file);
+    await type(h, "pentest", "shop.example.com");
+    expect(h.chat()).toContain("/pentest is refused");
+    expect(h.calls).toEqual([]);
+  });
+
+  it("counts one model at two efforts once", async () => {
+    const h = harness(agreeInRound2);
+    h.engine.setModels("cyber-security", [MODELS[0], MODELS[2]]);
+    await type(h, "pentest", "localhost");
+    expect(h.chat()).toContain("Register at least 2 models for cyber-security: it has 1.");
+  });
+
+  it("needs 2 cyber-security models", async () => {
+    const h = harness(agreeInRound2);
+    h.engine.setModels("cyber-security", [MODELS[0]]);
+    await type(h, "pentest", "localhost");
+    expect(h.chat()).toContain("Register at least 2 models for cyber-security");
+    expect(h.calls).toEqual([]);
+  });
+});

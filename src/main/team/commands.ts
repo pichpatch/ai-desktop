@@ -1,6 +1,6 @@
 // Command files: the closed schema of Issue #2, its checks with line numbers, and the defaults
 // that ship with the app. A command file is data; nothing in it is executed.
-import { readdirSync, readFileSync, renameSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { isMap, isScalar, isSeq, LineCounter, parseDocument } from "yaml";
 import { isRole } from "./roles";
@@ -108,6 +108,18 @@ steps:
   - {role: [tech-lead, qa-lead, design-lead], when: linked-issue, review: true, fixer: dev, do: check the PR against what you specified}
   - {role: cyber-security, when: sensitive, review: true, fixer: dev, do: check security}
   - {role: design-tester, when: frontend, review: true, fixer: dev, do: "check the screens, component consistency and cosmetics"}
+`,
+  brainstorm: `name: brainstorm
+about: Several models discuss a topic until they agree
+takes: topic
+steps:
+  - {discuss: chosen, do: discuss the topic}
+`,
+  pentest: `name: pentest
+about: Every security model tests and discusses
+takes: target
+steps:
+  - {discuss: cyber-security, do: test the target and discuss the findings}
 `,
 };
 
@@ -225,6 +237,12 @@ export function parseCommand(text: string, expected?: string): Command {
     return { kind, roles, do: do_, all: flag(step.get("all"), "all"), review, fixer, rounds: rounds(step.get("rounds")), when };
   });
 
+  // Fixed in the app: /pentest always has a target to confirm before its security discussion.
+  const security = steps.some((s: Step) => s.kind === "discuss" && s.who === "cyber-security");
+  if (name === "pentest" && (takes !== "target" || !security)) {
+    refuse(top.get("name"), 'pentest keeps "takes: target" and a "discuss: cyber-security" step');
+  }
+
   const command: Command = { name, about, takes, steps };
   if (top.has("otherwise")) {
     command.requiresLabel = text_(top.get("requires_label"), "requires_label");
@@ -312,6 +330,39 @@ export function saveCommand(folder: string, name: string, text: string): void {
   const file = join(folder, `${name}.yaml`);
   writeFileSync(`${file}.tmp`, text, { mode: 0o600 });
   renameSync(`${file}.tmp`, file);
+}
+
+/** What the Commands screen lists: every command by name, whether or not it can be used. Test: test/team-commands.test.ts */
+export function commandList(folder: string): CommandFile[] {
+  const { refused } = loadCommands(folder);
+  const names = new Set(Object.keys(DEFAULTS));
+  if (existsSync(folder)) {
+    for (const file of readdirSync(folder)) {
+      if (file.endsWith(".yaml") && NAME.test(file.slice(0, -5))) names.add(file.slice(0, -5));
+    }
+  }
+  return [...names].map((name) => {
+    const own = join(folder, `${name}.yaml`);
+    const custom = existsSync(own);
+    const text = custom ? readFileSync(own, "utf8") : DEFAULTS[name];
+    return { name, text, custom, builtin: Object.hasOwn(DEFAULTS, name), refused: refused.get(name) ?? "" };
+  });
+}
+
+/**
+ * Removes your file: a default goes back to how it shipped, your own command is gone. Refused
+ * while another command runs it. Side effect: deletes the file. Test: test/team-commands.test.ts
+ */
+export function removeCommand(folder: string, name: string): void {
+  if (!NAME.test(name)) return;
+  if (!Object.hasOwn(DEFAULTS, name)) {
+    const { commands } = loadCommands(folder);
+    const user = [...commands.values()].find(
+      (c) => c.name !== name && (c.otherwise === name || c.steps.some((step) => step.kind === "run" && step.command === name)),
+    );
+    if (user) throw new Error(`/${user.name} runs /${name}. Change it first.`);
+  }
+  rmSync(join(folder, `${name}.yaml`), { force: true });
 }
 
 /** The command's steps with `run` targets in place, as they were at start. Test: test/team-commands.test.ts */
