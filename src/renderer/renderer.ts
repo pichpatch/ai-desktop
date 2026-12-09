@@ -118,6 +118,38 @@ function usageBlock(usage: CliUsage): HTMLElement {
   return block;
 }
 
+/** The field for your OpenCode usage key. The key is sent to the main process and not kept here. */
+function keyForm(): HTMLElement {
+  const form = document.createElement("form");
+  form.className = "key";
+  const input = document.createElement("input");
+  input.type = "password";
+  input.placeholder = "OpenCode Go API key";
+  input.setAttribute("aria-label", "OpenCode Go API key");
+  input.autocomplete = "off";
+  const save = document.createElement("button");
+  save.textContent = "Save";
+  const why = element("div", "note");
+  why.setAttribute("role", "alert");
+  form.append(input, save, button("Cancel", () => render()), why);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!input.value.trim()) return;
+    why.textContent = await desktop.usageKey(input.value);
+    if (why.textContent) return;
+    input.value = "";
+    await check();
+  });
+  return form;
+}
+
+/** Removes the saved key after asking. */
+async function forgetKey(): Promise<void> {
+  if (!confirm("Forget the saved OpenCode usage key?")) return;
+  await desktop.usageKey("");
+  await check();
+}
+
 /** Redraws the four CLI rows. */
 function render(): void {
   list.replaceChildren(
@@ -134,6 +166,16 @@ function render(): void {
         // A signed-in CLI shows that in green at the top of its row instead.
         if (cli.state !== "logged-in") actions.append(button("Sign in", () => void open(cli, "signin")));
       }
+      if (cli.usage.key === false) {
+        const add = button("Add usage key", () => {
+          const form = keyForm();
+          actions.after(form);
+          add.disabled = true;
+          form.querySelector("input")!.focus();
+        });
+        actions.append(add);
+      }
+      if (cli.usage.key) actions.append(button("Forget key", () => void forgetKey()));
       row.append(name, element("div", "detail", cli.detail), usageBlock(cli.usage), actions);
       return row;
     }),

@@ -5,6 +5,7 @@ const api: DesktopApi = {
   openSite: (id) => ipcRenderer.invoke("open-site", id),
   folder: () => ipcRenderer.invoke("folder"),
   chooseFolder: () => ipcRenderer.invoke("choose-folder"),
+  usageKey: (key) => ipcRenderer.invoke("usage-key", key),
   start: (id, action, cols, rows) => ipcRenderer.invoke("terminal-start", id, action, cols, rows),
   input: (n, data) => ipcRenderer.send("terminal-input", n, data),
   resize: (n, cols, rows) => ipcRenderer.send("terminal-resize", n, cols, rows),

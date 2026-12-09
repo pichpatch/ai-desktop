@@ -18,7 +18,7 @@ Keep working when one AI hits its limit: another AI picks up the same task from 
 
 **Screens**
 
-- Header: one icon per AI. Hover shows remaining usage and API accounts. `unknown` where it cannot be read (OpenCode, and Claude until its first run). Refreshed when a task finishes or a limit hits.
+- Header: one icon per AI. Hover shows remaining usage and API accounts. `unknown` where it cannot be read (Claude until its first run). OpenCode Go is read from its [usage address](https://opencode.ai/docs/console/go/) with a key you give the app once, kept encrypted with the macOS Keychain; today it shows on the CLIs screen. Refreshed when a task finishes or a limit hits.
 - Left panel (show/hide): projects and sessions. A project has a name, a local directory (required, fixed) and an editable brief. git is not required; the app recommends a GitHub repository so changes can be tracked.
 - Right panel (show/hide): roles, with dots (green free, red working, gray needs fixing). Add from a searchable fixed list. Each role has an ordered list of models (AI, model, effort): drag or use the up and down keys to reorder; the first is the one used. A model on a pay-as-you-go account shows `[api]`. `pm` cannot be removed.
 - Center: main chat, a working log per role, and agent-to-agent logs. Chat and logs can be compressed or deleted.
@@ -51,7 +51,7 @@ Flags come from `--help` and docs. One real run on 2026-12-08 (`pm` on OpenCode,
 | --- | --- | --- | --- | --- |
 | claude | `-p --output-format stream-json --verbose --model --effort --disable-slash-commands --strict-mcp-config --add-dir --dangerously-skip-permissions` | `claude auth status` | `claude auth login` | Usage and reset time from the stream's `rate_limit_event`. Limit from the same event or the `rate_limit` error. |
 | codex | `exec --json -C -m --add-dir --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox` | `codex login status` | `codex login` | App server `account/rateLimits/read` |
-| opencode | `run --format json --dir -m --variant --auto` | `opencode auth list` | `opencode auth login` | Usage `unknown`. Limit from errors. |
+| opencode | `run --format json --dir -m --variant --auto` | `opencode auth list` | `opencode auth login` | Usage from `GET /inference/go/v1/usage` with your key. Limit from errors. |
 | agy | `-p --output-format stream-json --model --effort --add-dir --dangerously-skip-permissions` | Probably `agy usage --json`, else `unknown` | Interactive `agy` (unconfirmed) | `agy usage --json` |
 
 - **Finding the CLIs:** resolve each binary through an interactive login shell, then known folders. A plain login shell misses `claude` and `opencode` on this Mac. Only `PATH` is taken from the shell: config-folder or proxy variables set in shell files are not seen.

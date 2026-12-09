@@ -1,5 +1,5 @@
 // How much of each subscription is left, read only from what the CLI itself reports.
-// Claude, Codex and agy answer for free: no model request is sent. OpenCode has no known way.
+// Claude, Codex and agy answer for free: no model request is sent. OpenCode needs a key: opencode-usage.ts.
 import { type ChildProcess, spawn } from "node:child_process";
 import { homedir } from "node:os";
 
