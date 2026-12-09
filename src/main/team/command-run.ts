@@ -295,8 +295,9 @@ export class CommandRunner {
     if (command.otherwise) steps.push(...flatten(command.otherwise, commands));
     for (const step of steps) {
       const all = step.kind === "role" && step.all ? step.roles : step.kind === "discuss" && step.who !== "chosen" ? [step.who] : [];
-      const few = all.find((role) => engine.models(role).length < 2);
-      if (few) return `Register at least 2 models for ${few}: it has ${engine.models(few).length}.`;
+      // The same model at another effort is still one model.
+      const few = all.find((role) => this.models(role).length < 2);
+      if (few) return `Register at least 2 models for ${few}: it has ${this.models(few).length}.`;
       if (step.kind === "discuss" && step.who === "chosen" && this.candidates().length < 2) return "Register at least 2 different models.";
     }
     const aboutIssue = command.takes === "topic" && /^#?\d{1,7}$/.test(input);
@@ -553,7 +554,12 @@ export class CommandRunner {
     return false;
   }
 
-  /** Every model registered to any role, once. */
+  /** A role's models, each once. Test: test/team-discuss.test.ts */
+  private models(role: string): ModelChoice[] {
+    return distinctModels([this.deps.engine.models(role)]);
+  }
+
+  /** Every model registered to any role, once. Test: test/team-discuss.test.ts */
   private candidates(): ModelChoice[] {
     return distinctModels(ROLES.map((role) => this.deps.engine.models(role)));
   }
@@ -561,7 +567,7 @@ export class CommandRunner {
   /** Who takes part: all models of the step's role, or the ones you choose. Undefined when it waits. Test: test/team-discuss.test.ts */
   private async participants(step: DiscussStep, generation: number): Promise<Participant[] | undefined> {
     const state = this.state!;
-    if (step.who !== "chosen") return this.deps.engine.models(step.who).map((choice) => ({ role: step.who, choice }));
+    if (step.who !== "chosen") return this.models(step.who).map((choice) => ({ role: step.who, choice }));
     if (!state.participants) {
       const list = this.candidates().map((choice, i) => `${letter(i)}) ${choiceLabel(choice)}`);
       const how = "Reply with at least 2 letters, each with a role if you like, such as: a c:tech-lead";
@@ -582,7 +588,7 @@ export class CommandRunner {
     return state.participants;
   }
 
-  /** The topic or target every participant starts from. */
+  /** The topic or target every participant starts from. Test: test/team-discuss.test.ts */
   private subject(step: DiscussStep): string {
     const state = this.state!;
     const lines = [`Command /${state.name}. Your task: ${step.do}.`];
@@ -623,7 +629,7 @@ export class CommandRunner {
         const said = together ? [] : Object.entries(talk.replies).map(([name, text]) => `## ${name}\n${text}`);
         const request = [...news, ...said].join("\n\n");
         // A model with no session yet in round 1 has missed nothing.
-        const full = talk.round === 1 ? request : [this.subject(step), talk.history, ...news.slice(1), ...said].join("\n\n");
+        const full = talk.round === 1 ? request : [this.subject(step), talk.history, ending, ...said].join("\n\n");
         const reply = await this.turn(participant, key(participant), request, full, apart, talk.who.indexOf(participant), talk.round, generation);
         if (reply === undefined) return;
         const verdict = verdictOf(reply) ?? "concerns";
@@ -829,7 +835,7 @@ export class CommandRunner {
   /** The reviewers of a step: every model of the role with `all`, else the role itself. */
   private reviewers(step: FlatStep & RoleStep): Reviewer[] {
     if (!step.all) return step.roles.map((role) => ({ role }));
-    return step.roles.flatMap((role) => this.deps.engine.models(role).map((choice) => ({ role, choice })));
+    return step.roles.flatMap((role) => this.models(role).map((choice) => ({ role, choice })));
   }
 
   /** The name a reviewer's answer is kept under. */
@@ -1266,14 +1272,14 @@ export class CommandRunner {
     if (action === "try-again" && state.status === "too-few-answers" && step?.kind === "discuss" && state.talk) {
       team.availability.clear(state.talk.who.map((p) => choiceKey(p.choice)));
       // The owner may have changed the role's models.
-      if (step.who !== "chosen") state.talk.who = engine.models(step.who).map((choice) => ({ role: step.who, choice }));
+      if (step.who !== "chosen") state.talk.who = this.models(step.who).map((choice) => ({ role: step.who, choice }));
       state.unavailable = [];
       return this.resume();
     }
     if (action === "choose-again" && state.status === "too-few-answers" && step?.kind === "discuss" && step.who === "chosen") {
+      for (const p of state.talk?.who ?? []) delete state.sessions[`${p.role ?? ""} ${choiceKey(p.choice)}`];
       state.participants = state.talk = undefined;
       state.rolesAsked = false;
-      state.sessions = {};
       return this.resume();
     }
     if (action === "try-again" && state.status === "too-few-answers" && step?.kind === "role" && state.review) {

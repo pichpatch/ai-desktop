@@ -237,6 +237,12 @@ export function parseCommand(text: string, expected?: string): Command {
     return { kind, roles, do: do_, all: flag(step.get("all"), "all"), review, fixer, rounds: rounds(step.get("rounds")), when };
   });
 
+  // Fixed in the app: /pentest always has a target to confirm before its security discussion.
+  const security = steps.some((s: Step) => s.kind === "discuss" && s.who === "cyber-security");
+  if (name === "pentest" && (takes !== "target" || !security)) {
+    refuse(top.get("name"), 'pentest keeps "takes: target" and a "discuss: cyber-security" step');
+  }
+
   const command: Command = { name, about, takes, steps };
   if (top.has("otherwise")) {
     command.requiresLabel = text_(top.get("requires_label"), "requires_label");

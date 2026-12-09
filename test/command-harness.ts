@@ -1,5 +1,5 @@
 // A session with a fake CLI and a fake GitHub for the command tests: no real model or gh is used.
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vitest";
@@ -37,6 +37,8 @@ export function harness(
     labels?: string[];
     pr?: Partial<Pr>;
     unpushed?: () => boolean;
+    /** The branch checkout is never really there. */
+    lose?: boolean;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "ai-desktop-run-"));
@@ -60,11 +62,15 @@ export function harness(
       events.push(`ready ${number}`);
     },
     worktree: async (_d, path) => void events.push(`add ${path.split("-").at(-1)}`),
-    newBranch: async (_d, _path, branch) => {
+    newBranch: async (_d, path, branch) => {
+      if (!options.lose) mkdirSync(path, { recursive: true });
       pr.branch = branch;
       events.push("branch");
     },
-    openBranch: async () => void events.push("open branch"),
+    openBranch: async (_d, path) => {
+      mkdirSync(path, { recursive: true });
+      events.push("open branch");
+    },
     unpushed: async () => options.unpushed?.() ?? false,
     removeIfClean: async () => {
       events.push("remove work");

@@ -153,11 +153,12 @@ export class TeamApp {
   }
 
   /** Saves a command file after the load checks. Side effect: writes it. Checked by: pnpm smoke:team. */
-  saveCommand(text: unknown, fresh: unknown): string {
+  saveCommand(text: unknown, opened: unknown): string {
     if (typeof text !== "string" || text.length > 20_000) return "The file is too long.";
     try {
       const { name } = parseCommand(text);
-      if (fresh && commandList(this.commandsDir).some((c) => c.name === name)) return `There is already a command /${name}.`;
+      // A changed name must not write over another command.
+      if (name !== opened && commandList(this.commandsDir).some((c) => c.name === name)) return `There is already a command /${name}.`;
       saveCommand(this.commandsDir, name, text);
       this.changed();
       return "";

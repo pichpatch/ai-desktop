@@ -15,6 +15,7 @@ export function distinctModels(lists: ModelChoice[][]): ModelChoice[] {
   return [...found.values()].slice(0, 26);
 }
 
+/** The letter of a choice, from `a`. Test: test/team-discuss.test.ts */
 export const letter = (index: number): string => String.fromCharCode(97 + index);
 
 /**
@@ -53,15 +54,19 @@ export function targetOf(input: string): { target: string; local: boolean } | un
   // One word of URL characters: no spaces, and no "@" or "\" that could hide the real host.
   if (!/^[A-Za-z0-9._~:/?#[\]%&=+-]{1,500}$/.test(target)) return undefined;
   const bare = target === "::1" ? "[::1]" : target;
-  const url = bare.includes("://") ? bare : `http://${bare}`;
-  const written = url.slice(url.indexOf("://") + 3).split(/[/?#]/)[0];
-  const host = written.replace(/:\d{0,5}$/, "").toLowerCase();
+  const web = /^https?:\/\//i.test(bare);
+  // Any other "://" could put the host that is really meant before the one that is read.
+  if (!web && bare.includes("://")) return undefined;
+  const url = web ? bare : `http://${bare}`;
+  let host: string;
   try {
-    new URL(url);
+    host = new URL(url).hostname;
   } catch {
     return undefined;
   }
   if (!host) return undefined;
-  const local = ["localhost", "127.0.0.1", "[::1]"].includes(host) || /^([a-z0-9-]+\.)+(localhost|test)$/.test(host);
-  return { target, local };
+  // Classified as typed: a spelling that the parser turns into another host is not local.
+  const written = url.slice(url.indexOf("://") + 3).split(/[/?#]/)[0].replace(/:\d{0,5}$/, "").toLowerCase();
+  const own = ["localhost", "127.0.0.1", "[::1]"].includes(host) || /^([a-z0-9-]+\.)+(localhost|test)$/.test(host);
+  return { target, local: own && written === host };
 }

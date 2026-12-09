@@ -165,8 +165,8 @@ interface TeamApi {
   /** A button of the step bar. */
   command(action: string): Promise<void>;
   commandFiles(): Promise<CommandFile[]>;
-  /** Saves your command file; returns why it was refused, else "". `fresh` for a new or copied one. */
-  saveCommand(text: string, fresh: boolean): Promise<string>;
+  /** Saves your command file; returns why it was refused, else "". `opened` is "" for a new or copied one. */
+  saveCommand(text: string, opened: string): Promise<string>;
   /** Resets a default or deletes your own; returns why not, else "". */
   removeCommand(name: string): Promise<string>;
   setModels(role: string, models: ModelChoice[]): Promise<void>;

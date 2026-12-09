@@ -159,6 +159,15 @@ describe("/implement (AC-18, AC-19, AC-20)", () => {
     expect(h.roles()).not.toContain("code-reviewer");
   });
 
+  it("names a checkout that disappeared instead of blaming a model", async () => {
+    let h!: ReturnType<typeof harness>;
+    h = harness(team(), { ...READY, lose: true });
+    await type(h, "implement", "#7");
+    expect(h.roles()).toEqual(["pm"]);
+    expect(h.engine.view().waiting?.kind).toBe("problem");
+    expect(h.engine.view().waiting?.text).toContain("-work is not there");
+  });
+
   it("removes no checkout that an edited state file names outside the session", async () => {
     const h = harness(team(), { ...READY, pr: { closes: [] } });
     await type(h, "implement", "#7");

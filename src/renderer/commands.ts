@@ -53,7 +53,7 @@ async function loadCommandFiles(): Promise<void> {
 
 /** Saves the editor's file; a refusal shows its line and reason under the editor. Side effect: writes it. */
 async function saveCommandText(): Promise<void> {
-  const problem = await team.saveCommand(commandText.value, !openedCommand);
+  const problem = await team.saveCommand(commandText.value, openedCommand);
   commandError.textContent = problem;
   if (problem) return;
   savedText = commandText.value;

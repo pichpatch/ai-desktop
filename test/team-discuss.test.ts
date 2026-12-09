@@ -1,6 +1,9 @@
 // /brainstorm and /pentest with a fake CLI: no real model is used and nothing is tested for real.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { RunSpec } from "../src/main/team/adapters";
+import { saveCommand } from "../src/main/team/commands";
 import { assignedRoles, chosenModels, distinctModels, targetOf } from "../src/main/team/discuss";
 import { type Behave, harness, press, say, type } from "./command-harness";
 
@@ -49,7 +52,17 @@ describe("what you type", () => {
     "test",
     "my.test.example.com",
   ])("SEC-3 %s needs your yes", (target) => expect(targetOf(target)).toMatchObject({ local: false }));
-  it.each(["localhost and shop.example.com", "http://localhost@shop.example.com", "localhost\\@x.com", "", "http://"])(
+  it.each([
+    "localhost and shop.example.com",
+    "http://localhost@shop.example.com",
+    "localhost\\@x.com",
+    "",
+    "http://",
+    "shop.example.com:443/x://localhost",
+    "evil.com://localhost",
+    "ftp:x://127.0.0.1",
+    "a.b.c:/x://a.localhost",
+  ])(
     "SEC-3 %s is not one target",
     (target) => expect(targetOf(target)).toBeUndefined(),
   );
@@ -143,6 +156,24 @@ describe("/pentest (AC-25)", () => {
     const speakers = h.calls.filter(speaking);
     expect(speakers.map((c) => c.role)).toEqual(Array(4).fill("cyber-security"));
     expect(speakers[1].prompt).toContain("My view.");
+  });
+
+  it("keeps the target confirmation however the pentest file is changed", async () => {
+    const h = harness(agreeInRound2);
+    const file = "name: pentest\nabout: x\ntakes: topic\nsteps:\n  - {discuss: chosen, do: test it}\n";
+    expect(() => saveCommand(join(h.root, "commands"), "pentest", file)).toThrow('keeps "takes: target"');
+    mkdirSync(join(h.root, "commands"), { recursive: true });
+    writeFileSync(join(h.root, "commands", "pentest.yaml"), file);
+    await type(h, "pentest", "shop.example.com");
+    expect(h.chat()).toContain("/pentest is refused");
+    expect(h.calls).toEqual([]);
+  });
+
+  it("counts one model at two efforts once", async () => {
+    const h = harness(agreeInRound2);
+    h.engine.setModels("cyber-security", [MODELS[0], MODELS[2]]);
+    await type(h, "pentest", "localhost");
+    expect(h.chat()).toContain("Register at least 2 models for cyber-security: it has 1.");
   });
 
   it("needs 2 cyber-security models", async () => {

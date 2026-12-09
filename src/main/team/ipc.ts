@@ -45,7 +45,7 @@ export function registerTeam(
   handle("team-act", (action, role) => team.act(action, role));
   handle("team-command", (action) => team.command(action));
   handle("team-command-files", () => team.commandFiles());
-  handle("team-save-command", (text, fresh) => team.saveCommand(text, fresh));
+  handle("team-save-command", (text, opened) => team.saveCommand(text, opened));
   handle("team-remove-command", (name) => team.removeCommand(name));
   handle("team-set-models", (role, models) => team.setModels(role, models));
   handle("team-skills-folder", async () => {
