@@ -37,7 +37,9 @@ li { padding: 12px; border-bottom: 1px solid var(--line); }
 .window { display: grid; grid-template-columns: 82px 1fr 64px; align-items: center; gap: 8px; }
 .window meter { width: 100%; }
 .window span:last-child { text-align: right; }
-.actions { display: flex; gap: 6px; margin: 8px 0 0 17px; }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0 17px; }
+.key { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0 17px; }
+.key input { flex: 1; min-width: 0; }
 .folder { padding: 12px; border-top: 1px solid var(--line); display: grid; gap: 6px; justify-items: start; }
 .label { color: var(--muted); }
 #folder { overflow-wrap: anywhere; }

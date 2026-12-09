@@ -1,7 +1,9 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, session, shell } from "electron";
+import type { IpcMainEvent, IpcMainInvokeEvent } from "electron";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { findCli } from "./clis";
+import { OpencodeUsage } from "./opencode-usage";
 import { isOwnPage } from "./page";
 import { allStatuses } from "./status";
 import type { TeamApp } from "./team/app";
@@ -62,11 +64,19 @@ function createWindow(): void {
 /** Connects the window's requests to the main process. Checked by: pnpm smoke. */
 function register(): void {
   team = registerTeam(check, () => window, () => send("team-changed"));
+  const home = process.env.AI_DESKTOP_HOME || join(homedir(), ".ai-desktop");
+  const opencode = new OpencodeUsage(join(home, "opencode-usage-key"), safeStorage);
+  ipcMain.handle("usage-key", (event, key) => {
+    check(event);
+    if (key !== "") return opencode.save(key);
+    opencode.forget();
+    return "";
+  });
   ipcMain.handle("status", (event) => {
     check(event);
     // A check started now would start programs that nothing ends.
     if (quitting) throw new Error("The app is quitting");
-    return allStatuses();
+    return allStatuses(undefined, () => opencode.read());
   });
   ipcMain.handle("open-site", (event, id) => {
     check(event);

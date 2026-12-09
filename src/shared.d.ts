@@ -17,6 +17,8 @@ interface CliUsage {
   windows: UsageWindow[];
   /** Why there is no window. Empty when there is nothing to say. */
   note: string;
+  /** OpenCode only: whether you gave the app a usage key. */
+  key?: boolean;
 }
 
 interface CliStatus {
@@ -32,6 +34,8 @@ interface DesktopApi {
   openSite(id: CliId): Promise<void>;
   chooseFolder(): Promise<string>;
   folder(): Promise<string>;
+  /** Saves your OpenCode usage key, or forgets it when empty; returns why not, else "". */
+  usageKey(key: string): Promise<string>;
   start(id: CliId, action: TerminalAction, cols: number, rows: number): Promise<number>;
   input(session: number, data: string): void;
   resize(session: number, cols: number, rows: number): void;

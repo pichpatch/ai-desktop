@@ -38,8 +38,22 @@ async function currentPath(): Promise<string> {
   return CLIS.every((cli) => findBinary(cli.id, path)) ? path : searchPath(true);
 }
 
-/** The usage to show for a CLI. Side effect: for Claude and Codex, starts it. Test: test/status.test.ts */
-async function usageOf(cli: Cli, binary: string | undefined, path: string, verdict: Verdict): Promise<CliUsage> {
+/**
+ * The usage to show for a CLI. Side effects: starts Claude or Codex; for OpenCode with a saved key,
+ * one request to its usage address. Test: test/status.test.ts
+ */
+async function usageOf(
+  cli: Cli,
+  binary: string | undefined,
+  path: string,
+  verdict: Verdict,
+  opencode?: () => Promise<CliUsage>,
+): Promise<CliUsage> {
+  // A saved key works whatever the CLI says, and must stay removable when the CLI is gone.
+  if (cli.id === "opencode" && opencode) {
+    const usage = await opencode();
+    return binary || usage.key ? usage : { windows: [], note: "" };
+  }
   if (!binary || verdict.state !== "logged-in") return { windows: [], note: "" };
   if (cli.id === "codex") return codexUsage(binary, childEnv(process.env, path));
   if (cli.id === "claude") return claudeUsage(binary, childEnv(process.env, path));
@@ -50,13 +64,13 @@ async function usageOf(cli: Cli, binary: string | undefined, path: string, verdi
  * The login state and usage of all four CLIs. Side effects: may ask the shell for PATH, and
  * runs each installed CLI's status command. Uses no quota. Test: test/status.test.ts
  */
-export async function allStatuses(searchIn?: string): Promise<CliStatus[]> {
+export async function allStatuses(searchIn?: string, opencode?: () => Promise<CliUsage>): Promise<CliStatus[]> {
   const path = searchIn ?? (await currentPath());
   return Promise.all(
     CLIS.map(async (cli) => {
       const binary = findBinary(cli.id, path);
       const verdict: Verdict = binary ? await ask(cli, binary, path) : { state: "not-installed", detail: "" };
-      const usage = await usageOf(cli, binary, path, verdict);
+      const usage = await usageOf(cli, binary, path, verdict, opencode);
       return { id: cli.id, name: cli.name, state: verdict.state, detail: verdict.detail, usage };
     }),
   );

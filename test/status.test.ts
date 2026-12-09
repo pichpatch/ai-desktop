@@ -24,6 +24,13 @@ describe("status runner", () => {
     );
   });
 
+  it("keeps a saved OpenCode key removable when the program is not found", async () => {
+    const row = async (key: boolean) =>
+      (await allStatuses("/nowhere", async () => ({ windows: [], note: "n", key }))).find((r) => r.id === "opencode")!.usage;
+    expect(await row(true)).toMatchObject({ key: true });
+    expect(await row(false)).toEqual({ windows: [], note: "" });
+  });
+
   it("reads stdout even when a warning with braces is on stderr", async () => {
     const binary = standIn("claude", `echo '{"loggedIn":true}'; echo 'warning {x}' >&2`);
     expect((await ask(findCli("claude"), binary, "/bin")).state).toBe("logged-in");
