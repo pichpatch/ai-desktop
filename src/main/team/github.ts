@@ -9,6 +9,19 @@ export interface Issue {
   body: string;
 }
 
+export interface Pr {
+  number: number;
+  /** The branch it was opened from, and the commit it is at. */
+  branch: string;
+  head: string;
+  /** The Issues it closes. */
+  closes: number[];
+  files: string[];
+  /** From another repository, so the app's agents cannot push to it. */
+  fork: boolean;
+  draft: boolean;
+}
+
 export interface Hub {
   /** Whether the folder is a git repository that a checkout can be made from. */
   hasCommit(directory: string): Promise<boolean>;
@@ -18,8 +31,20 @@ export interface Hub {
   /** The Issue whose body carries this run's line, if one was created. */
   findIssue(directory: string, runId: string): Promise<number | undefined>;
   setReady(directory: string, number: number): Promise<void>;
-  /** A detached checkout of the project's current commit at `path`; moves it there when it exists. */
-  worktree(directory: string, path: string): Promise<void>;
+  /** A detached checkout of `ref`, else of the project's current commit, at `path`; moves it there when it exists. */
+  worktree(directory: string, path: string, ref?: string): Promise<void>;
+  /** A checkout on a new branch from the remote's default branch; kept as it is when it exists. */
+  newBranch(directory: string, path: string, branch: string): Promise<void>;
+  /** A detached checkout of a PR's branch; kept as it is when it exists. */
+  openBranch(directory: string, path: string, branch: string): Promise<void>;
+  /** Fetches the branch and says whether the checkout has commits the remote does not. */
+  unpushed(path: string, branch: string): Promise<boolean>;
+  /** Removes a checkout only when nothing in it is uncommitted. */
+  removeIfClean(directory: string, path: string): Promise<boolean>;
+  pr(directory: string, number: number): Promise<Pr>;
+  defaultBranch(directory: string): Promise<string>;
+  findPr(directory: string, runId: string): Promise<number | undefined>;
+  markReady(directory: string, number: number): Promise<void>;
   removeWorktree(directory: string, path: string): Promise<void>;
 }
 
@@ -47,7 +72,28 @@ export function hub(run: Exec): Hub {
   const git = (directory: string, ...args: string[]) => run("git", args, directory);
   const works = async (task: Promise<string>) => task.then(() => true, () => false);
 
+  const withLine = (list: { number: number; body?: string }[], runId: string) => {
+    const line = `ai-desktop-run: ${runId}`;
+    return list.find((i) => i.body?.split(/\r?\n/).some((l) => l.trim() === line))?.number;
+  };
+  /** A branch name from GitHub is another person's text: it must not read as an option. */
+  const safe = (branch: string): string => {
+    if (!/^[A-Za-z0-9_][A-Za-z0-9._\/-]*$/.test(branch) || branch.includes("..")) throw new Error(`unusual branch name ${branch}`);
+    return branch;
+  };
+  const fetch = (directory: string, branch: string) => git(directory, "fetch", "--quiet", "origin", safe(branch));
+  const add = async (directory: string, ...args: string[]) => {
+    await git(directory, "worktree", "prune");
+    await git(directory, "worktree", "add", ...args);
+  };
+
+  const defaultBranch = async (directory: string): Promise<string> => {
+    const data = JSON.parse(await gh(directory, "repo", "view", "--json", "defaultBranchRef"));
+    return safe(String(data.defaultBranchRef?.name));
+  };
+
   return {
+    defaultBranch,
     async hasCommit(directory) {
       return works(git(directory, "rev-parse", "HEAD"));
     },
@@ -64,9 +110,26 @@ export function hub(run: Exec): Hub {
       return { number: data.number, labels: data.labels.map((l: { name: string }) => l.name), body: String(data.body ?? "") };
     },
     async findIssue(directory, runId) {
-      const list = JSON.parse(await gh(directory, "issue", "list", "--state", "all", "--limit", "30", "--json", "number,body"));
-      const line = `ai-desktop-run: ${runId}`;
-      return list.find((i: { body?: string }) => i.body?.split(/\r?\n/).some((l) => l.trim() === line))?.number;
+      return withLine(JSON.parse(await gh(directory, "issue", "list", "--state", "all", "--limit", "30", "--json", "number,body")), runId);
+    },
+    async findPr(directory, runId) {
+      return withLine(JSON.parse(await gh(directory, "pr", "list", "--state", "all", "--limit", "30", "--json", "number,body")), runId);
+    },
+    async pr(directory, number) {
+      const fields = "number,headRefName,headRefOid,closingIssuesReferences,files,isCrossRepository,isDraft";
+      const data = JSON.parse(await gh(directory, "pr", "view", String(number), "--json", fields));
+      return {
+        number: data.number,
+        branch: safe(String(data.headRefName)),
+        head: String(data.headRefOid),
+        closes: (data.closingIssuesReferences ?? []).map((i: { number: number }) => i.number),
+        files: (data.files ?? []).map((f: { path: string }) => f.path),
+        fork: !!data.isCrossRepository,
+        draft: !!data.isDraft,
+      };
+    },
+    async markReady(directory, number) {
+      await gh(directory, "pr", "ready", String(number));
     },
     async setReady(directory, number) {
       const add = () => gh(directory, "issue", "edit", String(number), "--add-label", READY);
@@ -78,13 +141,32 @@ export function hub(run: Exec): Hub {
       const { labels } = await this.issue(directory, number);
       if (labels.includes("draft")) await gh(directory, "issue", "edit", String(number), "--remove-label", "draft");
     },
-    async worktree(directory, path) {
-      const head = (await git(directory, "rev-parse", "HEAD")).trim();
+    async worktree(directory, path, ref) {
+      const head = ref ?? (await git(directory, "rev-parse", "HEAD")).trim();
+      if (!/^[0-9a-f]{7,64}$/.test(head)) throw new Error("unreadable commit id");
       if (existsSync(path)) await git(path, "checkout", "--detach", "--force", head);
-      else {
-        await git(directory, "worktree", "prune");
-        await git(directory, "worktree", "add", "--detach", path, head);
-      }
+      else await add(directory, "--detach", path, head);
+    },
+    async newBranch(directory, path, branch) {
+      if (existsSync(path)) return;
+      const base = await defaultBranch(directory);
+      await fetch(directory, base);
+      // A branch left by a removed checkout is used again.
+      const exists = await works(git(directory, "rev-parse", "--verify", `refs/heads/${safe(branch)}`));
+      await add(directory, ...(exists ? [path, branch] : ["--no-track", "-b", branch, path, `origin/${base}`]));
+    },
+    async openBranch(directory, path, branch) {
+      if (existsSync(path)) return;
+      await fetch(directory, branch);
+      await add(directory, "--detach", path, `origin/${branch}`);
+    },
+    async unpushed(path, branch) {
+      await fetch(path, branch).catch(() => {});
+      const count = await git(path, "rev-list", "--count", `origin/${safe(branch)}..HEAD`).catch(() => "1");
+      return count.trim() !== "0";
+    },
+    async removeIfClean(directory, path) {
+      return !existsSync(path) || works(git(directory, "worktree", "remove", path));
     },
     async removeWorktree(directory, path) {
       if (existsSync(path)) await git(directory, "worktree", "remove", "--force", path);

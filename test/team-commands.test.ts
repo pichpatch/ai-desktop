@@ -14,13 +14,16 @@ describe("command files (AC-10, IT-06)", () => {
   it("reads the defaults, with review-issue's steps inside issue", () => {
     const { commands, refused } = loadCommands(temp());
     expect([...refused]).toEqual([]);
-    expect([...commands.keys()]).toEqual(["issue", "review-issue"]);
+    expect([...commands.keys()]).toEqual(["issue", "review-issue", "implement", "review-pr"]);
+    expect(flatten("implement", commands).map((s) => (s.kind === "role" ? s.roles[0] : s.kind))).toEqual([
+      "design", "dev", "qa", "code-reviewer", "tech-lead", "cyber-security", "design-tester", "code-reviewer",
+    ]);
     const steps = flatten("issue", commands);
     expect(steps.map((s) => (s.kind === "role" ? s.roles[0] : s.kind))).toEqual([
       "po", "design-lead", "design-tester", "tech-lead", "cyber-security", "qa-lead", "ask", "issue-reviewer",
     ]);
     expect(steps.at(-1)).toMatchObject({ command: "review-issue", all: true, review: true, fixer: "owner-of-part", rounds: 3 });
-    expect(Object.keys(DEFAULTS)).toEqual(["issue", "review-issue"]);
+    expect(Object.keys(DEFAULTS)).toEqual(["issue", "review-issue", "implement", "review-pr"]);
   });
 
   it.each([
@@ -47,7 +50,7 @@ describe("command files (AC-10, IT-06)", () => {
     writeFileSync(join(folder, "b.yaml"), file("  - {run: a}", "b"));
     writeFileSync(join(folder, "gone.yaml"), file("  - {run: nothing}", "gone"));
     const { commands, refused } = loadCommands(folder);
-    expect([...commands.keys()]).toEqual(["issue", "review-issue"]);
+    expect([...commands.keys()]).toEqual(["issue", "review-issue", "implement", "review-pr"]);
     expect(refused.get("a")).toMatch(/^line 4: /);
     expect(refused.get("gone")).toContain('there is no command "nothing"');
 
@@ -65,9 +68,9 @@ describe("command files (AC-10, IT-06)", () => {
     writeFileSync(join(folder, "review-issue.yaml"), "name: review-issue\nsteps: 3");
     const { commands, refused } = loadCommands(folder);
     expect(commands.has("review-issue")).toBe(false);
-    // issue runs review-issue, so it cannot be used either.
-    expect(commands.has("issue")).toBe(false);
-    expect(refused.size).toBe(2);
+    // issue runs review-issue and implement switches to issue, so neither can be used.
+    expect([...commands.keys()]).toEqual(["review-pr"]);
+    expect(refused.size).toBe(3);
   });
 });
 
@@ -106,6 +109,15 @@ describe("git and gh (AC-15)", () => {
     const remote = { "git remote": "origin https://github.com/a/b.git (fetch)" };
     expect(await fake({ ...remote, "gh auth": new Error("no") }).hub.missing("/p")).toContain("not signed in");
     expect(await fake(remote).hub.missing("/p")).toBe("");
+  });
+
+  it("starts a branch from the remote default, and refuses a branch name that reads as an option", async () => {
+    const f = fake({ "gh repo view": JSON.stringify({ defaultBranchRef: { name: "main" } }), "git rev-parse --verify": new Error("no") });
+    await f.hub.newBranch("/p", "/not/there", "ai-desktop/issue-3-ab");
+    expect(f.calls).toContain("git worktree add --no-track -b ai-desktop/issue-3-ab /not/there origin/main");
+    const bad = fake({ "gh pr view": JSON.stringify({ number: 1, headRefName: "--upload-pack=x", headRefOid: "a" }) });
+    await expect(bad.hub.pr("/p", 1)).rejects.toThrow("unusual branch name");
+    await expect(bad.hub.openBranch("/p", "/not/there", "a..b")).rejects.toThrow("unusual branch name");
   });
 
   it("finds an Issue by its run line and sets the label, removing draft", async () => {

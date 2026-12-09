@@ -12,6 +12,8 @@ export interface Question {
   /** The model's own session in this command; a new one gets the role file and the project. */
   sessionId?: string;
   request: string;
+  /** The whole task, for when the earlier session is gone. */
+  full?: string;
   /** Where it works: its own checkout. */
   cwd: string;
 }
@@ -51,7 +53,8 @@ export async function consult(
           `## Project\n${deps.project.name}, in ${question.cwd}\n${deps.project.brief}`.trim(),
           "You work in your own checkout. Do not edit files, commit or push.",
         ].join("\n\n");
-    const prompt = [`You are \`${role}\` in the AI Desktop team, running as the model ${choice.cli} · ${choice.model}.`, intro, question.request]
+    const task = resume ? question.request : (question.full ?? question.request);
+    const prompt = [`You are \`${role}\` in the AI Desktop team, running as the model ${choice.cli} · ${choice.model}.`, intro, task]
       .filter(Boolean)
       .join("\n\n");
     started();

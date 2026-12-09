@@ -46,7 +46,16 @@ export interface Command {
 }
 
 /** A step ready to run: nested commands are already in place. */
-export type FlatStep = Exclude<Step, RunStep> & { command: string; conditions: When[] };
+export type FlatStep = Exclude<Step, RunStep> & {
+  command: string;
+  conditions: When[];
+  /** Works on a branch or a PR: a step of a command that takes a PR or requires a label. */
+  branch?: boolean;
+  /** Added by the app: runs only when the leads' concerns changed code. */
+  recheck?: boolean;
+  /** A step of the leads' review, whose code changes are rechecked. */
+  leads?: boolean;
+};
 
 export const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const MAX_DEPTH = 3;
@@ -79,6 +88,26 @@ about: Every issue reviewer checks an Issue
 takes: issue
 steps:
   - {role: issue-reviewer, all: true, review: true, fixer: owner-of-part, do: review the Issue}
+`,
+  implement: `name: implement
+about: Build an Issue that is ready to implement
+takes: issue
+requires_label: ready to implement
+otherwise: issue
+steps:
+  - {role: design, when: ui, do: draw the screens}
+  - {role: dev, do: build it}
+  - {role: qa, do: verify it and open a draft PR}
+  - {role: code-reviewer, all: true, review: true, fixer: dev, do: review the PR}
+  - {run: review-pr}
+`,
+  "review-pr": `name: review-pr
+about: The leads check a PR against what they specified
+takes: pr
+steps:
+  - {role: [tech-lead, qa-lead, design-lead], when: linked-issue, review: true, fixer: dev, do: check the PR against what you specified}
+  - {role: cyber-security, when: sensitive, review: true, fixer: dev, do: check security}
+  - {role: design-tester, when: frontend, review: true, fixer: dev, do: "check the screens, component consistency and cosmetics"}
 `,
 };
 
@@ -287,9 +316,28 @@ export function saveCommand(folder: string, name: string, text: string): void {
 
 /** The command's steps with `run` targets in place, as they were at start. Test: test/team-commands.test.ts */
 export function flatten(name: string, commands: Map<string, Command>, conditions: When[] = []): FlatStep[] {
-  return commands.get(name)!.steps.flatMap((step): FlatStep[] => {
+  const command = commands.get(name)!;
+  const branch = !!command.requiresLabel || command.takes === "pr";
+  const steps = command.steps.flatMap((step): FlatStep[] => {
     const all = "when" in step && step.when ? [...conditions, step.when] : conditions;
     if (step.kind === "run") return flatten(step.command, commands, all);
-    return [{ ...step, command: name, conditions: all }];
+    return [{ ...step, command: name, conditions: all, branch, leads: command.takes === "pr" }];
   });
+  // Fixed in the app: code the leads' concerns changed goes back to the code reviewers.
+  if (command.takes === "pr") {
+    steps.push({
+      kind: "role",
+      roles: ["code-reviewer"],
+      do: "review what was changed after the leads' review",
+      all: true,
+      review: true,
+      fixer: "dev",
+      rounds: 3,
+      command: name,
+      conditions,
+      branch: true,
+      recheck: true,
+    });
+  }
+  return steps;
 }

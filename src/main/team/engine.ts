@@ -1,7 +1,7 @@
 // One session's role calls: who runs next, the `@` chain and its limits, and moving to the next
 // model when one is not available. Everything it must remember is in the session's files.
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import type { RunSpec, Update } from "./adapters";
 import { agentRequests, ownerTargets } from "./mentions";
 import { buildPrompt, type Progress } from "./prompt";
@@ -83,6 +83,8 @@ interface Job {
   why?: string;
   /** Part of what a command asked for, so the command decides when it may start. */
   command?: boolean;
+  /** Where it works when not the project folder: a command's branch checkout in the session. */
+  cwd?: string;
 }
 
 /** What a running command is told about the calls it asked for. */
@@ -113,7 +115,7 @@ interface Queue {
 
 interface Config {
   roles: Record<string, ModelChoice[]>;
-  sessions: Record<string, { key: string; id: string; seen: number }>;
+  sessions: Record<string, { key: string; id: string; seen: number; cwd?: string }>;
 }
 
 /** `seen` is how much of the chat the run was given. */
@@ -164,6 +166,9 @@ export class Engine {
     );
     const next = Math.max(Number(saved.next) || 1, ...jobs.map((j) => Math.max(j.id, j.msg) + 1));
     for (const job of jobs) if (job.blocked && !BLOCKED.includes(job.blocked)) delete job.blocked;
+    // Agents run there, so only a checkout inside this session counts.
+    const own = join(this.deps.sessionDir, "worktrees") + sep;
+    for (const job of jobs) if (job.cwd !== undefined && !(typeof job.cwd === "string" && resolve(job.cwd).startsWith(own))) delete job.cwd;
     // `asked` names a log file, so it is kept only when it names a role.
     const sound = (a: NonNullable<Job["asked"]>) => isRole(String(a.from)) && typeof a.request === "string" && Number.isInteger(a.id);
     for (const job of jobs) if (job.asked && !sound(job.asked)) delete job.asked;
@@ -250,9 +255,9 @@ export class Engine {
   }
 
   /** A role call for a command; `wake` starts it, after the command has noted its number. Test: test/team-command-run.test.ts */
-  request(role: string, text: string): number {
+  request(role: string, text: string, cwd?: string): number {
     const msg = this.queue.next++;
-    this.queue.jobs.push({ id: this.queue.next++, msg, role, from: "command", request: text, level: 1, command: true });
+    this.queue.jobs.push({ id: this.queue.next++, msg, role, from: "command", request: text, level: 1, command: true, cwd });
     this.save();
     return msg;
   }
@@ -536,7 +541,7 @@ export class Engine {
     this.append({ from: role, text: reply, kind: "message", model: choiceLabel(choice), api: this.deps.api(choice) });
     if (job.level === 1) this.replies.set(job.msg, reply);
     // What arrived while it ran is sent next time.
-    if (sessionId) this.setSession(role, { key: choiceKey(choice), id: sessionId, seen });
+    if (sessionId) this.setSession(role, { cwd: job.cwd, key: choiceKey(choice), id: sessionId, seen });
     // Whose request this reply answers, if a role asked.
     const byRole = isRole(job.from);
     const asked = job.report ? job.asked : byRole ? { from: job.from, request: job.request, id: job.id } : undefined;
@@ -561,11 +566,12 @@ export class Engine {
       request: r.request,
       level: job.level + 1,
       command: job.command,
+      cwd: job.cwd,
     }));
     if (next.length) {
       const from = allowed.map((r) => r.role).join(", ");
       const report = { id: this.queue.next++, msg: job.msg, role, from, request: REPORT, level: job.level, report: true, asked };
-      next.push({ ...report, command: job.command });
+      next.push({ ...report, command: job.command, cwd: job.cwd });
     }
     this.queue.jobs.splice(this.queue.jobs.indexOf(job), 1, ...next);
     if (!this.queue.jobs.some((j) => j.msg === job.msg)) delete this.queue.counts[job.msg];
@@ -609,13 +615,15 @@ export class Engine {
         this.notice(`${role} is now using ${choiceLabel(choice)}${why ? ` (${why})` : ""}.`);
       }
       const reviewer = REVIEWERS.includes(role);
-      const resume = !reviewer && record?.key === key ? record : undefined;
+      // A CLI keeps its sessions by folder, so one is resumed only where it was made.
+      const resume = !reviewer && record?.key === key && (record.cwd ?? "") === (job.cwd ?? "") ? record : undefined;
+      const cwd = job.cwd ?? deps.project.directory;
       const chat = this.chat();
       const file = this.file(`${role}.yaml`);
       const saved = job.handoff ? deps.store.read<Progress | undefined>(file, undefined) : undefined;
       // The role's record may be of an earlier, finished task.
       const before = saved?.request === job.request && saved.status !== "done" ? saved : undefined;
-      const git = job.handoff ? await deps.gitState(deps.project.directory) : "";
+      const git = job.handoff ? await deps.gitState(cwd) : "";
       if (cancelled()) return cancelled()!;
       const prompt = buildPrompt({
         role,
@@ -646,11 +654,11 @@ export class Engine {
       const tokens: Tokens = {};
       let session = resume?.id;
       const handle = deps.run(
-        { role, choice, prompt, sessionId: resume?.id, cwd: deps.project.directory, extraDirs: [deps.sessionDir, deps.skills.dir] },
+        { role, choice, prompt, sessionId: resume?.id, cwd, extraDirs: [deps.sessionDir, deps.skills.dir] },
         (update) => {
           if ("session" in update) session = update.session;
           if ("tokens" in update) Object.assign(tokens, { count: (update.total ? 0 : tokens.count ?? 0) + update.tokens, total: update.total });
-          else this.track(role, key, chat.length, progress, update);
+          else this.track(job, key, chat.length, progress, update);
         },
       );
       active.choice = choice;
@@ -690,8 +698,9 @@ export class Engine {
   }
 
   /** Keeps the record another model would continue from. Side effect: writes the role's file. Test: test/team-engine.test.ts */
-  private track(role: string, key: string, seen: number, progress: Progress, update: Update): void {
-    if ("session" in update) return this.setSession(role, { key, id: update.session, seen });
+  private track(job: Job, key: string, seen: number, progress: Progress, update: Update): void {
+    const { role } = job;
+    if ("session" in update) return this.setSession(role, { cwd: job.cwd, key, id: update.session, seen });
     if ("file" in update && !progress.files.includes(update.file)) progress.files = [...progress.files, update.file].slice(-100);
     else if ("command" in update) progress.commands = [...progress.commands, update.command.slice(0, 300)].slice(-50);
     else if ("text" in update && update.text) progress.lastMessage = update.text.slice(-4000);
