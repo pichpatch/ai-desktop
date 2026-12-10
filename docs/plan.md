@@ -1,6 +1,6 @@
 # Plan: AI Desktop (macOS)
 
-Status: **approved 2026-12-08.** Role sessions, asking between roles and compaction are being redone in [sessions.md](sessions.md) (draft); where they differ, that draft wins once approved. Step 0 done. Step 1 prototype built but **open** until signing in from the app has been tried. Findings and sources: [research.md](research.md). Screens: [clickable mockup](https://claude.ai/artifact/7TC1DKPmGr36tiPqfwmwd9) (older than this plan; where they differ, the plan wins).
+Status: **approved 2026-12-08.** Role sessions, asking between roles and compaction were redone in [sessions.md](sessions.md), which says what of it is built; where they differ, sessions.md wins. Step 0 done. Step 1 prototype built but **open** until signing in from the app has been tried. Findings and sources: [research.md](research.md). Screens: [clickable mockup](https://claude.ai/artifact/7TC1DKPmGr36tiPqfwmwd9) (older than this plan; where they differ, the plan wins).
 
 ## 1. Goal
 

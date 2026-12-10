@@ -67,7 +67,7 @@ describe("fork, consultant, compaction and the team tools", () => {
     expect(commandFor(spec("claude", { sessionId: "id-1" })).args).not.toContain("--fork-session");
     expect(commandFor(spec("claude", { fork: true })).args).not.toContain("--fork-session");
     expect(commandFor(spec("claude", { slash: true })).args).not.toContain("--disable-slash-commands");
-    expect(commandFor(spec("claude", { readOnly: true })).args).toContain("--disallowedTools=Edit,Write,NotebookEdit,Bash");
+    expect(commandFor(spec("claude", { readOnly: true })).args).toContain("--disallowedTools=Edit,Write,MultiEdit,NotebookEdit,Bash,Task,Agent");
     expect(commandFor(spec("claude")).args.join(" ")).not.toContain("disallowedTools");
   });
 

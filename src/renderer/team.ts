@@ -278,7 +278,9 @@ function drawSession(role: RoleView): void {
   if (session?.alert) box.append(element("div", "warning", session.alert));
   const row = element("div", "row");
   row.append(
-    button("Compact", () => void request(() => team.act("compact", role.name))),
+    Object.assign(button("Compact", () => void request(() => team.act("compact", role.name))), {
+      disabled: role.session?.state === "working" || role.session?.state === "compacting",
+    }),
     button("New", () => {
       const lost = role.loses ? `\n\n${role.loses}` : "";
       if (confirm(`Start ${role.name} with a new session? Everything it remembers is lost; its next call starts from its role file and the project files.${lost}`)) {

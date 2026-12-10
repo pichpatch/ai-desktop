@@ -55,6 +55,8 @@ export interface TopicHost {
   main(role: string, message: string, topic: Topic): Promise<TurnResult & { done?: boolean }>;
   /** Deletes the topic's fork. */
   endFork(topic: Topic): void;
+  /** Shows what a role answered to an outcome or your decision. */
+  report?(role: string, text: string): void;
   /** Tells you, in the chat and as a notification. */
   alert(text: string): void;
   now(): number;
@@ -118,9 +120,10 @@ export class Topics {
     return this.topics.filter((t) => (t.from === role || t.to === role) && ["open", "closing", "needs-user"].includes(t.status));
   }
 
-  /** The assumptions of finished topics that someone must still confirm. Test: test/team-topics.test.ts */
-  assumptions(): { topic: number; text: string }[] {
+  /** The assumptions of finished topics that someone must still confirm, for one role when named. Test: test/team-topics.test.ts */
+  assumptions(role?: string): { topic: number; text: string }[] {
     return this.topics
+      .filter((t) => !role || t.from === role || t.to === role)
       .filter((t) => t.outcome && t.outcome.assumptions && !/^none$/i.test(t.outcome.assumptions.trim()))
       .map((t) => ({ topic: t.id, text: t.outcome!.assumptions }));
   }
@@ -155,18 +158,28 @@ export class Topics {
     this.host.alert(`Topic ${topic.id} (${topic.from} → ${topic.to}) failed: ${why}`);
   }
 
+  /** What a role said after an outcome: logged and shown. Test: test/team-topics.test.ts */
+  private answered(topic: Topic, role: string, reply: string | undefined): void {
+    if (!reply) return;
+    this.touch(topic, role, reply);
+    this.host.report?.(role, reply);
+  }
+
   /** The relay. Never throws. Side effects: turns through the host. Test: test/team-topics.test.ts */
   private async run(topic: Topic): Promise<void> {
     try {
       let message = `[${topic.from}] ${topic.question}${topic.refs.length ? `\nRefs: ${topic.refs.join(", ")}` : ""}`;
       for (;;) {
+        // The sweep can close a topic while it waits its turn or while a role is answering.
+        if (topic.status !== "open") return this.host.endFork(topic);
         if (topic.exchanges >= MAX_EXCHANGES) return this.escalate(topic);
         const fork = await this.host.fork(topic, message);
-        if (topic.status === "timeout") return;
+        if (topic.status !== "open") return this.host.endFork(topic);
         if (fork.error || fork.reply === undefined) return this.fail(topic, fork.error ?? "the fork gave no reply");
         topic.exchanges++;
         this.touch(topic, topic.to, fork.reply);
         const back = await this.host.main(topic.from, `[${topic.to}] ${fork.reply}`, topic);
+        if (topic.status !== "open") return this.host.endFork(topic);
         if (back.error) return this.fail(topic, back.error);
         this.touch(topic, topic.from, back.reply || (back.done ? "(done)" : ""));
         if (back.done) break;
@@ -217,8 +230,10 @@ export class Topics {
     const note = noteText(topic, outcome);
     const to = await this.host.main(topic.to, `[app] ${note}\nRecord this decision where it belongs (your Issue section or documents).`, topic);
     if (to.error) return this.fail(topic, to.error);
+    this.answered(topic, topic.to, to.reply);
     const from = await this.host.main(topic.from, `[${topic.to}] ${note}`, topic);
     if (from.error) return this.fail(topic, from.error);
+    this.answered(topic, topic.from, from.reply);
     // A decision that replaces an earlier one: that topic's requester is told, by the tag it had.
     for (const id of outcome.overturns) {
       const earlier = this.get(id);
@@ -242,6 +257,7 @@ export class Topics {
     for (const role of [topic.to, topic.from]) {
       const sent = await this.host.main(role, message, topic);
       if (sent.error) this.host.alert(`Could not tell ${role} your decision on topic ${id}: ${sent.error}`);
+      else this.answered(topic, role, sent.reply);
     }
     this.host.endFork(topic);
     this.forks.delete(id);

@@ -74,7 +74,7 @@ export function choiceLabel(choice: ModelChoice): string {
 /**
  * The model's context window in tokens, for the percent the app shows. These are assumptions, not
  * read from the CLIs: Claude 200k (1M with a `[1m]` model name), Codex 272k, OpenCode 128k.
- * Test: test/team-engine.test.ts
+ * Test: test/team-sessions.test.ts
  */
 export function contextWindow(choice: ModelChoice): number {
   if (choice.cli === "claude") return /\[1m\]/.test(choice.model) ? 1_000_000 : 200_000;

@@ -190,6 +190,10 @@ export class Engine {
       main: (role, message, topic) => this.mainTurn(role, message, topic),
       endFork: (topic) => this.turns.endFork(topic),
       alert: (text) => this.alert(text),
+      report: (role, text) => {
+        const choice = this.config().roles[role]?.[0];
+        if (choice) this.say(role, text, choice);
+      },
       now: () => clock.now(),
       save: (all, topic) => this.saveTopics(all, topic),
     };
@@ -204,9 +208,9 @@ export class Engine {
       },
       {},
     );
-    const saved = deps.store.read<{ activity?: Record<string, { at: number; stopped: boolean; tokens?: number }> }>(this.file("sessions.yaml"), {});
+    const saved = deps.store.read<{ activity?: ReturnType<Compactor["snapshot"]> }>(this.file("sessions.yaml"), {});
     for (const [role, a] of Object.entries(saved.activity ?? {})) {
-      if (isRole(role) && Number.isFinite(a?.at)) this.compactor.restore(role, a.at, !!a.stopped, a.tokens);
+      if (isRole(role) && Number.isFinite(a?.at)) this.compactor.restore(role, a.at, !!a.stopped, a.tokens, a.window, !!a.failed);
     }
     if (deps.bridge) this.sweeper = setInterval(() => this.topics.sweep(), 60_000).unref();
     this.queue = this.loadQueue();
@@ -319,7 +323,7 @@ export class Engine {
     this.deps.alert?.(text);
   }
 
-  /** What compaction must keep: the compaction skill if there is one. Test: test/team-engine.test.ts */
+  /** What compaction must keep: the compaction skill if there is one. Test: test/team-sessions.test.ts */
   private compactInstruction(): string {
     const file = join(this.deps.skills.dir, "compact.md");
     try {
@@ -330,15 +334,23 @@ export class Engine {
     }
   }
 
-  /** The saved topics; agents can edit the file, so each is checked. Test: test/team-engine.test.ts */
+  /** The saved topics; agents can edit the file, so each is checked. Test: test/team-sessions.test.ts */
   private loadTopics(): Topic[] {
     const saved = this.deps.store.read<Topic[]>(this.file("topics.yaml"), []);
-    return (Array.isArray(saved) ? saved : []).filter(
+    const sound = (Array.isArray(saved) ? saved : []).filter(
       (t) => Number.isInteger(t?.id) && isRole(String(t.from)) && isRole(String(t.to)) && typeof t.question === "string" && Array.isArray(t.log),
     );
+    const text = (value: unknown) => (typeof value === "string" ? value : "none");
+    for (const t of sound) {
+      t.refs = (Array.isArray(t.refs) ? t.refs : []).filter((r) => typeof r === "string");
+      const o = t.outcome;
+      if (!o) continue;
+      Object.assign(o, { decision: text(o.decision), reason: text(o.reason), changes: text(o.changes), follow_up: text(o.follow_up), assumptions: text(o.assumptions) });
+    }
+    return sound;
   }
 
-  /** Writes the topics and this one's discussion log, and says in the chat when one starts or ends. Side effects: topics.yaml, discussion/. Test: test/team-engine.test.ts */
+  /** Writes the topics and this one's discussion log, and says in the chat when one starts or ends. Side effects: topics.yaml, discussion/. Test: test/team-sessions.test.ts */
   private saveTopics(all: Topic[], topic: Topic): void {
     this.deps.store.write(this.file("topics.yaml"), all);
     const dir = this.file("discussion");
@@ -358,7 +370,7 @@ export class Engine {
     this.deps.changed();
   }
 
-  /** A topic's message to a role's main session, counted as that session's activity. Test: test/team-engine.test.ts */
+  /** A topic's message to a role's main session, counted as that session's activity. Test: test/team-sessions.test.ts */
   private async mainTurn(role: string, message: string, topic: Topic) {
     const choice = this.config().roles[role]?.[0];
     if (choice) this.compactor.setWindow(role, contextWindow(choice));
@@ -373,7 +385,7 @@ export class Engine {
     }
   }
 
-  /** The compact button. Returns what to tell you. Side effect: runs the CLI. Test: test/team-engine.test.ts */
+  /** The compact button. Returns what to tell you. Side effect: runs the CLI. Test: test/team-sessions.test.ts */
   async compact(role: string): Promise<string> {
     if (!isRole(role)) throw new Error(`There is no role named ${role}`);
     if (!this.compactor.reading(role)) {
@@ -386,21 +398,27 @@ export class Engine {
     return outcome;
   }
 
-  /** The compact-all button. Side effect: runs the CLI for each idle session. Test: test/team-engine.test.ts */
+  /** The compact-all button. Side effect: runs the CLI for each idle session. Test: test/team-sessions.test.ts */
   async compactAll(): Promise<void> {
     const total = await this.compactor.compactAll([...ROLES]);
     this.notice(`Compact all: ${total.done} compacted, ${total.skipped} skipped, ${total.failed} failed.`);
   }
 
-  /** What starting a role's session new would lose, for you to confirm. Test: test/team-engine.test.ts */
+  /** What starting a role's session new would lose, for you to confirm. Test: test/team-sessions.test.ts */
   newInfo(role: string): string {
     const open = this.topics.openFor(role).map((t) => `topic ${t.id} between ${t.from} and ${t.to} (${t.status})`);
-    return open.length ? `${role} has open topics: ${open.join("; ")}.` : "";
+    const assumed = this.topics.assumptions(role).map((a) => `topic ${a.topic}: ${a.text}`);
+    return [open.length ? `${role} has open topics: ${open.join("; ")}.` : "", assumed.length ? `Open assumptions: ${assumed.join("; ")}.` : ""].filter(Boolean).join(" ");
   }
 
-  /** The new button: forgets the role's sessions, so its next call starts from the files. Side effect: writes config.yaml. Test: test/team-engine.test.ts */
+  /** The new button: forgets the role's sessions, so its next call starts from the files. Side effect: writes config.yaml. Test: test/team-sessions.test.ts */
   newSession(role: string): void {
     if (!isRole(role)) throw new Error(`There is no role named ${role}`);
+    // A run that is still going would write its old session back.
+    const state = this.compactor.reading(role)?.state;
+    if (this.active?.job.role === role || state === "working" || state === "compacting") {
+      return this.notice(`${role} is busy, so no new session was started. Try again when it is idle.`);
+    }
     const config = this.config();
     for (const key of Object.keys(config.sessions)) if (key === role || key.startsWith(`${role} `)) delete config.sessions[key];
     this.writeConfig(config);
@@ -408,18 +426,18 @@ export class Engine {
     this.notice(`${role} starts a new session; its next call starts from its role file and the project files.`);
   }
 
-  /** Your decision on a topic that did not finish. Side effect: runs both roles. Test: test/team-engine.test.ts */
+  /** Your decision on a topic that did not finish. Side effect: runs both roles. Test: test/team-sessions.test.ts */
   decide(id: number, text: string): Promise<void> {
     return this.topics.decide(id, text);
   }
 
-  /** The Mac woke up: every idle deadline is worked out again. Test: test/team-engine.test.ts */
+  /** The Mac woke up: every idle deadline is worked out again. Test: test/team-sessions.test.ts */
   powerResumed(): void {
     this.compactor.wake();
     this.topics.sweep();
   }
 
-  /** Resolves when no topic is running. Test: test/team-engine.test.ts */
+  /** Resolves when no topic is running. Test: test/team-sessions.test.ts */
   topicsSettled(): Promise<unknown> {
     return this.topics.settled();
   }

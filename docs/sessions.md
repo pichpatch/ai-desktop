@@ -27,7 +27,7 @@ There is no `team_reply`: a role's reply text in its turn is its message in the 
 
 **Flow**
 
-1. `team_ask`: the app checks the requester may ask that role, then forks the target's main session (full knowledge, shared cache). The fork gets the question, tagged `[requester-role]` or `[user]`.
+1. `team_ask`: the app checks the requester may ask that role (any role of the team except `devops`, which only you call, `pm`, and itself; this is wider than the `@` rules), then forks the target's main session (full knowledge, shared cache). The fork gets the question, tagged `[requester-role]` or `[user]`.
 2. The app relays each reply to the other side as the next message, tagged with the sender's role. The requester's main session and the fork each stay one session; the main sessions never talk to each other.
 3. The requester calls `team_done`. The fork writes the outcome note. The app appends the note to the target's main session and to the requester's, writes the discussion log, deletes the fork. A fork always holds one topic only.
 4. The target's main session, not the fork, writes the decision into its Issue section or documents. The fork is a consultant: read-only tools plus browsing and search, enforced by the fork's tool permissions, not by the prompt.
@@ -144,4 +144,7 @@ After any compaction (timer, 80% rule or the `compact` button), the app reads th
 - OpenCode and `agy` are still in the code.
 - `compact` on a command's own checkout session; only a role's main session is watched.
 - Deleting a feature or project from the window, and deleting a fork's CLI transcript (the app forgets the fork; the CLI keeps its own file).
+- `compact all` for a whole project and for the whole app: only a feature's button exists.
+- Idle timers of features not opened since the app started.
+- Keeping the team tools' run token out of the CLI's arguments, where your own other programs could read it.
 - Idle compaction of a topic's fork, a topic idle limit that stops a turn already running, and the guarantee that asks on one Issue run one at a time (asks run one at a time per feature instead).

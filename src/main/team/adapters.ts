@@ -38,11 +38,11 @@ export type Update =
   | { text: string; replace?: boolean }
   /** Tokens of this run, or with `total` of the whole session so far. */
   | { tokens: number; total?: boolean }
-  /** The CLI says the turn ended well; the text is the reply, or "" for the text seen so far. */
   /** The size of the context at the last request, in tokens. */
   | { context: number }
   /** The CLI compacted the session: tokens before and after. */
   | { compacted: { pre: number; post: number } }
+  /** The CLI says the turn ended well; the text is the reply, or "" for the text seen so far. */
   | { done: string }
   | { failed: string }
   | { limit: { resetsAt?: number } };
@@ -62,7 +62,7 @@ export function commandFor(spec: RunSpec): { args: string[]; stdin: string } {
     if (!spec.slash) args.push("--disable-slash-commands");
     args.push("--strict-mcp-config");
     if (spec.team) args.push(`--mcp-config=${JSON.stringify(claudeMcp(spec.team))}`);
-    if (spec.readOnly) args.push("--disallowedTools=Edit,Write,NotebookEdit,Bash");
+    if (spec.readOnly) args.push("--disallowedTools=Edit,Write,MultiEdit,NotebookEdit,Bash,Task,Agent");
     args.push(...addDirs, "--dangerously-skip-permissions");
     if (spec.sessionId) args.push("--resume", spec.sessionId);
     if (spec.sessionId && spec.fork) args.push("--fork-session");

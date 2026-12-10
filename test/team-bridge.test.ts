@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { TeamBridge } from "../src/main/team/bridge";
@@ -77,20 +77,18 @@ describe("the bridge", () => {
     expect(await viaSocket("/nonexistent/x.sock", "t")("team_ask", {})).toMatchObject({ error: expect.stringContaining("not reachable") });
   });
 
-  it("works end to end through the real server process", async () => {
+  const built = join(__dirname, "../dist/main/team/mcp-server.js");
+  // Needs `pnpm build`; shown as skipped without it, never as passed.
+  it.skipIf(!existsSync(built))("works end to end through the real server process", async () => {
     const calls: unknown[] = [];
     const b = await bridge();
     const token = b.register({ role: "dev", kind: "main" }, async (tool, args) => (calls.push(["dev", tool, args]), "Topic 7 opened."));
-    // The same code the CLI starts, compiled on the fly by node's own type stripping would need a build; use tsx-free vitest import instead.
-    const script = join(__dirname, "../dist/main/team/mcp-server.js");
-    const fs = await import("node:fs");
-    if (!fs.existsSync(script)) return; // Needs `pnpm build` first; the in-process tests above cover the logic.
-    const child = spawn(process.execPath, [script], { env: { ...process.env, TEAM_SOCKET: b.path, TEAM_TOKEN: token }, stdio: ["pipe", "pipe", "inherit"] });
+    const child = spawn(process.execPath, [built], { env: { ...process.env, TEAM_SOCKET: b.path, TEAM_TOKEN: token }, stdio: ["pipe", "pipe", "inherit"] });
     const lines: string[] = [];
     child.stdout.setEncoding("utf8").on("data", (c: string) => lines.push(...c.split("\n").filter(Boolean)));
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) + "\n");
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "team_ask", arguments: { to: "qa", question: "q" } } }) + "\n");
-    await new Promise((r) => setTimeout(r, 600));
+    for (let n = 0; n < 200 && lines.length < 2; n++) await new Promise((r) => setTimeout(r, 25));
     child.kill();
     expect(lines.map((l) => JSON.parse(l).id)).toEqual([1, 2]);
     expect(JSON.parse(lines[1]).result.content[0].text).toBe("Topic 7 opened.");

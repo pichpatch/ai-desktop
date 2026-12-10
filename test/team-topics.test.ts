@@ -44,6 +44,15 @@ function setup(script: { fork?: (n: number, msg: string) => any; main?: (role: s
 }
 
 describe("topics", () => {
+  it("runs nothing for a topic the sweep closed while it waited its turn", async () => {
+    const { host, calls } = setup();
+    const topics = new Topics(host);
+    const topic = topics.ask("dev", "qa", "q");
+    topic.status = "timeout";
+    await topics.settled();
+    expect(calls).toEqual([]);
+  });
+
   it("relays a question to the fork, then to the requester, until the requester says done", async () => {
     const { host, calls, ended } = setup({ main: (_r, _m, n) => (n === 1 ? { reply: "and the state?" } : n === 2 ? { reply: "thanks", done: true } : undefined) });
     const topics = new Topics(host);
@@ -61,7 +70,7 @@ describe("topics", () => {
     expect(topic.status).toBe("decided");
     expect(topic.exchanges).toBe(2);
     expect(ended()).toBe(1);
-    expect(topic.log.map((l) => l.from)).toEqual(["dev", "design-lead", "dev", "design-lead", "dev", "app"]);
+    expect(topic.log.map((l) => l.from)).toEqual(["dev", "design-lead", "dev", "design-lead", "dev", "design-lead", "dev", "app"]);
   });
 
   it("sends the refs with the question", async () => {

@@ -83,7 +83,7 @@ export class Turns {
 
   /**
    * The team tools of one run: the connection data for the CLI, the state the role's calls fill,
-   * and what to do when the run ends. Side effect: registers a token. Test: test/team-turns.test.ts
+   * and what to do when the run ends. Side effect: registers a token. Test: test/team-sessions.test.ts
    */
   tools(role: string, kind: TurnState["kind"], topic?: number): { team?: TeamTools; state: TurnState; finish(): void } {
     const state: TurnState = { role, kind, topic };
@@ -100,7 +100,7 @@ export class Turns {
     };
   }
 
-  /** The role asked a question in its turn: the topic starts now that the turn is over. Test: test/team-turns.test.ts */
+  /** The role asked a question in its turn: the topic starts now that the turn is over. Test: test/team-sessions.test.ts */
   private open(state: TurnState): void {
     if (state.kind !== "main" || !state.asked) return;
     const { to, question, refs } = state.asked;
@@ -108,7 +108,7 @@ export class Turns {
     this.ctx.topics().ask(state.role, to, question, refs);
   }
 
-  /** One team tool call. Throws a message the role reads as the tool's error. Test: test/team-turns.test.ts */
+  /** One team tool call. Throws a message the role reads as the tool's error. Test: test/team-sessions.test.ts */
   private async call(state: TurnState, tool: string, args: any): Promise<string> {
     const topics = this.ctx.topics();
     if (tool === "team_ask") {
@@ -130,6 +130,7 @@ export class Turns {
     if (tool === "team_done") {
       const topic = topics.get(Number(args?.topic));
       if (state.kind !== "main" || !topic || topic.from !== state.role) throw new Error("That is not a topic you opened.");
+      if (state.topic !== topic.id) throw new Error(`Call team_done in the turn where the app brings you an answer of topic ${topic.id}.`);
       if (topic.status !== "open") throw new Error(`Topic ${topic.id} is ${topic.status}.`);
       state.done = topic.id;
       return "Noted. End your turn now; the app asks the other role for the outcome.";
@@ -151,10 +152,11 @@ export class Turns {
   }
 
   /**
-   * One run of the role's model outside the queue, under the project folder's lock. Never throws.
-   * Side effects: runs a CLI (quota). Test: test/team-turns.test.ts
+   * One run of the role's model outside the queue. The caller holds the project folder's lock, so
+   * the session it read cannot be replaced meanwhile. Never throws. Side effects: runs a CLI
+   * (quota). Test: test/team-sessions.test.ts
    */
-  async once(job: Once): Promise<OnceOut> {
+  private async once(job: Once): Promise<OnceOut> {
     const { ctx } = this;
     const state: TurnState = { role: job.role, kind: job.kind, topic: job.topic };
     const fail = (error: string, fresh = false): OnceOut => ({ error, state, fresh });
@@ -177,7 +179,7 @@ export class Turns {
     let last = 0;
     const before = job.kind === "main" ? ctx.session(job.role)?.total ?? 0 : 0;
     try {
-      const result = await ctx.lock(async () => {
+      const result = await (async () => {
         const handle = ctx.run(
           {
             role: job.role,
@@ -197,7 +199,7 @@ export class Turns {
           },
         );
         return handle.result;
-      });
+      })();
       const out: OnceOut = { ...result, state: tools.state, fresh, sessionId: result.sessionId ?? session };
       if (total !== undefined) {
         out.total = total;
@@ -215,26 +217,31 @@ export class Turns {
     }
   }
 
-  /** The longer prompt a fresh session gets: role file, project, conversation. Test: test/team-turns.test.ts */
+  /** The longer prompt a fresh session gets: role file, project, conversation. Test: test/team-sessions.test.ts */
   private fresh(role: string, request: string): string {
     const { ctx } = this;
     return buildPrompt({ role, project: ctx.project, sessionDir: ctx.sessionDir, roleFile: ctx.roleFile(role), chat: ctx.chat(), from: "app", request });
   }
 
-  /** What a compacted session is told it still has open. Test: test/team-turns.test.ts */
+  /** What a compacted session is told it still has open. Test: test/team-sessions.test.ts */
   openLine(role: string): string {
     const topics = this.ctx.topics();
     const open = topics.openFor(role).map((t) => `topic ${t.id} between ${t.from} and ${t.to} (${t.status})`);
-    const assumptions = topics.assumptions().map((a) => `assumption from topic ${a.topic}: ${a.text}`);
+    const assumptions = topics.assumptions(role).map((a) => `assumption from topic ${a.topic}: ${a.text}`);
     const all = [...open, ...assumptions];
     return all.length ? `After compaction, still open for you: ${all.join("; ")}.` : "";
   }
 
   /**
    * A message of a topic to a role's main session. The requester answers with a reply, or by
-   * calling team_done. Test: test/team-turns.test.ts
+   * calling team_done. Test: test/team-sessions.test.ts
    */
-  async main(role: string, message: string, topic: Topic): Promise<TurnResult & { done?: boolean; contextTokens?: number }> {
+  main(role: string, message: string, topic: Topic): Promise<TurnResult & { done?: boolean; contextTokens?: number }> {
+    return this.ctx.lock(() => this.mainLocked(role, message, topic));
+  }
+
+  /** The turn itself, under the lock. Test: test/team-sessions.test.ts */
+  private async mainLocked(role: string, message: string, topic: Topic): Promise<TurnResult & { done?: boolean; contextTokens?: number }> {
     const { ctx } = this;
     const record = ctx.session(role);
     const choice = ctx.choice(role);
@@ -249,14 +256,19 @@ export class Turns {
       prompt: (fresh) => (fresh ? this.fresh(role, text) : [note, text].filter(Boolean).join("\n\n")),
     });
     if (out.sessionId && choice) {
-      ctx.setSession(role, { key: choiceKey(choice), id: out.sessionId, seen: ctx.chat().length, total: out.total ?? resume?.total });
+      ctx.setSession(role, { key: choiceKey(choice), id: out.sessionId, seen: out.fresh ? ctx.chat().length : resume!.seen, total: out.total ?? resume?.total });
     }
     if (out.error) return { error: out.error };
     return { reply: out.reply ?? "", done: out.state.done === topic.id, contextTokens: out.contextTokens };
   }
 
-  /** One turn of a topic's fork of the target role. Test: test/team-turns.test.ts */
-  async fork(topic: Topic, message: string): Promise<TurnResult & { outcome?: Outcome }> {
+  /** One turn of a topic's fork of the target role. Test: test/team-sessions.test.ts */
+  fork(topic: Topic, message: string): Promise<TurnResult & { outcome?: Outcome }> {
+    return this.ctx.lock(() => this.forkLocked(topic, message));
+  }
+
+  /** The turn itself, under the lock. Test: test/team-sessions.test.ts */
+  private async forkLocked(topic: Topic, message: string): Promise<TurnResult & { outcome?: Outcome }> {
     const { ctx } = this;
     const role = topic.to;
     const own = this.forks.get(topic.id);
@@ -290,7 +302,7 @@ export class Turns {
   onForkClose: ((role: string) => void) | undefined;
   private opened = new Map<number, string>();
 
-  /** The fork is deleted: forgotten here (the CLI keeps its own transcript file). Test: test/team-turns.test.ts */
+  /** The fork is deleted: forgotten here (the CLI keeps its own transcript file). Test: test/team-sessions.test.ts */
   endFork(topic: Topic): void {
     this.forks.delete(topic.id);
     const role = this.opened.get(topic.id);
@@ -299,8 +311,13 @@ export class Turns {
     this.onForkClose?.(role);
   }
 
-  /** Compacts a role's main session. Claude does it itself; Codex has no `/compact` in `exec`, so the role writes its own summary and a new session starts from it. Test: test/team-turns.test.ts */
-  async compact(role: string): Promise<CompactResult> {
+  /** Compacts a role's main session. Claude does it itself; Codex has no `/compact` in `exec`, so the role writes its own summary and a new session starts from it. Test: test/team-sessions.test.ts */
+  compact(role: string): Promise<CompactResult> {
+    return this.ctx.lock(() => this.compactLocked(role));
+  }
+
+  /** The compaction itself: Codex needs two runs, with nothing in between. Test: test/team-sessions.test.ts */
+  private async compactLocked(role: string): Promise<CompactResult> {
     const { ctx } = this;
     const record = ctx.session(role);
     const choice = ctx.choice(role);

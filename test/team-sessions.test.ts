@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import type { RunSpec, Update } from "../src/main/team/adapters";
 import { TeamBridge } from "../src/main/team/bridge";
-import { Availability, Engine, type Deps } from "../src/main/team/engine";
+import { Availability, createLock, Engine, type Deps } from "../src/main/team/engine";
 import { viaSocket } from "../src/main/team/mcp-server";
 import type { RunResult } from "../src/main/team/runner";
 import { Store } from "../src/main/team/store";
@@ -274,15 +274,24 @@ describe("compaction", () => {
   });
 
   it("tells a compacted session what is still open, once", async () => {
-    const h = await harness(compacting, { dev: claude() });
+    const h = await harness(async (spec, tool, nth) => {
+      if (spec.role === "dev" && spec.prompt.includes("work")) {
+        await tool("team_ask", { to: "qa", question: "q" });
+        return { ...ok("waiting", "dev-1"), context: 30_000 };
+      }
+      return compacting(spec, tool, nth);
+    }, { dev: claude(), qa: claude() });
     h.engine.send("@dev work");
     await h.engine.settled();
+    // Five exchanges and no end, so the topic stays open.
+    await h.engine.topicsSettled();
     await h.engine.compact("dev");
     h.engine.send("@dev next");
     await h.engine.settled();
     const next = h.calls.at(-1)!;
     expect(next.sessionId).toBe("dev-1");
     expect(next.prompt).not.toContain("ROLE FILE");
+    expect(next.prompt).toContain("still open for you: topic 1 between dev and qa");
     h.engine.send("@dev again");
     await h.engine.settled();
     expect(h.calls.at(-1)!.prompt).not.toContain("still open for you");
@@ -361,6 +370,68 @@ describe("new session", () => {
     // Five exchanges and no end: the topic waits for you.
     await h.engine.topicsSettled();
     expect(h.role("dev").loses).toContain("topic 1 between dev and qa (needs-user)");
+  });
+});
+
+describe("review fixes", () => {
+  it("still gives a role the chat it has not seen after a topic turn in its session", async () => {
+    const h = await harness(async (spec, tool) => {
+      if (spec.role === "dev" && spec.prompt.endsWith("@dev ask now")) {
+        await tool("team_ask", { to: "qa", question: "q" });
+        return ok("waiting", "dev-1");
+      }
+      if (spec.role === "dev" && spec.prompt.includes("Topic 1")) {
+        if (!spec.prompt.includes("Outcome")) await tool("team_done", { topic: 1 });
+        return ok("noted", "dev-1");
+      }
+      if (spec.prompt.includes("This topic is finished")) {
+        await tool("team_outcome", { topic: 1, status: "decided", decision: "d", reason: "r" });
+      }
+      return ok("answer", spec.role);
+    }, { dev: claude(), qa: claude() });
+    h.engine.send("@dev ask now");
+    await h.engine.settled();
+    await h.engine.topicsSettled();
+    h.engine.send("@dev continue");
+    await h.engine.settled();
+    // qa's reply to the outcome was said while dev was not in a queue turn.
+    expect(h.calls.at(-1)!.prompt).toContain("[qa] answer");
+  });
+
+  it("keeps a Codex compaction and a call that arrives during it in order", async () => {
+    const order: string[] = [];
+    const h = await harness(async (spec) => {
+      if (spec.prompt.includes("Write your memory")) {
+        await flush(5);
+        order.push("memory");
+        return ok("MEMORY", "cx-1");
+      }
+      if (spec.prompt.includes("Your memory from before")) {
+        order.push("seed");
+        return ok("ok", "cx-2");
+      }
+      order.push(`call ${spec.sessionId ?? "new"}`);
+      return ok("done", spec.sessionId ?? "cx-1");
+    }, { dev: codex() });
+    h.deps.lock = createLock();
+    h.engine.send("@dev work");
+    await h.engine.settled();
+    const compacted = h.engine.compact("dev");
+    h.engine.send("@dev meanwhile");
+    await compacted;
+    await h.engine.settled();
+    expect(order).toEqual(["call new", "memory", "seed", "call cx-2"]);
+  });
+
+  it("starts no new session while the role is working", async () => {
+    let release = () => {};
+    const h = await harness(() => new Promise((resolve) => (release = () => resolve(ok("done", "dev-1")))), { dev: claude() });
+    h.engine.send("@dev a");
+    await flush(5);
+    h.engine.newSession("dev");
+    expect(h.notices().join("\n")).toContain("dev is busy");
+    release();
+    await h.engine.settled();
   });
 });
 

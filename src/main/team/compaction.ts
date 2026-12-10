@@ -35,6 +35,15 @@ interface Entry {
   alert?: string;
 }
 
+/** What is kept of one session for a restart. */
+export interface Saved {
+  at: number;
+  stopped: boolean;
+  tokens?: number;
+  window?: number;
+  failed?: boolean;
+}
+
 export interface CompactorDeps {
   clock: Clock;
   /** Compacts one role's session. Side effect: runs the CLI. */
@@ -43,7 +52,7 @@ export interface CompactorDeps {
   alert(text: string): void;
   changed(): void;
   /** The activity times, so a restart goes on counting. */
-  save?(activity: Record<string, { at: number; stopped: boolean }>): void;
+  save?(activity: Record<string, Saved>): void;
 }
 
 export interface CompactorOptions {
@@ -81,12 +90,13 @@ export class Compactor {
   }
 
   /** Saved activity of a role after a restart. Test: test/team-compaction.test.ts */
-  restore(role: string, at: number, stopped: boolean, tokens?: number, window?: number): void {
+  restore(role: string, at: number, stopped: boolean, tokens?: number, window?: number, failed?: boolean): void {
     const e = this.entry(role);
     e.tokens = tokens;
     if (window) e.window = window;
-    e.state = stopped ? "compacted" : "idle";
-    this.timers.restore(role, at, stopped);
+    // A failed one stays failed: arming its timer would retry by itself.
+    e.state = failed ? "failed" : stopped ? "compacted" : "idle";
+    this.timers.restore(role, at, stopped || !!failed);
   }
 
   /** The model's window for a role, in tokens. Test: test/team-compaction.test.ts */
@@ -241,11 +251,11 @@ export class Compactor {
   }
 
   /** What to keep for a restart: last activity, whether it was compacted. Test: test/team-compaction.test.ts */
-  snapshot(): Record<string, { at: number; stopped: boolean; tokens?: number }> {
-    const out: Record<string, { at: number; stopped: boolean; tokens?: number }> = {};
+  snapshot(): Record<string, Saved> {
+    const out: Record<string, Saved> = {};
     for (const [role, e] of this.entries) {
       const at = this.timers.lastActivity(role);
-      if (at !== undefined) out[role] = { at, stopped: e.state === "compacted", tokens: e.tokens };
+      if (at !== undefined) out[role] = { at, stopped: e.state === "compacted", tokens: e.tokens, window: e.window, ...(e.state === "failed" ? { failed: true } : {}) };
     }
     return out;
   }
