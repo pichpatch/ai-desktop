@@ -7,7 +7,7 @@ Status: **built 2026-12-10 on branch `feat/role-sessions`** (checked with real C
 - **Project, feature, team.** A project holds many features; each feature has its own team of roles. **One role, one AI, one main session per feature.** A role never has two models, and the same role in two features is two separate sessions that share nothing but the project brief, the repository and its documents.
 - **Sessions start when first needed.** A feature's role gets its session at its first call, so a feature that uses 5 of the 16 roles has 5 sessions.
 - **Asking stays inside one feature:** a role can ask only roles of its own feature's team.
-- **No project-wide roles.** `devops` and `cyber-security` are per feature like every other role (decided 2026-12-09).
+- **No project-wide roles.** `devops` and `cybersecurity` are per feature like every other role (decided 2026-12-09).
 - **The role's main session keeps its own knowledge** and its prompt cache. Nothing else is written into it except what it did, its commands, the outcomes of topics it took part in, and notices.
 - **Asking is a topic.** When a role needs another role, the app forks the target's main session for that topic, relays the talk, then merges the outcome into the main sessions and deletes the fork.
 - **The app is the relay.** Agents never message each other directly. This gives rounds, timeouts, permissions, a visible log and one place to escalate to you.

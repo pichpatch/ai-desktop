@@ -4,16 +4,6 @@ import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeF
 import { dirname, join, resolve } from "node:path";
 import { mayCall, ROLES } from "./roles";
 
-/** The skills folder's name for a role. Test: test/team-files.test.ts */
-function folderOf(role: string): string {
-  return role === "cyber-security" ? "cybersecurity" : role;
-}
-
-/** The role a skills folder belongs to, if any. Test: test/team-files.test.ts */
-function roleOf(folder: string): string | undefined {
-  return ROLES.find((role) => folderOf(role) === folder);
-}
-
 const LINK = /\[([^\]]*)\]\(([^)\s]+)\)/g;
 
 /** A skill's text without its front matter. Test: test/team-files.test.ts */
@@ -30,7 +20,7 @@ function unlink(text: string, file: string, source: string, copied: Map<string, 
     if (/^[a-z]+:/i.test(target)) return whole;
     const path = resolve(dirname(file), target.split("#")[0] || file);
     const isSkill = path.endsWith("/SKILL.md") && dirname(dirname(path)) === source;
-    const role = isSkill ? roleOf(dirname(path).slice(source.length + 1)) : undefined;
+    const role = isSkill ? ROLES.find((r) => r === dirname(path).slice(source.length + 1)) : undefined;
     if (role) return `\`${role}\``;
     return copied.has(path) ? `[${words}](${copied.get(path)})` : words;
   });
@@ -70,7 +60,7 @@ function appSection(role: string, index: string): string {
 export function buildSkills(sourceFolder: string, out: string): void {
   const source = resolve(sourceFolder);
   const skill = (folder: string) => join(source, folder, "SKILL.md");
-  const missing = ROLES.map((role) => skill(folderOf(role))).find((file) => !existsSync(file));
+  const missing = ROLES.map((role) => skill(role)).find((file) => !existsSync(file));
   if (missing) throw new Error(`Press "Skills folder…" and choose one with a folder per role; no ${missing}`);
   mkdirSync(out, { recursive: true, mode: 0o700 });
 
@@ -82,8 +72,8 @@ export function buildSkills(sourceFolder: string, out: string): void {
   }
 
   for (const role of ROLES) {
-    const own = role === "code-reviewer" ? [role, "cyber-security"] : [role];
-    const files = own.map((r) => skill(folderOf(r)));
+    const own = role === "code-reviewer" ? [role, "cybersecurity"] : [role];
+    const files = own.map(skill);
     // The shared skills those files link to, each once.
     for (const file of [...files]) {
       for (const [, , target] of read(file).matchAll(LINK)) {

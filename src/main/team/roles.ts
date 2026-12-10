@@ -8,7 +8,7 @@ export const ROLES = [
   "tech-lead",
   "design-lead",
   "qa-lead",
-  "cyber-security",
+  "cybersecurity",
   "devops",
   "dev",
   "qa",
@@ -22,7 +22,7 @@ export const ROLES = [
 ] as const;
 
 /** The roles that join a feature's chat when you or pm bring them in. pm is always in it. */
-export const MEMBERS: string[] = ["po", "tech-lead", "design-lead", "qa-lead", "devops", "cyber-security"];
+export const MEMBERS: string[] = ["po", "tech-lead", "design-lead", "qa-lead", "devops", "cybersecurity"];
 
 /** Reviewers never get the conversation, and until commands exist they never resume a session. */
 export const REVIEWERS: string[] = ["code-reviewer", "issue-reviewer"];
@@ -47,7 +47,7 @@ const codex = (model: string): ModelChoice => ({ cli: "codex", model, effort: "m
 export function defaultModels(role: string): ModelChoice[] {
   const second = codex(role.startsWith("junior-") ? "gpt-6-luna" : "gpt-6.2-astra");
   if (role === "pm") return [{ cli: "opencode", model: "opencode-go/deepseek-v4.1-flash", effort: "" }, second];
-  if (["po", "tech-lead", "design-lead", "qa-lead", "cyber-security"].includes(role)) return [claude("claude-opus-5-5"), second];
+  if (["po", "tech-lead", "design-lead", "qa-lead", "cybersecurity"].includes(role)) return [claude("claude-opus-5-5"), second];
   if (REVIEWERS.includes(role)) return [claude("claude-fable-5-2"), second];
   if (["dev", "qa", "design", "devops"].includes(role)) return [claude("claude-sonnet-5-5"), second];
   return [claude("claude-haiku-5-5"), second];

@@ -358,7 +358,7 @@ export class CommandRunner {
       }
       // Before any model runs on a target, it is on this machine or you said yes to it.
       const next = state.steps[state.at];
-      if (next && (state.takes === "target" || (next.kind === "discuss" && next.who === "cyber-security")) && !this.targetAllowed()) return;
+      if (next && (state.takes === "target" || (next.kind === "discuss" && next.who === "cybersecurity")) && !this.targetAllowed()) return;
       if (state.gate && state.at === state.gate.at) {
         if (!(await this.gate()) || !this.current(generation)) return;
         continue;
@@ -698,7 +698,7 @@ export class CommandRunner {
     const state = this.state!;
     if (state.status !== "running") return undefined;
     if (step.kind === "role" && step.command === "issue" && state.done.length) {
-      const part = step.roles[0] === "cyber-security" ? "security" : PROGRESS[step.roles[0]]?.toLowerCase();
+      const part = step.roles[0] === "cybersecurity" ? "security" : PROGRESS[step.roles[0]]?.toLowerCase();
       if (part && state.done.includes(part)) return true;
     }
     for (const condition of step.conditions) {

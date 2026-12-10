@@ -31,7 +31,7 @@ Keep working when one AI hits its limit: another AI picks up the same task from 
 | Default | Roles |
 | --- | --- |
 | OpenCode `opencode-go/deepseek-v4.1-flash` | `pm` |
-| Claude Opus | `po`, `tech-lead`, `design-lead`, `qa-lead`, `cyber-security` |
+| Claude Opus | `po`, `tech-lead`, `design-lead`, `qa-lead`, `cybersecurity` |
 | Claude Fable | `code-reviewer`, `issue-reviewer` |
 | Claude Sonnet | `dev`, `qa`, `design`, `devops` |
 | Claude Haiku | `design-tester`, `junior-dev`, `junior-qa`, `junior-design` |
@@ -108,7 +108,7 @@ Step 2 compares one role call before and after. The saving is not measured yet.
 - A message with no `@` goes to `pm` only. You can `@` any role.
 - An agent asks another by ending its reply with `@role: request`. The app reads this only from the agent's final reply, never from files or command output, shows it in the chat, runs that role and logs both sides.
 - `pm` may `@` any role but `devops`, which only you call. `dev`, `qa` and `design` may `@` their junior. Others report back: once the roles asked have answered, the role that asked runs again with their answers. At most 3 levels deep and 10 runs per message of yours, then the app asks you.
-- Main chat members: `pm`, plus `po`, `tech-lead`, `design-lead`, `qa-lead`, `devops`, `cyber-security` when you or `pm` bring them in (by `@` or `team_ask`). Any other role answers once and does not join. Members stay for the feature.
+- Main chat members: `pm`, plus `po`, `tech-lead`, `design-lead`, `qa-lead`, `devops`, `cybersecurity` when you or `pm` bring them in (by `@` or `team_ask`). Any other role answers once and does not join. Members stay for the feature.
 - Team discussion (`/discuss <topic>`): each member gives one view, then `pm` summarizes and asks you to decide. Those runs have no team tools and nothing they ask for runs. Not while a command is unfinished.
 - Brainstorm (when you say `brainstorm`): the app runs the models in the skills' participants table on the role for that topic, shows and logs them, and `pm` moderates until they agree.
 - Juniors are started with `@junior-dev`, `@junior-qa` or `@junior-design`, never as a sub-agent or CLI command of the senior's own, so they show in the app and use your models.
@@ -130,7 +130,7 @@ Step 2 compares one role call before and after. The saving is not measured yet.
 **Role skills**
 
 - Source: your dev-team skills folder (configurable). Each of the 16 roles has its own skill, with shared rules under `shared/`. The rewrite there is still being edited.
-- The app builds one file per role: the role's skill plus the shared skills it loads. Links to other roles become role names. `code-reviewer` also gets `cyber-security`.
+- The app builds one file per role: the role's skill plus the shared skills it loads. Links to other roles become role names. `code-reviewer` also gets `cybersecurity`.
 - `devops` also has a health-check script and example files, which are copied beside its role file.
 - A short app section at the end overrides how the host works: you are this role, ask other roles with `@` (juniors too), report in the skills' own report format, and end with the lines the app reads (`@role:`, `Verdict:`, `Part:`, `Needs owner:`, `Issue: #N`, `PR: #N`). No `pentest` role file is built.
 - The dev-team installer adds "load the `pm` skill" to each CLI's global instructions. Role runs keep those, so the app's first message names the role.
@@ -141,12 +141,12 @@ Only your own message starts a command. Each command is a readable file of steps
 
 | Command | What runs |
 | --- | --- |
-| `/issue` | `po`, `design-lead`, `tech-lead`, `qa-lead` write the Issue (`design-tester` for a new layout, `cyber-security` when sensitive), then review it or keep it a draft |
+| `/issue` | `po`, `design-lead`, `tech-lead`, `qa-lead` write the Issue (`design-tester` for a new layout, `cybersecurity` when sensitive), then review it or keep it a draft |
 | `/review-issue` | Every `issue-reviewer` model reviews; the role that owns a part fixes it |
 | `/implement` | `design` (with UI), `dev`, `qa`, a draft PR, every `code-reviewer` model, then `/review-pr` |
-| `/review-pr` | The leads check the PR against what they specified, plus `cyber-security` and `design-tester` when relevant |
+| `/review-pr` | The leads check the PR against what they specified, plus `cybersecurity` and `design-tester` when relevant |
 | `/brainstorm` | Chosen models discuss a topic until they agree |
-| `/pentest` | Every `cyber-security` model tests a target and discusses |
+| `/pentest` | Every `cybersecurity` model tests a target and discusses |
 
 A review or discussion stops after 3 rounds, and one with several models needs at least 2 answers. Then you decide.
 

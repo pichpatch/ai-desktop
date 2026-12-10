@@ -77,7 +77,7 @@ steps:
   - {role: design-lead, do: write the design}
   - {role: design-tester, when: new-layout, review: true, fixer: design-lead, do: check the wireframe}
   - {role: tech-lead, do: write the technical part}
-  - {role: cyber-security, when: sensitive, do: write the security requirements}
+  - {role: cybersecurity, when: sensitive, do: write the security requirements}
   - {role: qa-lead, do: write how it is verified}
   - ask: Review it now?
     options: [{label: Review, then: continue}, {label: Keep draft, then: stop}]
@@ -106,7 +106,7 @@ about: The leads check a PR against what they specified
 takes: pr
 steps:
   - {role: [tech-lead, qa-lead, design-lead], when: linked-issue, review: true, fixer: dev, do: check the PR against what you specified}
-  - {role: cyber-security, when: sensitive, review: true, fixer: dev, do: check security}
+  - {role: cybersecurity, when: sensitive, review: true, fixer: dev, do: check security}
   - {role: design-tester, when: frontend, review: true, fixer: dev, do: "check the screens, component consistency and cosmetics"}
 `,
   brainstorm: `name: brainstorm
@@ -119,7 +119,7 @@ steps:
 about: Every security model tests and discusses
 takes: target
 steps:
-  - {discuss: cyber-security, do: test the target and discuss the findings}
+  - {discuss: cybersecurity, do: test the target and discuss the findings}
 `,
 };
 
@@ -239,9 +239,9 @@ export function parseCommand(text: string, expected?: string): Command {
   });
 
   // Fixed in the app: /pentest always has a target to confirm before its security discussion.
-  const security = steps.some((s: Step) => s.kind === "discuss" && s.who === "cyber-security");
+  const security = steps.some((s: Step) => s.kind === "discuss" && s.who === "cybersecurity");
   if (name === "pentest" && (takes !== "target" || !security)) {
-    refuse(top.get("name"), 'pentest keeps "takes: target" and a "discuss: cyber-security" step');
+    refuse(top.get("name"), 'pentest keeps "takes: target" and a "discuss: cybersecurity" step');
   }
 
   const command: Command = { name, about, takes, steps };

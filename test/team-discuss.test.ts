@@ -154,7 +154,7 @@ describe("/pentest (AC-25)", () => {
     await type(h, "pentest", "http://localhost:3000");
     expect(h.view().status).toBe("done");
     const speakers = h.calls.filter(speaking);
-    expect(speakers.map((c) => c.role)).toEqual(Array(4).fill("cyber-security"));
+    expect(speakers.map((c) => c.role)).toEqual(Array(4).fill("cybersecurity"));
     expect(speakers[1].prompt).toContain("My view.");
   });
 
@@ -171,16 +171,16 @@ describe("/pentest (AC-25)", () => {
 
   it("counts one model at two efforts once", async () => {
     const h = harness(agreeInRound2);
-    h.engine.setModels("cyber-security", [MODELS[0], MODELS[2]]);
+    h.engine.setModels("cybersecurity", [MODELS[0], MODELS[2]]);
     await type(h, "pentest", "localhost");
-    expect(h.chat()).toContain("Register at least 2 models for cyber-security: it has 1.");
+    expect(h.chat()).toContain("Register at least 2 models for cybersecurity: it has 1.");
   });
 
-  it("needs 2 cyber-security models", async () => {
+  it("needs 2 cybersecurity models", async () => {
     const h = harness(agreeInRound2);
-    h.engine.setModels("cyber-security", [MODELS[0]]);
+    h.engine.setModels("cybersecurity", [MODELS[0]]);
     await type(h, "pentest", "localhost");
-    expect(h.chat()).toContain("Register at least 2 models for cyber-security");
+    expect(h.chat()).toContain("Register at least 2 models for cybersecurity");
     expect(h.calls).toEqual([]);
   });
 });

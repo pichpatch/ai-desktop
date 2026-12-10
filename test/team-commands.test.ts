@@ -16,11 +16,11 @@ describe("command files (AC-10, IT-06)", () => {
     expect([...refused]).toEqual([]);
     expect([...commands.keys()]).toEqual(["issue", "review-issue", "implement", "review-pr", "brainstorm", "pentest"]);
     expect(flatten("implement", commands).map((s) => (s.kind === "role" ? s.roles[0] : s.kind))).toEqual([
-      "design", "dev", "qa", "code-reviewer", "tech-lead", "cyber-security", "design-tester", "code-reviewer",
+      "design", "dev", "qa", "code-reviewer", "tech-lead", "cybersecurity", "design-tester", "code-reviewer",
     ]);
     const steps = flatten("issue", commands);
     expect(steps.map((s) => (s.kind === "role" ? s.roles[0] : s.kind))).toEqual([
-      "po", "design-lead", "design-tester", "tech-lead", "cyber-security", "qa-lead", "ask", "issue-reviewer",
+      "po", "design-lead", "design-tester", "tech-lead", "cybersecurity", "qa-lead", "ask", "issue-reviewer",
     ]);
     expect(steps.at(-1)).toMatchObject({ command: "review-issue", all: true, review: true, fixer: "owner-of-part", rounds: 3 });
     expect(Object.keys(DEFAULTS)).toEqual(["issue", "review-issue", "implement", "review-pr", "brainstorm", "pentest"]);

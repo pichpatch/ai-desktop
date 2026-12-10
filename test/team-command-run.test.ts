@@ -41,7 +41,7 @@ describe("/issue (AC-11, AC-13)", () => {
   ])("IT-07 pm answers sensitive %s", async (answer, runs) => {
     const h = harness((spec, nth) => (spec.role === "pm" && spec.prompt.includes("secrets") ? say(answer) : agreeable(spec, nth)));
     await type(h, "issue", "idea");
-    expect(h.roles().includes("cyber-security")).toBe(runs);
+    expect(h.roles().includes("cybersecurity")).toBe(runs);
   });
 
   it.each([
