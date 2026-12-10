@@ -1,6 +1,6 @@
 # Sessions, asking and compaction
 
-Status: **built 2026-12-10 on branch `feat/role-sessions`** (270 tests pass; checked with real Claude and Codex runs, see section 7). Changes [plan.md](plan.md) sections 2 and 5 where they differ (see the end). Not yet built: the items in section 7 under "Not built". The skills say only who to ask and when (`conversation.md` in the dev-team skills); everything below belongs to the app and to the prefix the app adds to each role's prompt.
+Status: **built 2026-12-10 on branch `feat/role-sessions`** (checked with real Claude and Codex runs, see section 7). Changes [plan.md](plan.md) sections 2 and 5 where they differ (see the end). Not yet built: the items in section 7 under "Not built". The skills say only who to ask and when (`conversation.md` in the dev-team skills); everything below belongs to the app and to the prefix the app adds to each role's prompt.
 
 ## 1. Principles
 
@@ -146,5 +146,7 @@ After any compaction (timer, 80% rule or the `compact` button), the app reads th
 - Deleting a feature or project from the window, and deleting a fork's CLI transcript (the app forgets the fork; the CLI keeps its own file).
 - `compact all` for a whole project and for the whole app: only a feature's button exists.
 - Idle timers of features not opened since the app started.
+- Turning off or raising the CLIs' own auto-compact (section 4.2), so a CLI may compact first.
+- For an overturned topic only its requester is told; the target is not asked who else must change, and the earlier topic keeps its old note.
 - Keeping the team tools' run token out of the CLI's arguments, where your own other programs could read it.
 - Idle compaction of a topic's fork, a topic idle limit that stops a turn already running, and the guarantee that asks on one Issue run one at a time (asks run one at a time per feature instead).

@@ -631,7 +631,7 @@ export class Engine {
       }));
       const stuck = models.every((m) => m.until) || (job?.role === name && job.blocked === "no-model");
       const reading: Reading | undefined = this.compactor.reading(name);
-      const session = reading && { state: reading.state, deadlineAt: reading.deadlineAt, percent: reading.percent, alert: reading.alert };
+      const session = reading && { state: reading.state, deadlineAt: reading.deadlineAt, percent: reading.percent, forked: reading.forked, alert: reading.alert };
       return { name, state: this.active?.job.role === name ? "working" : stuck ? "blocked" : "free", models, session, loses: this.newInfo(name) };
     });
     const { active } = this;

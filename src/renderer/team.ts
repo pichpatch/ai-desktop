@@ -279,7 +279,7 @@ function drawSession(role: RoleView): void {
   const row = element("div", "row");
   row.append(
     Object.assign(button("Compact", () => void request(() => team.act("compact", role.name))), {
-      disabled: role.session?.state === "working" || role.session?.state === "compacting",
+      disabled: role.session?.state === "working" || role.session?.state === "compacting" || !!role.session?.forked,
     }),
     button("New", () => {
       const lost = role.loses ? `\n\n${role.loses}` : "";

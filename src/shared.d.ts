@@ -69,6 +69,8 @@ interface RoleSessionView {
   deadlineAt?: number;
   /** Context used, percent of the window. */
   percent?: number;
+  /** A topic fork is open, so compacting waits. */
+  forked?: boolean;
   alert?: string;
 }
 
