@@ -81,6 +81,8 @@ interface RoleView {
   session?: RoleSessionView;
   /** What a new session would lose (open topics), or "". */
   loses?: string;
+  /** In this feature's chat. */
+  member?: boolean;
 }
 
 /** A conversation between two roles, relayed by the app. */
@@ -157,6 +159,8 @@ interface SessionView {
   waiting: Waiting | undefined;
   /** Role calls not started yet. */
   queued: number;
+  /** Only while a message of yours waits for the running role. */
+  interrupt?: { role: string; waiting: number };
   command?: CommandView;
   topics: TopicView[];
 }
@@ -181,7 +185,7 @@ interface TeamView {
   open?: SessionView & { project: string; session: string };
 }
 
-type TeamAction = "stop" | "switch" | "continue" | "retry" | "try-again" | "compact" | "compact-all" | "new";
+type TeamAction = "stop" | "switch" | "continue" | "retry" | "try-again" | "compact" | "compact-all" | "new" | "interrupt";
 
 interface TeamApi {
   view(): Promise<TeamView>;

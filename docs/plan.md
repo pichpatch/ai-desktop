@@ -21,7 +21,7 @@ Keep working when one AI hits its limit: another AI picks up the same task from 
 - Header: one icon per AI. Hover shows remaining usage and API accounts. `unknown` where it cannot be read (Claude until its first run). OpenCode Go is read from its [usage address](https://opencode.ai/docs/console/go/) with a key you give the app once, kept encrypted with the macOS Keychain; today it shows on the CLIs screen. Refreshed when a task finishes or a limit hits.
 - Left panel (show/hide): projects and sessions. A project has a name, a local directory (required, fixed) and an editable brief. git is not required; the app recommends a GitHub repository so changes can be tracked.
 - Right panel (show/hide): roles, with dots (green free, red working, gray needs fixing). Add from a searchable fixed list. Each role has an ordered list of models (AI, model, effort): drag or use the up and down keys to reorder; the first is the one used. A model on a pay-as-you-go account shows `[api]`. `pm` cannot be removed.
-- Center: main chat, a working log per role, and agent-to-agent logs. Chat and logs can be compressed or deleted.
+- Center: main chat, a working log per role, and agent-to-agent logs. Compression was replaced by `compact` and `new` ([sessions.md](sessions.md)); log views and deleting are not built.
 - When a model is not available (limit, signed out, not installed, or failing twice), the app switches to the role's next model by itself and says so in the chat. A running role has `Switch model` and `Stop`. With no model left, the app names the role and offers `Try again` and `Change models`. A pay-as-you-go account needs no second confirmation.
 - Deleting a project or session moves its app data to the Trash. Your directory is not touched.
 
@@ -107,11 +107,11 @@ Step 2 compares one role call before and after. The saving is not measured yet.
 - A message with no `@` goes to `pm` only. You can `@` any role.
 - An agent asks another by ending its reply with `@role: request`. The app reads this only from the agent's final reply, never from files or command output, shows it in the chat, runs that role and logs both sides.
 - `pm` may `@` any role but `devops`, which only you call. `dev`, `qa` and `design` may `@` their junior. Others report back: once the roles asked have answered, the role that asked runs again with their answers. At most 3 levels deep and 10 runs per message of yours, then the app asks you.
-- Main chat members: `pm`, plus `po`, `tech-lead`, `design-lead`, `qa-lead`, `devops`, `cyber-security` when you or `pm` bring them in. Any other role answers once and does not join.
-- Team discussion (on demand): each member gives one view, then `pm` summarizes and asks you to decide.
+- Main chat members: `pm`, plus `po`, `tech-lead`, `design-lead`, `qa-lead`, `devops`, `cyber-security` when you or `pm` bring them in (by `@` or `team_ask`). Any other role answers once and does not join. Members stay for the feature.
+- Team discussion (`/discuss <topic>`): each member gives one view, then `pm` summarizes and asks you to decide. Those runs have no team tools and nothing they ask for runs. Not while a command is unfinished.
 - Brainstorm (when you say `brainstorm`): the app runs the models in the skills' participants table on the role for that topic, shows and logs them, and `pm` moderates until they agree.
 - Juniors are started with `@junior-dev`, `@junior-qa` or `@junior-design`, never as a sub-agent or CLI command of the senior's own, so they show in the app and use your models.
-- A message to a busy role queues, with an Interrupt button.
+- A message to a busy role queues, with an Interrupt button: the run stops, your message runs next in a new session, and it is told what the stopped run changed.
 - One agent runs at a time per project folder (version 1 so far).
 
 **Handoff after a limit**
@@ -163,10 +163,10 @@ A review or discussion stops after 3 rounds, and one with several models needs a
 
 **Skill index** (other installed skills, since global skills are off)
 
-- `index.md` is about 100 to 200 tokens: one line per plugin, with what it is for and which file to read. `index/{plugin}.md` lists that plugin's skills and the path of each `SKILL.md`. An agent reads them only when it needs something.
-- Not built yet (#7). Each role file will have one fixed line pointing to `index.md`, so adding or removing a plugin does not change the cached start of a session.
-- The app writes the index, with no agent or model: it checks the installed plugins at startup and before a new role session, and rewrites it if anything changed.
-- Settings choose which plugins agents may see. The old `my-*` skills are left out.
+- `index.md` has one line per group (your personal skills, and each enabled plugin) with its file and skill names. `index/{group}.md` lists each skill's description and the path of its `SKILL.md`. An agent reads them only when it needs something.
+- Each role file has one fixed line pointing to `index.md`, so adding or removing a plugin does not change the cached start of a session.
+- The app writes the index, with no agent or model, at startup and before a new role session, and rewrites only what changed. The old `my-*` skills are left out.
+- Choosing which plugins agents may see comes with settings (#8).
 - Skills only: a plugin's MCP servers, slash commands and hooks do not come with it, and a skill that needs them may not work.
 
 ## 6. Build order
@@ -177,7 +177,7 @@ A review or discussion stops after 3 rounds, and one with several models needs a
 | 1. Prototype | One window and one terminal pane | Four CLIs show logged in, logged out, not installed or `unknown`; one CLI can be signed in and used in the pane; started from Finder it still finds them |
 | 2. Core test | [#3](https://github.com/pichpatch/ai-desktop/issues/3): roles, project files, role skills, `@` routing, model lists and fallback | `pm` assigns a fixed small task; a fake limit stops `dev` halfway; the app moves `dev` to Codex; it finishes and the tests pass without you explaining again |
 | 2b. Workflow | [#4](https://github.com/pichpatch/ai-desktop/issues/4) command engine, `/issue`, `/review-issue`; [#5](https://github.com/pichpatch/ai-desktop/issues/5) `/implement`, `/review-pr`; [#6](https://github.com/pichpatch/ai-desktop/issues/6) `/brainstorm`, `/pentest`, Commands screen | Each Issue's acceptance criteria |
-| 3. Team | [#7](https://github.com/pichpatch/ai-desktop/issues/7): members, discussion, queue, logs, compression, juniors, skill index; each CLI status appears as it arrives | Each line under "Screens" (except usage and popup) and "Who talks to whom" passes a check |
+| 3. Team | [#7](https://github.com/pichpatch/ai-desktop/issues/7): members, discussion, queue, juniors, skill index (log views and compression are not part of it) | Each line under "Screens" (except usage and popup) and "Who talks to whom" passes a check |
 | 4. Rest | [#8](https://github.com/pichpatch/ai-desktop/issues/8): `agy`, usage header, API accounts, settings | All of section 2 passes |
 
 If step 2 fails, stop and rethink.

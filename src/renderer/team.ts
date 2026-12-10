@@ -95,6 +95,8 @@ function drawBar(view: TeamView): void {
     const model = `${running.model.cli} · ${running.model.model}${running.api ? " [api]" : ""}`;
     const more = queued ? `, ${queued} queued` : "";
     parts.push(element("span", "", `${running.role} is working · ${model}${more}`), act("Switch model", "switch"), act("Stop", "stop"));
+    const cut = view.open?.interrupt;
+    if (cut) parts.push(element("span", "", `${cut.waiting} waiting for ${cut.role}`), act("Interrupt", "interrupt"));
   } else if (waiting) {
     parts.push(element("span", "", waiting.text));
     if (waiting.kind === "limit") parts.push(act("Continue", "continue"));
@@ -188,13 +190,15 @@ setInterval(() => {
 /** The role list with its dots. */
 function drawRoles(view: TeamView): void {
   byId("roles").replaceChildren(
-    ...(view.open?.roles ?? []).map((role) => {
+    // Members of the chat first; sorting keeps the usual order within each group.
+    ...[...(view.open?.roles ?? [])].sort((a, b) => Number(!!b.member) - Number(!!a.member)).map((role) => {
       const row = element("li", "");
       const open = button("", () => edit(role.name));
       const { cls, title } = dotOf(role);
       const dot = element("span", `dot ${cls}`);
       dot.title = title;
       open.append(dot, element("span", "", role.name));
+      if (role.member) open.append(element("span", "badge", "in chat"));
       if (role.models[0].api) open.append(element("span", "badge", "[api]"));
       const { session } = role;
       if (session?.deadlineAt !== undefined) {

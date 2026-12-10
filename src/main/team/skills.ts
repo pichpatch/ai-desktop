@@ -37,15 +37,16 @@ function unlink(text: string, file: string, source: string, copied: Map<string, 
 }
 
 /** The section that tells a role how this app works. Test: test/team-files.test.ts */
-function appSection(role: string): string {
+function appSection(role: string, index: string): string {
   const asks = ROLES.filter((other) => mayCall(role, other));
   return [
     "## AI Desktop",
     "",
     "This section overrides anything above about how roles are started, loaded or reported to.",
     "",
-    `- You are \`${role}\`, running as your own program inside the AI Desktop app. Everything you need from your skills is in this text.`,
-    "- Do not load skills, start sub-agents for other roles, or run another AI's command line.",
+    `- You are \`${role}\`, running as your own program inside the AI Desktop app. Your role's own skills are all in this text.`,
+    "- Do not start sub-agents for other roles or run another AI's command line.",
+    `- Other installed skills are listed in ${index}. Read it only when your role needs something this text does not cover, then read just that skill's file.`,
     asks.length
       ? `- To ask another role, end your reply with one line per request: \`@role: request\`. You may ask: ${asks.join(", ")}.` +
         " The app runs them and calls you again with their answers."
@@ -92,7 +93,7 @@ export function buildSkills(sourceFolder: string, out: string): void {
         }
       }
     }
-    const text = [...files.map((file) => unlink(read(file), file, source, copied)), appSection(role)].join("\n\n");
+    const text = [...files.map((file) => unlink(read(file), file, source, copied)), appSection(role, join(out, "index.md"))].join("\n\n");
     const temporary = join(out, `${role}.md.tmp`);
     writeFileSync(temporary, `${text}\n`, { mode: 0o600 });
     renameSync(temporary, join(out, `${role}.md`));

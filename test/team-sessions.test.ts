@@ -456,3 +456,16 @@ describe("a topic that does not finish", () => {
     expect(readdirSync(join(h.sessionDir, "discussion"))).toEqual(["1-dev.md"]);
   });
 });
+
+describe("chat members through the team tools (Issue #7)", () => {
+  it("AC-01 adds the lead pm asks by team_ask", async () => {
+    const h = await harness(async (spec, tool) => {
+      if (spec.role === "pm" && spec.prompt.endsWith("plan it")) await tool("team_ask", { to: "design-lead", question: "q" });
+      return ok("ok", spec.role);
+    }, { pm: claude(), "design-lead": claude() });
+    h.engine.send("plan it");
+    await h.engine.settled();
+    await h.engine.topicsSettled();
+    expect(h.role("design-lead").member).toBe(true);
+  });
+});

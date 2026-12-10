@@ -137,6 +137,8 @@ After any compaction (timer, 80% rule or the `compact` button), the app reads th
 
 **Assumed, not measured:** the context window sizes (Claude 200k, 1M for `[1m]` models, Codex 272k) and Codex's context size, which is read from its growing input count.
 
+**Added by #7:** a lead that `pm` asks, by `@` or `team_ask`, joins the chat; a team discussion's runs have no team tools; an interrupted role starts a new session.
+
 **Not built:**
 
 - One AI per role: model lists and fallback to the next model still exist, so `plan.md`'s handoff after a limit still runs.

@@ -3,7 +3,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { commandFor, LIMIT, readEvent, type RunSpec, type Update } from "./adapters";
 
-export type StopWhy = "stop" | "switch" | "quit";
+export type StopWhy = "stop" | "switch" | "quit" | "interrupt";
 
 export interface RunResult {
   /** The final reply; present only when the turn ended well. */

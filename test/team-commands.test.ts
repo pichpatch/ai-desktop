@@ -147,3 +147,11 @@ describe("git and gh (AC-15)", () => {
     expect(f.calls).toContain("gh issue edit 3 --remove-label draft");
   });
 });
+
+describe("names the app uses itself (Issue #7)", () => {
+  it("refuses a command file called discuss or decide", () => {
+    for (const name of ["discuss", "decide"]) {
+      expect(() => parseCommand(file("  - role: dev\n    do: x", name))).toThrow("built into the app");
+    }
+  });
+});
