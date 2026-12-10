@@ -27,6 +27,8 @@ interface CliStatus {
   state: CliState;
   detail: string;
   usage: CliUsage;
+  /** The lowest remaining share of its windows, for the header; absent when unknown. */
+  left?: number;
 }
 
 interface DesktopApi {
@@ -44,14 +46,36 @@ interface DesktopApi {
   onExit(listener: (session: number, code: number) => void): void;
 }
 
-/** The CLIs a role can run on. `agy` is not driven yet (Issue #8). */
-type AgentCli = "claude" | "codex" | "opencode";
+/** The CLIs a role can run on. */
+type AgentCli = CliId;
 
 interface ModelChoice {
   cli: AgentCli;
   model: string;
   /** Empty means the CLI's own default. */
   effort: string;
+  /** The id of an API-key account; absent for your own sign-in. */
+  account?: string;
+}
+
+/** A named API key. The key itself never leaves the main process. */
+interface AccountView {
+  id: string;
+  name: string;
+  cli: AgentCli;
+  /** OpenCode only. */
+  provider?: string;
+}
+
+/** What the Settings screen shows. */
+interface SettingsView {
+  accounts: AccountView[];
+  roles: string[];
+  /** The models a new feature's roles get. */
+  models: Record<string, ModelChoice[]>;
+  skillsFolder: string;
+  /** Your enabled plugins that have skills; `shown` is whether the skill index lists it. */
+  plugins: { key: string; name: string; shown: boolean }[];
 }
 
 interface ModelView extends ModelChoice {
@@ -60,6 +84,9 @@ interface ModelView extends ModelChoice {
   /** Epoch milliseconds until which it is not used, with the reason. */
   until?: number;
   why?: string;
+  /** Why its account cannot be used. */
+  problem?: string;
+  accountName?: string;
 }
 
 /** One role's session: the dot colour, the countdown to its idle compaction and how full it is. */
@@ -180,6 +207,7 @@ interface TeamView {
   skillsError: string;
   /** Why the open session cannot be shown, or "". */
   sessionError: string;
+  accounts: AccountView[];
   /** What typing "/" lists; `refused` says why a file cannot be used. */
   commands: { name: string; about: string; refused?: string }[];
   open?: SessionView & { project: string; session: string };
@@ -205,5 +233,15 @@ interface TeamApi {
   removeCommand(name: string): Promise<string>;
   setModels(role: string, models: ModelChoice[]): Promise<void>;
   chooseSkillsFolder(): Promise<void>;
+  settings(): Promise<SettingsView>;
+  /** Returns why the account was not saved, else "". */
+  addAccount(name: string, cli: AgentCli, key: string, provider: string): Promise<string>;
+  removeAccount(id: string): Promise<void>;
+  setDefaultModels(role: string, models: ModelChoice[]): Promise<void>;
+  setPluginShown(key: string, shown: boolean): Promise<void>;
+  /** The models `agy models` lists for your plan; none when it cannot be asked. */
+  agyModels(): Promise<string[]>;
+  /** A role run ended, so the usage may have changed. */
+  onRunEnded(listener: () => void): void;
   onChanged(listener: () => void): void;
 }

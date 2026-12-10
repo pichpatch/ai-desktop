@@ -39,3 +39,32 @@ export function agentRequests(reply: string): { role: string; request: string }[
   }
   return requests.map((r) => ({ role: r.role, request: r.request.trim() })).filter((r) => r.request);
 }
+
+const TEAM = /^Team:\s*(\{.*\})\s*$/;
+
+/**
+ * The `Team:` lines a reply ends with, which is how an AI without the team tools uses them, and the
+ * reply without them. Read like `@` lines: only at the very end, never inside a code block.
+ * Test: test/team-agy.test.ts
+ */
+export function teamLines(reply: string): { calls: { tool: string; args: unknown }[]; text: string } {
+  const lines = reply.trimEnd().split("\n");
+  const keep = [...lines];
+  const calls: { tool: string; args: unknown }[] = [];
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trimEnd();
+    if (!line || ENDING.test(line)) continue;
+    const found = TEAM.exec(line);
+    // An odd number of fences before it means the line is inside a code block.
+    if (!found || lines.slice(0, i).filter((l) => /^\s*(```|~~~)/.test(l)).length % 2) break;
+    let args: any;
+    try {
+      args = JSON.parse(found[1]);
+    } catch {
+      // An unreadable line is still a request: it is refused, not shown as if it had run.
+    }
+    calls.unshift({ tool: typeof args?.tool === "string" ? args.tool : "", args });
+    keep.splice(i, 1);
+  }
+  return { calls, text: keep.join("\n").trim() };
+}

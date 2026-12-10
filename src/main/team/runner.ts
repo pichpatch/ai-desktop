@@ -48,9 +48,11 @@ export function stopAllRuns(): void {
 
 /**
  * Starts a role run. Side effects: starts the CLI with full permissions in `spec.cwd`, which
- * uses quota. `onUpdate` gets the progress as it arrives. Test: test/team-files.test.ts
+ * uses quota. `onUpdate` gets the progress as it arrives. `secret` is the API key the run was
+ * given: when the CLI repeats it, `[key]` replaces it before anything else gets the text. This is
+ * best effort; a reworded or split-up key is not caught. Test: test/team-files.test.ts
  */
-export function runCli(binary: string, spec: RunSpec, env: NodeJS.ProcessEnv, onUpdate: (update: Update) => void): Handle {
+export function runCli(binary: string, spec: RunSpec, env: NodeJS.ProcessEnv, onUpdate: (update: Update) => void, secret?: string): Handle {
   const { args, stdin } = commandFor(spec);
   const child = spawn(binary, args, { cwd: spec.cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
   const run: { child: ChildProcess; why?: StopWhy } = { child };
@@ -69,10 +71,22 @@ export function runCli(binary: string, spec: RunSpec, env: NodeJS.ProcessEnv, on
     let context: number | undefined;
     let compacted: { pre: number; post: number } | undefined;
 
+    const hide = (value: string) => (secret ? value.split(secret).join("[key]") : value);
+    // Text still arriving may end in the first half of the key.
+    const arriving = (value: string) => {
+      const clean = hide(value);
+      for (let n = Math.min((secret?.length ?? 0) - 1, clean.length); n >= 4; n--) {
+        if (clean.endsWith(secret!.slice(0, n))) return clean.slice(0, -n);
+      }
+      return clean;
+    };
+
     const take = (line: string) => {
       let updates: Update[];
       try {
-        updates = readEvent(spec.choice.cli, JSON.parse(line));
+        // Hidden as the line is read, before any text of it is cut or kept.
+        const event = JSON.parse(line, secret ? (_key, value) => (typeof value === "string" ? hide(value) : value) : undefined);
+        updates = readEvent(spec.choice.cli, event);
       } catch {
         return;
       }
@@ -87,7 +101,8 @@ export function runCli(binary: string, spec: RunSpec, env: NodeJS.ProcessEnv, on
         else if ("context" in update) context = update.context;
         else if ("compacted" in update) compacted = update.compacted;
         try {
-          onUpdate(update);
+          // agy sends its reply in small pieces, and a key can span two: pass on the whole so far.
+          onUpdate("text" in update && (secret || spec.choice.cli === "agy") ? { text: arriving(text), replace: true } : update);
         } catch {
           // Recording progress failed (a damaged file); it must not take the app down.
         }
@@ -103,14 +118,14 @@ export function runCli(binary: string, spec: RunSpec, env: NodeJS.ProcessEnv, on
       if (run.why) return resolve({ stopped: run.why });
       // OpenCode has no closing event: it ends well when it exits well.
       const clean = spec.choice.cli === "opencode" ? code === 0 && !failed && !limit : done !== undefined;
-      const reply = clean ? (done || text).trim() : "";
+      const reply = clean ? hide((done || text).trim()) : "";
       const session = sessionId ? { sessionId } : {};
       const extra = { ...(context === undefined ? {} : { context }) };
       // A compaction has no reply of its own: it worked when the CLI said it compacted.
       if (compacted && !limit) return resolve({ reply: reply || "", compacted, ...extra, ...session });
       if (reply) return resolve({ reply, ...extra, ...session });
       if (limit || LIMIT.test(errors)) return resolve({ limit: limit ?? {}, ...session });
-      resolve({ error: failed ?? `ended with code ${code} without a reply`, ...session });
+      resolve({ error: hide(failed ?? `ended with code ${code} without a reply`), ...session });
     };
 
     child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {

@@ -1,5 +1,6 @@
 // The 16 roles, who may ask whom, and each role's default model list. `pentest` is a command,
 // not a role.
+import { ACCOUNT_ID } from "./accounts";
 
 export const ROLES = [
   "pm",
@@ -57,29 +58,40 @@ export function defaultModels(role: string): ModelChoice[] {
  * arguments, so one may not start with "-". Test: test/team-engine.test.ts
  */
 export function validChoice(value: unknown): ModelChoice | undefined {
-  const { cli, model, effort } = (value ?? {}) as Partial<ModelChoice>;
-  if (cli !== "claude" && cli !== "codex" && cli !== "opencode") return undefined;
+  const { cli, model, effort, account } = (value ?? {}) as Partial<ModelChoice>;
+  if (cli !== "claude" && cli !== "codex" && cli !== "opencode" && cli !== "agy") return undefined;
   if (typeof model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/:-]{0,99}$/.test(model)) return undefined;
   if (typeof effort !== "string" || !/^[a-z]{0,10}$/.test(effort)) return undefined;
-  return { cli, model, effort };
+  if (account === undefined || account === null || account === "") return { cli, model, effort };
+  // A bad account id must not turn into your own sign-in: it stays, and matches no account.
+  return { cli, model, effort, account: typeof account === "string" && ACCOUNT_ID.test(account) ? account : "invalid" };
 }
 
 /** The name a model is remembered by. Test: test/team-engine.test.ts */
 export function choiceKey(choice: ModelChoice): string {
-  return `${choice.cli}:${choice.model}`;
+  return `${choice.cli}:${choice.model}${choice.account ? `@${choice.account}` : ""}`;
+}
+
+let accountName = (id: string): string => id;
+
+/** Where labels read account names from; the app sets it once. Test: test/team-accounts.test.ts */
+export function nameAccounts(lookup: (id: string) => string): void {
+  accountName = lookup;
 }
 
 /** The label shown in the chat. Test: test/team-engine.test.ts */
 export function choiceLabel(choice: ModelChoice): string {
-  return `${choice.cli} · ${choice.model}`;
+  return `${choice.cli} · ${choice.model}${choice.account ? ` · ${accountName(choice.account)}` : ""}`;
 }
 
 /**
  * The model's context window in tokens, for the percent the app shows. These are assumptions, not
- * read from the CLIs: Claude 200k (1M with a `[1m]` model name), Codex 272k, OpenCode 128k.
+ * read from the CLIs: Claude 200k (1M with a `[1m]` model name), Codex 272k, OpenCode 128k,
+ * agy 1M.
  * Test: test/team-sessions.test.ts
  */
 export function contextWindow(choice: ModelChoice): number {
   if (choice.cli === "claude") return /\[1m\]/.test(choice.model) ? 1_000_000 : 200_000;
+  if (choice.cli === "agy") return 1_000_000;
   return choice.cli === "codex" ? 272_000 : 128_000;
 }

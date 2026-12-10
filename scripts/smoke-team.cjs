@@ -1,6 +1,6 @@
 // Drives the built Team view with stand-in CLIs: no model, quota or real project is used.
 // Run: pnpm smoke:team [output folder]
-const { app, BrowserWindow, dialog } = require("electron");
+const { app, BrowserWindow, dialog, safeStorage } = require("electron");
 const { mkdirSync, mkdtempSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join, resolve } = require("node:path");
@@ -27,10 +27,24 @@ writeFileSync(
   "name: note\nabout: Write a note\nsteps:\n  - {role: po, do: write a note}\n  - ask: Keep it?\n    options: [{label: Keep, then: stop}]\n",
 );
 
-// Stand-ins replace the login check and the runs before the app starts.
+// Stand-ins replace the Keychain, the usage reading, the login check and the runs before the app starts.
+safeStorage.isEncryptionAvailable = () => true;
+safeStorage.encryptString = (text) => Buffer.from([...Buffer.from(text)].map((b) => b ^ 0x5a));
+let claudeLeft = 62;
+require("../dist/main/status.js").allStatuses = async () =>
+  [["claude", "Claude"], ["codex", "Codex"], ["opencode", "OpenCode"], ["agy", "Antigravity"]].map(([id, name]) => ({
+    id,
+    name,
+    state: "logged-in",
+    detail: "",
+    usage: { windows: id === "claude" ? [{ label: "5h", leftPercent: claudeLeft }] : [], note: "" },
+    ...(id === "claude" ? { left: claudeLeft } : {}),
+  }));
+require("../dist/main/team/app.js").TeamApp.prototype.agyModels = async () => ["gemini-4-hydrogen-low"];
 require("../dist/main/team/app.js").TeamApp.prototype.ready = async () => ({ ok: true, why: "" });
 const calls = [];
 require("../dist/main/team/app.js").TeamApp.prototype.run = function (spec, onUpdate) {
+  const app = this;
   // A command's calls answer at once and are not counted.
   if (spec.prompt.includes("Command /")) return { result: Promise.resolve({ reply: "Written." }), stop: () => {} };
   calls.push(`${spec.role}:${spec.choice.cli}`);
@@ -40,6 +54,7 @@ require("../dist/main/team/app.js").TeamApp.prototype.run = function (spec, onUp
   else if (spec.choice.cli === "claude") setTimeout(() => { onUpdate({ command: "pnpm test" }); end({ limit: {} }); }, 200);
   else if (calls.length < 5) setTimeout(() => end({ reply: "Button added.", sessionId: "b" }), 200);
   // Any later call stays running until it is stopped.
+  void result.then(() => app.ran());
   return { result, stop: (why) => end({ stopped: why }) };
 };
 dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [project] });
@@ -74,6 +89,10 @@ async function main() {
   await page("document.getElementById('project-form').requestSubmit()");
   await until("document.querySelectorAll('#roles li').length === 16", "16 roles");
 
+  const usage = "document.getElementById('usage')";
+  await until(`${usage}.innerText.includes('Claude 62%') && ${usage}.innerText.includes('agy ?')`, "the header shows what is left");
+  claudeLeft = 55;
+
   await send("add a button");
   await until(`${chat}.includes('Done: the button is there.')`, "pm, dev and pm again answer");
   const text = await page(chat);
@@ -82,6 +101,12 @@ async function main() {
   }
   if (await page("document.querySelector('#chat b') !== null")) failed.push("agent text stays text");
   await shot("team-chat.png");
+  await until(`${usage}.innerText.includes('Claude 55%')`, "the header is read again after a run");
+  window.webContents.focus();
+  await page("document.querySelector('#usage [data-ai=claude]').focus()");
+  await until("getComputedStyle(document.getElementById('usage-claude')).display === 'block' && document.getElementById('usage-claude').innerText.includes('5h: 55% left')", "focus opens the detail");
+  await shot("team-usage.png");
+  await page("document.activeElement.blur()");
 
   await send("@dev wait");
   await until("document.getElementById('bar').innerText.includes('is working')", "running bar");
@@ -158,6 +183,27 @@ async function main() {
   await until(`${listed}.includes('changed')`, "a default can be changed");
   await click("command-reset");
   await until(`!${listed}.includes('changed') && document.getElementById('command-text').value.includes('Several models')`, "and reset");
+
+  // Issue #8: an account, its use by a model, and the default models of new features.
+  const set = (id, value) => page(`{ const e = document.getElementById('${id}'); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); } true`);
+  const submit = (id) => page(`document.getElementById('${id}').requestSubmit()`);
+  await click("tab-settings");
+  await until("document.getElementById('accounts').innerText.includes('No accounts')", "no accounts says so");
+  await set("account-name", "work");
+  await set("account-cli", "agy");
+  await set("account-key", "sk-smoke-0123456789");
+  await submit("account-form");
+  await until("document.getElementById('accounts').innerText.includes('work') && document.getElementById('accounts').innerText.includes('untested')", "the account is listed");
+  if (await page("document.body.innerHTML.includes('sk-smoke') || document.getElementById('account-key').value !== ''")) failed.push("the key is gone from the window");
+  await set("defaults-cli", "agy");
+  await until("document.querySelector('#defaults-names option')?.value === 'gemini-4-hydrogen-low'", "agy models are suggested");
+  await set("defaults-name", "gemini-4-hydrogen-low");
+  await page("{ const a = document.getElementById('defaults-account'); a.value = a.options[1].value; } true");
+  await submit("defaults-form");
+  await until("document.getElementById('defaults').innerText.includes('gemini-4-hydrogen-low · work')", "a default model is added");
+  await shot("team-settings.png");
+  await click("tab-team");
+  await until("document.querySelector('#usage-agy').textContent.includes('API accounts: work')", "the header names the account");
 }
 
 main()

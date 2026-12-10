@@ -67,7 +67,7 @@ function json(file: string): any {
 }
 
 /** The skills of each enabled plugin installed for your user. Test: test/team-skill-index.test.ts */
-function plugins(home: string): { name: string; skills: Skill[] }[] {
+function plugins(home: string): { key: string; name: string; skills: Skill[] }[] {
   const root = join(home, ".claude", "plugins");
   if (!existsSync(root)) return [];
   const inside = realpathSync(root) + sep;
@@ -84,8 +84,15 @@ function plugins(home: string): { name: string; skills: Skill[] }[] {
       } catch {
         return [];
       }
-      return [{ name: key.split("@")[0], skills: skillsIn(join(install.installPath, "skills"), inside) }];
+      return [{ key, name: key.split("@")[0], skills: skillsIn(join(install.installPath, "skills"), inside) }];
     });
+}
+
+/** The enabled plugins that have skills, for the Settings screen. Test: test/team-skill-index.test.ts */
+export function listPlugins(home: string): { key: string; name: string }[] {
+  return plugins(home)
+    .filter((p) => p.skills.length)
+    .map(({ key, name }) => ({ key, name }));
 }
 
 /** One skill as one line: name and path first, so a cut shortens only the description. Test: test/team-skill-index.test.ts */
@@ -103,15 +110,16 @@ function writeChanged(file: string, text: string): void {
 }
 
 /**
- * Writes `{out}/index.md` and `{out}/index/{group}.md` from the skills under `home`. Side effects:
+ * Writes `{out}/index.md` and `{out}/index/{group}.md` from the skills under `home`, without the
+ * plugins in `hidden`. Side effects:
  * writes and removes files in `out`. Test: test/team-skill-index.test.ts
  */
-export function buildSkillIndex(home: string, out: string): void {
+export function buildSkillIndex(home: string, out: string, hidden: string[] = []): void {
   const folder = join(out, "index");
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const taken = new Set<string>();
   const lines: string[] = [];
-  for (const { name, skills } of [{ name: "personal", skills: skillsIn(join(home, ".claude", "skills")) }, ...plugins(home)]) {
+  for (const { name, skills } of [{ name: "personal", skills: skillsIn(join(home, ".claude", "skills")) }, ...plugins(home).filter((p) => !hidden.includes(p.key))]) {
     const base = slug(name);
     if (!base || !skills.length) continue;
     let group = base;

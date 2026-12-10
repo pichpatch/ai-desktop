@@ -71,7 +71,8 @@ export async function allStatuses(searchIn?: string, opencode?: () => Promise<Cl
       const binary = findBinary(cli.id, path);
       const verdict: Verdict = binary ? await ask(cli, binary, path) : { state: "not-installed", detail: "" };
       const usage = await usageOf(cli, binary, path, verdict, opencode);
-      return { id: cli.id, name: cli.name, state: verdict.state, detail: verdict.detail, usage };
+      const left = usage.windows.length ? Math.min(...usage.windows.map((w) => w.leftPercent)) : undefined;
+      return { id: cli.id, name: cli.name, state: verdict.state, detail: verdict.detail, usage, ...(left === undefined ? {} : { left }) };
     }),
   );
 }

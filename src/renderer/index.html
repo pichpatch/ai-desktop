@@ -15,8 +15,9 @@
       <button id="tab-team" type="button" class="tab" aria-pressed="true">Team</button>
       <button id="tab-commands" type="button" class="tab" aria-pressed="false">Commands</button>
       <button id="tab-clis" type="button" class="tab" aria-pressed="false">CLIs</button>
+      <button id="tab-settings" type="button" class="tab" aria-pressed="false">Settings</button>
       <span id="skills-error" role="alert"></span>
-      <button id="skills-folder" type="button">Skills folder…</button>
+      <div id="usage" aria-label="Usage left"></div>
     </nav>
     <div id="view-team" class="view">
       <aside>
@@ -54,6 +55,7 @@
               <option value="claude">claude</option>
               <option value="codex">codex</option>
               <option value="opencode">opencode</option>
+              <option value="agy">agy</option>
             </select>
             <input id="model-name" list="model-names" placeholder="model" aria-label="Model" required />
             <datalist id="model-names"></datalist>
@@ -65,6 +67,7 @@
               <option>xhigh</option>
               <option>max</option>
             </select>
+            <select id="model-account" aria-label="Account"></select>
             <button type="submit">Add</button>
           </form>
         </section>
@@ -84,6 +87,69 @@
           <button id="command-reset" type="button">Reset to default</button>
           <button id="command-delete" type="button">Delete</button>
         </div>
+      </main>
+    </div>
+    <div id="view-settings" class="view" hidden>
+      <main>
+        <section>
+          <h1>Accounts</h1>
+          <p class="small">A model on an account is paid per use. The key is encrypted by your Mac and never shown again.</p>
+          <ul id="accounts"></ul>
+          <form id="account-form" class="line">
+            <input id="account-name" placeholder="Name" aria-label="Account name" maxlength="60" required />
+            <select id="account-cli" aria-label="Account AI">
+              <option value="claude">claude</option>
+              <option value="codex">codex</option>
+              <option value="opencode">opencode (untested)</option>
+              <option value="agy">agy (untested)</option>
+            </select>
+            <select id="account-provider" aria-label="OpenCode provider" hidden>
+              <option>opencode</option>
+              <option>opencode-go</option>
+              <option>anthropic</option>
+              <option>openai</option>
+            </select>
+            <input id="account-key" type="password" placeholder="API key" aria-label="API key" autocomplete="off" maxlength="512" required />
+            <button type="submit">Add</button>
+          </form>
+          <p id="account-error" class="warning" role="alert"></p>
+        </section>
+        <section>
+          <h1>Default models</h1>
+          <p class="small">What the roles of a new feature start with. Features you already have keep theirs.</p>
+          <select id="defaults-role" aria-label="Role"></select>
+          <ol id="defaults"></ol>
+          <form id="defaults-form" class="line">
+            <select id="defaults-cli" aria-label="Default AI">
+              <option value="claude">claude</option>
+              <option value="codex">codex</option>
+              <option value="opencode">opencode</option>
+              <option value="agy">agy</option>
+            </select>
+            <input id="defaults-name" list="defaults-names" placeholder="model" aria-label="Default model" required />
+            <datalist id="defaults-names"></datalist>
+            <select id="defaults-effort" aria-label="Default effort">
+              <option value="">default effort</option>
+              <option>low</option>
+              <option selected>medium</option>
+              <option>high</option>
+              <option>xhigh</option>
+              <option>max</option>
+            </select>
+            <select id="defaults-account" aria-label="Default account"></select>
+            <button type="submit">Add</button>
+          </form>
+        </section>
+        <section>
+          <h1>Skills folder</h1>
+          <p id="settings-folder" class="label"></p>
+          <button id="settings-change" type="button">Change…</button>
+        </section>
+        <section>
+          <h1>Skill index</h1>
+          <p class="small">Plugins that roles can see in their list of other skills.</p>
+          <ul id="plugins"></ul>
+        </section>
       </main>
     </div>
     <div id="view-clis" class="view" hidden>
@@ -113,5 +179,6 @@
     <script src="renderer.js"></script>
     <script src="commands.js"></script>
     <script src="team.js"></script>
+    <script src="settings.js"></script>
   </body>
 </html>

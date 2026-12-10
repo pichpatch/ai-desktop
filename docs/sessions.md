@@ -105,7 +105,7 @@ After any compaction (timer, 80% rule or the `compact` button), the app reads th
 | plan.md | Now |
 | --- | --- |
 | Each role has an ordered model list and the app falls back to the next | One AI per role; no list, no fallback. |
-| A call resumes the role's CLI session and the process ends after each answer | One long-lived main session per role (forks per topic). Hosts: Claude Code and Codex only; OpenCode and `agy` are out. |
+| A call resumes the role's CLI session and the process ends after each answer | One long-lived main session per role (forks per topic). Hosts: Claude Code, Codex and `agy` (section 7); OpenCode is out. |
 | `@role: request` at the end of a reply | `team_ask`, relayed by the app, with forks. |
 | Handoff after a limit by switching model | Open: a role whose AI hits a limit turns gray and waits. Switching its AI is a `new` seeded from the app's progress record. (Decision wanted.) |
 | Reviewers never see the conversation | Independence rule removed; models are assigned by you. |
@@ -139,11 +139,17 @@ After any compaction (timer, 80% rule or the `compact` button), the app reads th
 
 **Added by #7:** a lead that `pm` asks, by `@` or `team_ask`, joins the chat; a team discussion's runs have no team tools; an interrupted role starts a new session.
 
+**Added by #8, `agy` as a host:**
+
+- It has no per-run MCP, so it uses the three team tools as the last lines of its reply (`Team: {"tool":"team_ask",...}`), outside any code block. The app runs them through the same checks, takes them out of the reply, and brings a refusal back as the role's next message (in a topic turn: shows it in the chat).
+- No fork and no `/compact` in print mode: as for Codex, a consultant starts a fresh conversation, and compaction has the role write its memory for a new one. Its context size is the last request's input and cache-read tokens; the window is assumed to be 1,000,000.
+- A consulted `agy` role runs with `--sandbox`, no auto-approval, and deny rules for that run only (`--settings`: writing files, commands, MCP tools, opening URLs). Without the rules it wrote a file and ran a command in real runs; with them a real run read a file while the write and the command were refused (2026-12-10). Other tools of agy are not covered.
+
 **Not built:**
 
 - One AI per role: model lists and fallback to the next model still exist, so `plan.md`'s handoff after a limit still runs.
 - `@role:` requests are still read (juniors and `pm` use them) beside the tools; commands still run through them.
-- OpenCode and `agy` are still in the code.
+- OpenCode is still in the code.
 - `compact` on a command's own checkout session; only a role's main session is watched.
 - Deleting a feature or project from the window, and deleting a fork's CLI transcript (the app forgets the fork; the CLI keeps its own file).
 - `compact all` for a whole project and for the whole app: only a feature's button exists.

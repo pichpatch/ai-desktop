@@ -141,6 +141,7 @@ function keyForm(): HTMLElement {
     why.textContent = await desktop.usageKey(input.value);
     if (why.textContent) return;
     input.value = "";
+    form.remove();
     await check();
   });
   return form;
@@ -151,6 +152,40 @@ async function forgetKey(): Promise<void> {
   if (!confirm("Forget the saved OpenCode usage key?")) return;
   await desktop.usageKey("");
   await check();
+}
+
+const AI_LABELS: Record<CliId, string> = { claude: "Claude", codex: "Codex", opencode: "OpenCode", agy: "agy" };
+
+/** Set by the Team view, so the header can name each AI's API accounts. */
+let headerAccounts: AccountView[] = [];
+
+/** The header: what is left of each AI, with the detail on hover and keyboard focus. A press reads it again. */
+function drawHeader(): void {
+  const box = byId("usage");
+  const focused = document.activeElement?.closest<HTMLElement>("#usage [data-ai]")?.dataset.ai;
+  box.replaceChildren(
+    ...statuses.map((cli) => {
+      const left = cli.left === undefined ? "?" : `${cli.left}%`;
+      const item = element("div", "usage-item");
+      const reread = button(`${AI_LABELS[cli.id]} ${left}`, () => void check());
+      reread.dataset.ai = cli.id;
+      reread.setAttribute("aria-describedby", `usage-${cli.id}`);
+      const panel = element("div", "usage-panel");
+      panel.id = `usage-${cli.id}`;
+      panel.setAttribute("role", "tooltip");
+      panel.append(element("div", "", cli.left === undefined ? `${AI_LABELS[cli.id]}: unknown` : `${AI_LABELS[cli.id]}: ${left} left`));
+      for (const w of cli.usage.windows) {
+        const resets = w.resetsAt ? new Date(w.resetsAt * 1000).toLocaleString() : w.resets;
+        panel.append(element("div", "small", `${w.label}: ${w.leftPercent}% left${resets ? `, resets ${resets}` : ""}`));
+      }
+      if (cli.usage.note) panel.append(element("div", "small", cli.usage.note));
+      const accounts = headerAccounts.filter((a) => a.cli === cli.id).map((a) => a.name);
+      if (accounts.length) panel.append(element("div", "small", `API accounts: ${accounts.join(", ")}`));
+      item.append(reread, panel);
+      return item;
+    }),
+  );
+  if (focused) box.querySelector<HTMLElement>(`[data-ai="${focused}"]`)?.focus();
 }
 
 /** Redraws the four CLI rows. */
@@ -185,18 +220,33 @@ function render(): void {
   );
 }
 
-/** Asks the main process for the login states and shows them, or says that it failed. */
+let checking = false;
+let checkAgain = false;
+
+/** Asks the main process for the login states and usage and shows them, one reading at a time. */
 async function check(): Promise<void> {
+  if (checking) {
+    checkAgain = true;
+    return;
+  }
+  checking = true;
   refresh.disabled = true;
   refresh.textContent = "Checking…";
   try {
     statuses = await desktop.status();
-    render();
+    drawHeader();
+    // A key you are typing must not be wiped by a reading that you did not ask for.
+    if (!list.querySelector("form.key")) render();
   } catch {
     list.replaceChildren(element("li", "", "Could not check the CLIs. Press Check again."));
   } finally {
     refresh.disabled = false;
     refresh.textContent = "Check again";
+    checking = false;
+    if (checkAgain) {
+      checkAgain = false;
+      void check();
+    }
   }
 }
 
