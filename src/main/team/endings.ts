@@ -9,7 +9,7 @@ export const PART_OWNER: Record<Part, string> = {
   "Business Requirement": "po",
   Design: "design-lead",
   Technical: "tech-lead",
-  Security: "cyber-security",
+  Security: "cybersecurity",
   "QA Preparation": "qa-lead",
 };
 

@@ -14,7 +14,7 @@ process.env.AI_DESKTOP_HOME = join(out, "app-home");
 // A minimal skills folder, so the run does not depend on yours.
 const { ROLES } = require("../dist/main/team/roles.js");
 for (const role of ROLES) {
-  const folder = join(skills, role === "cyber-security" ? "cybersecurity" : role);
+  const folder = join(skills, role);
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, "SKILL.md"), `# ${role}\n`);
 }

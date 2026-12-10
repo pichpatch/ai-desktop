@@ -6,7 +6,7 @@ import type { RunSpec } from "../src/main/team/adapters";
 import { type Behave, harness, press, say, type } from "./command-harness";
 
 const READY = { labels: ["ready to implement"] };
-const verdictRoles = ["code-reviewer", "issue-reviewer", "tech-lead", "qa-lead", "design-lead", "design-tester", "cyber-security"];
+const verdictRoles = ["code-reviewer", "issue-reviewer", "tech-lead", "qa-lead", "design-lead", "design-tester", "cybersecurity"];
 
 /** A team that builds, opens PR #11, answers `answers` to pm and accepts every review. */
 const team =
@@ -92,7 +92,7 @@ describe("/implement (AC-18, AC-19, AC-20)", () => {
   it("takes sensitive as yes from the Issue's security requirements", async () => {
     const h = harness(team(), { ...READY, body: "## Security\n\n- **SEC-1** only the owner.\n" });
     await type(h, "implement", "#7");
-    expect(h.roles()).toContain("cyber-security");
+    expect(h.roles()).toContain("cybersecurity");
     expect(h.calls.filter((c) => c.role === "pm" && c.prompt.includes("secrets"))).toEqual([]);
   });
 
@@ -199,7 +199,7 @@ describe("/review-pr (AC-21, AC-22)", () => {
   it("runs the three leads and security from the Issue and the PR, and never marks it ready", async () => {
     const h = harness(team({ sensitive: "yes" }), { pr: { branch: "topic" } });
     await type(h, "review-pr", "#11");
-    expect(h.roles()).toEqual(["tech-lead", "qa-lead", "design-lead", "pm", "cyber-security", "pm"]);
+    expect(h.roles()).toEqual(["tech-lead", "qa-lead", "design-lead", "pm", "cybersecurity", "pm"]);
     const lead = h.calls[0].prompt;
     expect(lead).toContain("ROLE FILE OF tech-lead");
     expect(lead).toContain("The Issue is #7");

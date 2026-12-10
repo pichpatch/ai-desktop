@@ -52,8 +52,7 @@ function fakeSkills(): string {
     writeFileSync(join(source, path), text);
   };
   for (const role of [...ROLES, "pentest"]) {
-    const folder = role === "cyber-security" ? "cybersecurity" : role;
-    write(`${folder}/SKILL.md`, `---\nname: ${folder}\n---\n\n# Skill of ${folder}\n\nLoad [contract](../shared/contract/SKILL.md).\n`);
+    write(`${role}/SKILL.md`, `---\nname: ${role}\n---\n\n# Skill of ${role}\n\nLoad [contract](../shared/contract/SKILL.md).\n`);
   }
   write("dev/SKILL.md", "# Dev\n\nLoad [contract](../shared/contract/SKILL.md). Ask [Junior](../junior-dev/SKILL.md) and " +
     "[security](../cybersecurity/SKILL.md). See [docs](https://example.test/x).\n");
@@ -84,7 +83,7 @@ describe("role files (AC-30)", () => {
     const dev = role("dev");
     expect(dev).toContain("SHARED RULES");
     expect(dev).toContain("`junior-dev`");
-    expect(dev).toContain("`cyber-security`");
+    expect(dev).toContain("`cybersecurity`");
     expect(dev).toContain("https://example.test/x");
     expect(dev).not.toMatch(/SKILL\.md|\]\(\.\./);
     expect(role("pm")).not.toContain("name: pm");

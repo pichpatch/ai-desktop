@@ -154,8 +154,8 @@ describe("accounts and settings in the app (Issue #8)", () => {
     writeFileSync(join(home, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ plugins: { "design@m": [{ scope: "user", installPath: install }] } }));
     const skills = join(root, "source");
     for (const role of ROLES) {
-      mkdirSync(join(skills, role === "cyber-security" ? "cybersecurity" : role), { recursive: true });
-      writeFileSync(join(skills, role === "cyber-security" ? "cybersecurity" : role, "SKILL.md"), `# ${role}\n`);
+      mkdirSync(join(skills, role), { recursive: true });
+      writeFileSync(join(skills, role, "SKILL.md"), `# ${role}\n`);
     }
     mkdirSync(join(root, "app"), { recursive: true });
     writeFileSync(join(root, "app", "settings.yaml"), stringify({ skillsFolder: skills }));
