@@ -13,12 +13,13 @@ Keep working when one AI hits its limit: another AI picks up the same task from 
 **Accounts**
 
 - Four CLIs: `claude`, `codex`, `opencode`, `agy`. The app never reads, copies or stores a subscription token.
-- One global subscription login per CLI, plus any number of named API-key accounts. All logged-in accounts appear in the model pickers. `agy` offers only the Gemini models your plan has.
+- One global subscription login per CLI, plus any number of named API-key accounts, added in Settings. A model uses your sign-in or one account of its AI (for OpenCode, of its provider); an account run is paid per use and needs no sign-in. The `agy` picker suggests what `agy models` lists. **No account has been tried with a real key.**
 - Not installed: a button to the official site, then sign in, check, ready. Login is checked at app start, before a run and after a failed run.
 
 **Screens**
 
-- Header: one icon per AI. Hover shows remaining usage and API accounts. `unknown` where it cannot be read (Claude until its first run). OpenCode Go is read from its [usage address](https://opencode.ai/docs/console/go/) with a key you give the app once, kept encrypted with the macOS Keychain; today it shows on the CLIs screen. Refreshed when a task finishes or a limit hits.
+- Header: one item per AI with the lowest remaining share of its windows, or `?`. Hover or keyboard focus shows each window, its reset time and the AI's API accounts. OpenCode Go is read from its [usage address](https://opencode.ai/docs/console/go/) with a key you give the app once, kept encrypted with the macOS Keychain. Read again when a run ends (a limit hit included) and on a press. The use of API accounts is not read.
+- Settings: accounts, the models a new feature's roles start with, the skills folder, and which plugins the skill index lists.
 - Left panel (show/hide): projects and sessions. A project has a name, a local directory (required, fixed) and an editable brief. git is not required; the app recommends a GitHub repository so changes can be tracked.
 - Right panel (show/hide): roles, with dots (green free, red working, gray needs fixing). Add from a searchable fixed list. Each role has an ordered list of models (AI, model, effort): drag or use the up and down keys to reorder; the first is the one used. A model on a pay-as-you-go account shows `[api]`. `pm` cannot be removed.
 - Center: main chat, a working log per role, and agent-to-agent logs. Compression was replaced by `compact` and `new` ([sessions.md](sessions.md)); log views and deleting are not built.
@@ -45,18 +46,18 @@ TypeScript only, with `node-pty` and `xterm.js` for the terminal pane. Tauri is 
 
 ## 4. Each CLI
 
-Flags come from `--help` and docs. One real run on 2026-12-08 (`pm` on OpenCode, `dev` on Claude, then Codex, with a faked limit) finished a task across the handoff, so the run flags and the main events work for those three. Resuming a Claude or Codex role session has not been tried in the app, and **no limit message has been seen**, so limit detection is best effort. `agy` runs are not built yet (#8).
+Flags come from `--help` and docs, and for `agy` from tiny real runs on 2026-12-10 (agy 1.5.27). One real run on 2026-12-08 (`pm` on OpenCode, `dev` on Claude, then Codex, with a faked limit) finished a task across the handoff, so the run flags and the main events work for those three. Resuming a Claude or Codex role session has not been tried in the app, and **no limit message has been seen**, so limit detection is best effort. An `agy` role call has run through the app's adapter; a resume, a compaction and a topic have run only against stand-ins.
 
 | CLI | Agent run (all permissions) | Login check | Sign in | Usage and limit |
 | --- | --- | --- | --- | --- |
 | claude | `-p --output-format stream-json --verbose --model --effort --disable-slash-commands --strict-mcp-config --add-dir --dangerously-skip-permissions` | `claude auth status` | `claude auth login` | Usage and reset time from the stream's `rate_limit_event`. Limit from the same event or the `rate_limit` error. |
 | codex | `exec --json -C -m --add-dir --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox` | `codex login status` | `codex login` | App server `account/rateLimits/read` |
 | opencode | `run --format json --dir -m --variant --auto` | `opencode auth list` | `opencode auth login` | Usage from `GET /inference/go/v1/usage` with your key. Limit from errors. |
-| agy | `-p --output-format stream-json --model --effort --add-dir --dangerously-skip-permissions` | Probably `agy usage --json`, else `unknown` | Interactive `agy` (unconfirmed) | `agy usage --json` |
+| agy | `-p --output-format stream-json --model --effort --disable-slash-commands --add-dir --dangerously-skip-permissions`, resume `--conversation` | `agy usage --json`; an unknown answer is tried | Interactive `agy` (unconfirmed) | `agy usage --json` |
 
 - **Finding the CLIs:** resolve each binary through an interactive login shell, then known folders. A plain login shell misses `claude` and `opencode` on this Mac. Only `PATH` is taken from the shell: config-folder or proxy variables set in shell files are not seen.
 - **Sign in:** in a terminal pane inside the app, so you can paste a code back. This pane is never recorded.
-- **Account per run:** subscription runs have API-key variables removed. API-key runs get the key from the macOS Keychain as an environment variable. Commands the agent runs can see it. Keys are never logged. How `codex` and `opencode` accept a key this way is untested.
+- **Account per run:** subscription runs have API-key variables removed. An account run gets one variable: `ANTHROPIC_API_KEY` (claude), `CODEX_API_KEY` (codex), `GEMINI_API_KEY` (agy), or for OpenCode its provider's (`OPENCODE_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`). Keys are stored encrypted by the macOS Keychain in `~/.ai-desktop/accounts/`, never sent to the window, and replaced by `[key]` if a CLI repeats one (best effort). Commands the agent runs can see it, and agents can edit the app's files, including which account a role uses. These variable names are from documentation and untested.
 
 ## 5. How work flows
 
@@ -94,7 +95,7 @@ Agents can open all of these files.
 
 A test run of Claude loaded your hooks, 5 MCP servers and 66 skills. Role runs load less, to make every call cheaper:
 
-- **MCP servers:** off for Claude (turning them on per role comes with settings, #8; Claude: `--strict-mcp-config`, plus `--mcp-config` for the allowed ones).
+- **MCP servers:** off for Claude (`--strict-mcp-config`; turning some on per role is not built). `agy` has no per-run switch, so your own agy MCP servers and allow rules apply to its runs.
 - **Global skills and slash commands:** off (Claude and `agy`: `--disable-slash-commands`). The role file replaces them and says so, because your global instructions point to dev-team skills. Other skills stay reachable through the skill index below.
 - **Global instructions (`CLAUDE.md`) and hooks:** kept, as guardrails for full-permission runs. Check later what each hook adds.
 - **Not used:** `--bare` and `--safe-mode`, which drop instructions and hooks; `--bare` also skips Keychain reads, which would likely break the subscription login.

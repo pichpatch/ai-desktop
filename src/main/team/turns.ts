@@ -5,7 +5,8 @@ import { existsSync } from "node:fs";
 import type { RunSpec, TeamTools, Update } from "./adapters";
 import type { TeamBridge } from "./bridge";
 import type { CompactResult } from "./compaction";
-import { buildPrompt } from "./prompt";
+import { teamLines } from "./mentions";
+import { buildPrompt, TEAM_LINES } from "./prompt";
 import { choiceKey, choiceLabel } from "./roles";
 import type { RunResult } from "./runner";
 import type { Outcome, Topic, Topics, TurnResult } from "./topics";
@@ -31,7 +32,9 @@ export interface TurnContext {
   session(role: string): SessionRecord | undefined;
   setSession(role: string, record: SessionRecord | undefined): void;
   chat(): ChatEntry[];
-  ready(cli: AgentCli): Promise<{ ok: boolean; why: string }>;
+  ready(cli: AgentCli, choice: ModelChoice): Promise<{ ok: boolean; why: string }>;
+  /** A line in the chat. */
+  notice(text: string): void;
   unavailable(choice: ModelChoice): { until: number; why: string } | undefined;
   markUnavailable(choice: ModelChoice, why: string, resetsAt?: number): void;
   run(spec: RunSpec, onUpdate: (update: Update) => void): import("./runner").Handle;
@@ -108,6 +111,24 @@ export class Turns {
     this.ctx.topics().ask(state.role, to, question, refs);
   }
 
+  /**
+   * Runs the `Team:` lines of a reply through the same checks as the team tools, and takes them out
+   * of it. `refused` is what the role must be told. Test: test/team-agy.test.ts
+   */
+  async lines(state: TurnState, reply: string): Promise<{ reply: string; refused: string[] }> {
+    const { calls, text } = teamLines(reply);
+    const refused: string[] = [];
+    for (const { tool, args } of calls) {
+      try {
+        if (!tool) throw new Error('write one JSON object with a "tool".');
+        await this.call(state, tool, args);
+      } catch (error) {
+        refused.push(`${tool || "Team line"}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return { reply: text || `(sent ${calls.map((c) => c.tool || "a Team line").join(", ")})`, refused };
+  }
+
   /** One team tool call. Throws a message the role reads as the tool's error. Test: test/team-sessions.test.ts */
   private async call(state: TurnState, tool: string, args: any): Promise<string> {
     const topics = this.ctx.topics();
@@ -164,7 +185,7 @@ export class Turns {
     if (!choice) return fail(`${job.role} has no model`);
     const mark = ctx.unavailable(choice);
     if (mark) return fail(`${choiceLabel(choice)} is not available: ${mark.why}`);
-    const ready = await ctx.ready(choice.cli);
+    const ready = await ctx.ready(choice.cli, choice);
     if (!ready.ok) return fail(`${choiceLabel(choice)} is ${ready.why}`);
     if (!existsSync(ctx.project.directory)) return fail(`the project folder ${ctx.project.directory} is not there`);
 
@@ -173,7 +194,9 @@ export class Turns {
     const sessionId = job.fork && !canFork ? undefined : job.sessionId;
     const fresh = sessionId === undefined;
     const tools = this.tools(job.role, job.kind, job.topic);
-    const prompt = typeof job.prompt === "string" ? job.prompt : job.prompt(fresh);
+    const written = choice.cli === "agy" && job.kind !== "compact";
+    const body = typeof job.prompt === "string" ? job.prompt : job.prompt(fresh);
+    const prompt = written ? `${body}\n\n${TEAM_LINES}` : body;
     let session = sessionId;
     let total: number | undefined;
     let last = 0;
@@ -201,6 +224,11 @@ export class Turns {
         return handle.result;
       })();
       const out: OnceOut = { ...result, state: tools.state, fresh, sessionId: result.sessionId ?? session };
+      if (written && out.reply) {
+        const read = await this.lines(tools.state, out.reply);
+        out.reply = read.reply;
+        for (const why of read.refused) ctx.notice(`${job.role}, ${why}`);
+      }
       if (total !== undefined) {
         out.total = total;
         // Codex's count grows by the whole context each turn, so the growth is the context's size.

@@ -79,6 +79,16 @@ export function commandFor(spec: RunSpec): { args: string[]; stdin: string } {
       : ["exec", ...options, "-C", spec.cwd, ...addDirs, "-"];
     return { args, stdin: spec.prompt };
   }
+  if (cli === "agy") {
+    // The prompt starts with words, never with "-".
+    const args = ["-p", spec.prompt, "--output-format", "stream-json", "--model", model, "--disable-slash-commands", ...addDirs];
+    if (effort) args.push("--effort", effort);
+    // A consultant gets no auto-approval and a restricted terminal. This does not make it
+    // read-only: in real runs it could still write a file and run a command (docs/sessions.md).
+    args.push(spec.readOnly ? "--sandbox" : "--dangerously-skip-permissions");
+    if (spec.sessionId) args.push("--conversation", spec.sessionId);
+    return { args, stdin: "" };
+  }
   const args = ["run", "--format", "json", "--dir", spec.cwd, "-m", model, "--auto"];
   if (effort) args.push("--variant", effort);
   if (spec.sessionId) args.push("--session", spec.sessionId);
@@ -196,10 +206,50 @@ function opencodeEvent(event: any): Update[] {
   return session;
 }
 
+/** agy 1.5.27's stream. Test: test/team-agy.test.ts */
+function agyEvent(event: any): Update[] {
+  if (event.event === "init") return typeof event.conversation_id === "string" ? [{ session: event.conversation_id }] : [];
+  if (event.event === "step_update") {
+    const step = event.step_update;
+    if (step?.step_type === "agent_response") {
+      const u = step.usage;
+      // What the last request read is the size of the context.
+      const context = spent([u?.input_tokens, u?.cache_read_tokens]).map((x) => ({ context: (x as { tokens: number }).tokens }));
+      return [...(typeof step.text_delta === "string" ? [{ text: step.text_delta }] : []), ...context];
+    }
+    // Recorded when it starts, as for Codex, so a cut-off run still names it.
+    if (step?.step_type !== "tool" || step.state !== "ACTIVE") return [];
+    const input = step.tool_info?.parameters;
+    const earlier: Update = { text: "", replace: true };
+    if (typeof input?.CommandLine === "string") return [earlier, { command: input.CommandLine }];
+    return step.tool_name === "write_file" && typeof input?.Path === "string" ? [earlier, { file: input.Path }] : [earlier];
+  }
+  if (event.event !== "result") return [];
+  const result = event.result;
+  const u = result?.usage;
+  // The counts are of the whole conversation so far.
+  const used = spent([u?.input_tokens, u?.cache_read_tokens, u?.output_tokens], true);
+  if (result?.status !== "SUCCESS") return [...used, failure(result?.error?.message ?? result?.error ?? result?.status)];
+  const reply = String(result.response ?? "");
+  // A refused tool can end the turn with nothing said; say which one instead of "no reply".
+  const denied = (Array.isArray(result.denied_actions) ? result.denied_actions : []).map((d: any) => String(d?.display_name ?? d?.action));
+  const why: Update[] = !reply.trim() && denied.length ? [{ failed: `agy was not allowed to: ${denied.join(", ")}`.slice(0, 500) }] : [];
+  return [...used, ...why, { done: reply }];
+}
+
+/** The model ids in the output of `agy models`. Test: test/team-agy.test.ts */
+export function parseAgyModels(output: string): string[] {
+  return output.split("\n").flatMap((line) => {
+    const found = /^([A-Za-z0-9][A-Za-z0-9._/:-]{0,99})(?:\t| {2,})\S/.exec(line);
+    return found ? [found[1]] : [];
+  });
+}
+
 /** What one JSON line of a run means; unknown lines mean nothing. Test: test/team-parse.test.ts */
 export function readEvent(cli: AgentCli, event: unknown): Update[] {
   if (!event || typeof event !== "object") return [];
   if (cli === "claude") return claudeEvent(event);
+  if (cli === "agy") return agyEvent(event);
   return cli === "codex" ? codexEvent(event) : opencodeEvent(event);
 }
 
@@ -208,6 +258,9 @@ export function readEvent(cli: AgentCli, event: unknown): Update[] {
  * lists "api" for its own subscription too, so each provider has its own rule. Test: test/team-parse.test.ts
  */
 export function isPayAsYouGo(choice: ModelChoice, verdict: Verdict | undefined): boolean {
+  if (choice.account) return true;
+  // agy signs in with a plan; a key reaches it only through an account.
+  if (choice.cli === "agy") return false;
   const detail = verdict?.detail ?? "";
   if (choice.cli === "claude") return detail !== "" && !detail.startsWith("claude.ai");
   if (choice.cli === "codex") return detail === "API key";

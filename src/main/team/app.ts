@@ -5,19 +5,33 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { findCli, type Verdict } from "../clis";
 import { childEnv, findBinary, searchPath } from "../env";
+import type { Vault } from "../opencode-usage";
 import { ask } from "../status";
-import { isPayAsYouGo, type RunSpec, type Update } from "./adapters";
+import { Accounts } from "./accounts";
+import { isPayAsYouGo, parseAgyModels, type RunSpec, type Update } from "./adapters";
 import { CommandRunner } from "./command-run";
 import { commandList, loadCommands, parseCommand, removeCommand, saveCommand } from "./commands";
 import { TeamBridge } from "./bridge";
 import { Availability, createLock, type Deps, Engine } from "./engine";
 import { hub, programRunner } from "./github";
+import { defaultModels, nameAccounts, ROLES } from "./roles";
 import { type Handle, runCli, stopAllRuns } from "./runner";
-import { buildSkillIndex } from "./skill-index";
+import { buildSkillIndex, listPlugins } from "./skill-index";
 import { buildSkills } from "./skills";
 import { Store } from "./store";
 
 const GIT_MAX = 20_000;
+
+// Without the Mac's encryption no key is saved.
+const NO_VAULT: Vault = {
+  isEncryptionAvailable: () => false,
+  encryptString: () => {
+    throw new Error("No encryption");
+  },
+  decryptString: () => {
+    throw new Error("No encryption");
+  },
+};
 
 /** One git answer, "" on any failure. Side effect: runs git. Checked by: pnpm smoke:team. */
 function git(directory: string, args: string[]): Promise<string> {
@@ -56,6 +70,8 @@ export class TeamApp {
   private picked = "";
   private path = "";
   private skillsError = "";
+  private readonly accounts: Accounts;
+  private agyList: string[] = [];
 
   /** Side effect: creates the app folder. Checked by: pnpm smoke:team. */
   constructor(
@@ -64,8 +80,13 @@ export class TeamApp {
     private readonly notify: (text: string, open: () => void) => void = () => {},
     /** Where your own skills and plugins are read from; tests use another folder. */
     private readonly userHome = homedir(),
+    vault: Vault = NO_VAULT,
+    /** A role run ended, so the usage may have changed. */
+    private readonly ran: () => void = () => {},
   ) {
     this.store = new Store(root);
+    this.accounts = new Accounts(this.store, vault);
+    nameAccounts((id) => this.accounts.name(id));
     this.skillsError = this.buildRoles();
     // Until it listens, runs simply have no team tools.
     void this.bridge.listen().catch(() => {});
@@ -84,30 +105,100 @@ export class TeamApp {
       return error instanceof Error ? error.message : String(error);
     }
     try {
-      buildSkillIndex(this.userHome, this.skillsDir);
+      buildSkillIndex(this.userHome, this.skillsDir, this.store.hiddenPlugins());
     } catch {
       // The index is a help only; roles work without it.
     }
     return "";
   }
 
-  /** Whether a CLI can run now. Side effect: runs its status command. Checked by: pnpm smoke:team. */
-  private async ready(cli: AgentCli): Promise<{ ok: boolean; why: string }> {
+  /**
+   * Whether a model can run now. With an account only the account and the installed CLI count; else
+   * the CLI's sign-in. Side effect: may run its status command. Test: test/team-app.test.ts
+   */
+  private async ready(cli: AgentCli, choice?: ModelChoice): Promise<{ ok: boolean; why: string }> {
     this.path = await searchPath();
     let binary = findBinary(cli, this.path);
     if (!binary) binary = findBinary(cli, (this.path = await searchPath(true)));
     if (!binary) return { ok: false, why: "not installed" };
+    if (choice?.account) {
+      const why = this.accounts.problem(choice);
+      return { ok: !why, why };
+    }
     const verdict = await ask(findCli(cli), binary, this.path);
     this.verdicts.set(cli, verdict);
     return verdict.state === "logged-out" ? { ok: false, why: "signed out" } : { ok: true, why: "" };
   }
 
-  /** Starts the real CLI for a role call. Side effect: uses quota. Checked by: pnpm smoke:team. */
+  /** Starts the real CLI for a role call. Side effect: uses quota, or an account's money. Test: test/team-app.test.ts */
   private run(spec: RunSpec, onUpdate: (update: Update) => void): Handle {
     const binary = findBinary(spec.choice.cli, this.path);
     if (!binary) return { result: Promise.resolve({ error: "not installed" }), stop: () => {} };
-    // Subscription runs get no API-key variables.
-    return runCli(binary, spec, childEnv(process.env, this.path), onUpdate);
+    // Subscription runs get no API-key variables; an account run gets its own one only.
+    const env = childEnv(process.env, this.path);
+    let key: string | undefined;
+    if (spec.choice.account) {
+      const opened = this.accounts.open(spec.choice);
+      if ("why" in opened) return { result: Promise.resolve({ error: opened.why }), stop: () => {} };
+      env[opened.variable] = key = opened.key;
+    }
+    const handle = runCli(binary, spec, env, onUpdate, key);
+    void handle.result.then(() => this.ran());
+    return handle;
+  }
+
+  /** The models of your agy plan. Side effect: runs `agy models`, which asks Google. Checked by: pnpm smoke:team. */
+  async agyModels(): Promise<string[]> {
+    if (this.agyList.length) return this.agyList;
+    this.path = await searchPath();
+    const binary = findBinary("agy", this.path);
+    if (!binary) return [];
+    const output = await new Promise<string>((resolve) => {
+      const env = childEnv(process.env, this.path);
+      const child = execFile(binary, ["models"], { cwd: this.userHome, env, timeout: 30_000, encoding: "utf8" }, (_error, stdout) => resolve(stdout));
+      child.stdin?.end();
+    });
+    return (this.agyList = parseAgyModels(output));
+  }
+
+  /** What the Settings screen shows. Test: test/team-app.test.ts */
+  settings(): SettingsView {
+    const saved = this.store.defaultModels();
+    const hidden = this.store.hiddenPlugins();
+    return {
+      accounts: this.accounts.list(),
+      roles: [...ROLES],
+      models: Object.fromEntries(ROLES.map((role) => [role, saved[role] ?? defaultModels(role)])),
+      skillsFolder: this.store.skillsFolder(),
+      plugins: listPlugins(this.userHome).map((p) => ({ ...p, shown: !hidden.includes(p.key) })),
+    };
+  }
+
+  /** Side effect: stores the encrypted key. Test: test/team-app.test.ts */
+  addAccount(name: unknown, cli: unknown, key: unknown, provider: unknown): string {
+    const why = this.accounts.add(name, cli, key, provider);
+    if (!why) this.changed();
+    return why;
+  }
+
+  /** Side effect: deletes the key. Test: test/team-app.test.ts */
+  removeAccount(id: unknown): void {
+    this.accounts.remove(id);
+    this.changed();
+  }
+
+  /** Side effect: writes settings.yaml; features that exist are not touched. Test: test/team-app.test.ts */
+  setDefaultModels(role: unknown, models: unknown): void {
+    this.store.setDefaultModels(String(role), models);
+    this.changed();
+  }
+
+  /** Side effects: writes settings.yaml and the skill index. Test: test/team-app.test.ts */
+  setPluginShown(key: unknown, shown: unknown): void {
+    if (typeof key !== "string" || !listPlugins(this.userHome).some((p) => p.key === key)) return;
+    this.store.setPluginShown(key, shown === true);
+    this.skillsError = this.buildRoles();
+    this.changed();
   }
 
   /** The session's engine, made on first use. Side effect: writes its config. Checked by: pnpm smoke:team. */
@@ -128,7 +219,8 @@ export class TeamApp {
           return this.store.readText(join(this.skillsDir, `${role}.md`));
         },
       },
-      ready: (cli) => this.ready(cli),
+      ready: (cli, choice) => this.ready(cli, choice),
+      account: (choice) => (choice.account ? { name: this.accounts.name(choice.account), problem: this.accounts.problem(choice) } : undefined),
       api: (choice) => isPayAsYouGo(choice, this.verdicts.get(choice.cli)),
       run: (spec, onUpdate) => this.run(spec, onUpdate),
       gitState,
@@ -210,7 +302,7 @@ export class TeamApp {
 
   /** Reads the login states once, so `[api]` labels are right before a run. Side effect: runs status commands. Checked by: pnpm smoke:team. */
   async checkAccounts(): Promise<void> {
-    await Promise.all((["claude", "codex", "opencode"] as const).map((cli) => this.ready(cli)));
+    await Promise.all((["claude", "codex", "opencode", "agy"] as const).map((cli) => this.ready(cli)));
     this.changed();
   }
 
@@ -229,7 +321,8 @@ export class TeamApp {
     const commands: TeamView["commands"] = [...loaded.commands.values()].map(({ name, about }) => ({ name, about }));
     commands.push({ name: "discuss", about: "Each member gives a view, then pm sums up" });
     for (const [name, refused] of loaded.refused) commands.push({ name, about: "", refused });
-    return { projects: this.store.projects(), skillsFolder: this.store.skillsFolder(), skillsError, sessionError, commands, open };
+    const accounts = this.accounts.list();
+    return { projects: this.store.projects(), skillsFolder: this.store.skillsFolder(), skillsError, sessionError, accounts, commands, open };
   }
 
   /** The folder chosen in the dialog; only this one can become a project. Checked by: pnpm smoke:team. */
@@ -248,7 +341,11 @@ export class TeamApp {
 
   /** A new session, opened. Side effect: writes files. Checked by: pnpm smoke:team. */
   createSession(project: unknown): void {
-    this.openSession(project, this.store.createSession(String(project)));
+    const session = this.store.createSession(String(project));
+    // The feature starts with the models you chose in Settings, and keeps them.
+    const roles = this.store.defaultModels();
+    if (Object.keys(roles).length) this.store.write(join(this.store.sessionDir(String(project), session), "config.yaml"), { roles });
+    this.openSession(project, session);
   }
 
   /** Shows a session. Checked by: pnpm smoke:team. */

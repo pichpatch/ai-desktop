@@ -4,12 +4,13 @@ A macOS app that drives the official `claude`, `codex`, `opencode` and `agy` CLI
 
 ## What exists today
 
-- **Team:** projects and sessions, a chat where a message with no `@` goes to `pm`, `@role` messages, agents asking each other, and automatic fallback to a role's next model. Runs use `claude`, `codex` or `opencode` with all permissions, one agent at a time per project folder.
+- **Team:** projects and sessions, a chat where a message with no `@` goes to `pm`, `@role` messages, agents asking each other, and automatic fallback to a role's next model. Runs use `claude`, `codex`, `opencode` or `agy` with all permissions, one agent at a time per project folder.
 - **Pushing:** your own CLI permission rules still apply to the agents. With a Claude Code rule such as `ask: git push` there is no one to ask, so a Claude role cannot push; `/implement` then waits for you to push the branch.
 - **Commands:** `/issue`, `/review-issue`, `/implement`, `/review-pr`, `/brainstorm` and `/pentest`, with a step bar, review by every `issue-reviewer` model, and your own command files in `~/.ai-desktop/commands/`. `/implement` builds on its own branch in a separate checkout, opens a draft PR and marks it ready after the reviews; it never merges. `/pentest` starts at once only on this machine's own names; for any other target you type a yes naming it. The **Commands** screen edits, copies, adds, resets and deletes command files. The GitHub commands need a git project with a GitHub remote and a signed-in `gh`.
 - **CLIs:** login status, remaining usage and one terminal, to sign in or use a CLI by hand. For OpenCode Go's 5 hour, weekly and monthly usage, press **Add usage key** and enter your key: it is kept encrypted with your macOS Keychain, sent only to OpenCode's usage address, and removed with **Forget key**. Agents run with all permissions, so treat that encryption as protection from casual reading, not from an agent.
+- **Settings:** named API keys (kept encrypted by your macOS Keychain; a model on one is paid per use and shows `[api]`; none has been tried with a real key), the models new features start with, the skills folder, and which plugins the skill index lists. The header shows what is left of each AI.
 
-The app keeps its files in `~/.ai-desktop/`. Role files are built from your dev-team skills folder (`~/Documents/code/dev-team/skills` unless you choose another with **Skills folder…**).
+The app keeps its files in `~/.ai-desktop/`. Role files are built from your dev-team skills folder (`~/Documents/code/dev-team/skills` unless you choose another in Settings).
 
 ## Run
 

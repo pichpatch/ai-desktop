@@ -469,3 +469,78 @@ describe("chat members through the team tools (Issue #7)", () => {
     expect(h.role("design-lead").member).toBe(true);
   });
 });
+
+describe("agy asks in its reply (Issue #8)", () => {
+  const agy = (): ModelChoice[] => [{ cli: "agy", model: "gemini-4-hydrogen-low", effort: "" }];
+  const team = (value: object) => `Team: ${JSON.stringify(value)}`;
+  const closing = "This topic is finished";
+
+  it("AC-02 opens a topic, calls it done and writes the outcome, as lines", async () => {
+    const h = await harness(async (spec) => {
+      if (spec.role === "design-lead" && spec.prompt.includes(closing)) {
+        return ok(`Recorded.\n${team({ tool: "team_outcome", topic: 1, status: "decided", decision: "Primary", reason: "fits" })}`, "dl-2");
+      }
+      if (spec.role === "design-lead") return ok("Use Primary.", "dl-1");
+      if (spec.prompt.includes("Outcome of topic")) return ok("Building it.", "dev-1");
+      if (spec.prompt.includes("Topic 1")) return ok(`Thanks.\n${team({ tool: "team_done", topic: 1 })}`, "dev-1");
+      return ok(`Waiting.\n${team({ tool: "team_ask", to: "design-lead", question: "Which button?" })}`, "dev-1");
+    }, { dev: agy(), "design-lead": agy() });
+    h.engine.send("@dev build the button");
+    await h.engine.settled();
+    await h.engine.topicsSettled();
+    expect(h.engine.view().topics).toEqual([expect.objectContaining({ from: "dev", to: "design-lead", status: "decided" })]);
+    expect(h.calls[0].team).toBeUndefined();
+    expect(h.calls[0].prompt).toContain("You have no team_ask");
+    // The consultant runs without auto-approval, and no line is left in what is shown or relayed.
+    expect(h.calls.find((c) => c.role === "design-lead")!.readOnly).toBe(true);
+    expect(h.engine.view().chat.some((e) => e.text.includes("Team: {"))).toBe(false);
+    expect(readFileSync(join(h.sessionDir, "discussion", "1-dev.md"), "utf8")).not.toContain("Team: {");
+  });
+
+  it("AC-02 runs nothing quoted in a code block, and brings a refusal back to the role", async () => {
+    const quoted = "```\n" + team({ tool: "team_ask", to: "qa", question: "q" }) + "\n```";
+    const h = await harness(async (spec, _tool, nth) => {
+      if (nth === 1) return ok(quoted, "dev-1");
+      if (nth === 2) return ok(`Asking.\n${team({ tool: "team_ask", to: "devops", question: "deploy?" })}`, "dev-1");
+      return ok("All right.", "dev-1");
+    }, { dev: agy() });
+    h.engine.send("@dev how do you ask?");
+    await h.engine.settled();
+    h.engine.send("@dev now ask devops");
+    await h.engine.settled();
+    expect(h.engine.view().topics).toEqual([]);
+    expect(h.roles()).toEqual(["dev", "dev", "dev"]);
+    expect(h.calls[2].prompt).toContain("## Your task now, from the app");
+    expect(h.calls[2].prompt).toContain("team_ask: Only the owner calls devops.");
+    expect(h.notices().join("\n")).toContain("dev, team_ask: Only the owner calls devops.");
+  });
+
+  it("AC-02 asks you when the consultant writes no outcome", async () => {
+    const h = await harness(async (spec) => {
+      if (spec.role === "design-lead") return ok("Use Primary.", "dl-1");
+      if (spec.prompt.includes("Topic 1")) return ok(`Thanks.\n${team({ tool: "team_done", topic: 1 })}`, "dev-1");
+      return ok(team({ tool: "team_ask", to: "design-lead", question: "Which?" }), "dev-1");
+    }, { dev: agy(), "design-lead": agy() });
+    h.engine.send("@dev build it");
+    await h.engine.settled();
+    await h.engine.topicsSettled();
+    expect(h.engine.view().topics[0].status).toBe("needs-user");
+  });
+
+  it("AC-03 compacts into a new conversation seeded with its own summary", async () => {
+    const h = await harness(async (spec) => {
+      if (spec.prompt.startsWith("Write your memory")) return ok("MEMORY OF DEV", "old");
+      if (spec.prompt.includes("Your memory from before")) return ok("ok", "new");
+      return ok("done", "old");
+    }, { dev: agy() });
+    h.engine.send("@dev do it");
+    await h.engine.settled();
+    expect(await h.engine.compact("dev")).toBe("done");
+    expect(h.calls[1]).toMatchObject({ sessionId: "old" });
+    expect(h.calls[2].sessionId).toBeUndefined();
+    expect(h.calls[2].prompt).toContain("MEMORY OF DEV");
+    h.engine.send("@dev next");
+    await h.engine.settled();
+    expect(h.calls[3].sessionId).toBe("new");
+  });
+});

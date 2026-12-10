@@ -4,9 +4,10 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
+import { isRole, ROLES, validChoice } from "./roles";
 
 // Names the app uses itself beside the project folders.
-const RESERVED = ["skills", "commands"];
+const RESERVED = ["skills", "commands", "accounts"];
 const SESSION = /^session-\d+$/;
 
 /** A folder name from any text: small latin letters, digits and dashes. Test: test/team-files.test.ts */
@@ -58,6 +59,47 @@ export class Store {
   setSkillsFolder(skillsFolder: string): void {
     const file = join(this.root, "settings.yaml");
     this.write(file, { ...this.read<object>(file, {}), skillsFolder });
+  }
+
+  /** A value of settings.yaml. */
+  private setting(name: string): any {
+    return this.read<Record<string, unknown>>(join(this.root, "settings.yaml"), {})[name];
+  }
+
+  /** Side effect: writes settings.yaml, keeping its other values. */
+  private setSetting(name: string, value: unknown): void {
+    const file = join(this.root, "settings.yaml");
+    this.write(file, { ...this.read<object>(file, {}), [name]: value });
+  }
+
+  /** The models you chose for new features, by role; checked as config.yaml is. Test: test/team-accounts.test.ts */
+  defaultModels(): Record<string, ModelChoice[]> {
+    const saved = this.setting("models") ?? {};
+    return Object.fromEntries(
+      ROLES.flatMap((role) => {
+        const models = (Array.isArray(saved[role]) ? saved[role] : []).map(validChoice).filter((c: unknown) => c !== undefined) as ModelChoice[];
+        return models.length ? [[role, models]] : [];
+      }),
+    );
+  }
+
+  /** Saves a role's models for new features. Side effect: writes settings.yaml. Test: test/team-accounts.test.ts */
+  setDefaultModels(role: string, models: unknown): void {
+    const valid = Array.isArray(models) ? models.map(validChoice).filter((c) => c !== undefined) : [];
+    if (!isRole(role) || !valid.length) throw new Error("A role needs at least one model");
+    this.setSetting("models", { ...this.defaultModels(), [role]: valid });
+  }
+
+  /** The plugins left out of the skill index. Test: test/team-accounts.test.ts */
+  hiddenPlugins(): string[] {
+    const saved = this.setting("hiddenPlugins");
+    return (Array.isArray(saved) ? saved : []).filter((v) => typeof v === "string");
+  }
+
+  /** Side effect: writes settings.yaml. Test: test/team-accounts.test.ts */
+  setPluginShown(key: string, shown: boolean): void {
+    const others = this.hiddenPlugins().filter((k) => k !== key);
+    this.setSetting("hiddenPlugins", shown ? others : [...others, key]);
   }
 
   /** Makes a project folder and returns its name. Side effect: writes project.yaml. Test: test/team-files.test.ts */

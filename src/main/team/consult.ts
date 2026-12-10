@@ -40,7 +40,7 @@ export async function consult(
   const tokens: Tokens = {};
   const mark = deps.availability.get(key);
   if (mark) return { unavailable: mark.why, tokens };
-  const ready = await deps.ready(choice.cli);
+  const ready = await deps.ready(choice.cli, choice);
   if (!ready.ok) return { unavailable: ready.why, tokens };
   let session = question.sessionId;
   let error = "";

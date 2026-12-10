@@ -31,6 +31,12 @@ describe("status runner", () => {
     expect(await row(false)).toEqual({ windows: [], note: "" });
   });
 
+  it("IT-8.6 gives the header the lowest remaining share of each AI, or none", async () => {
+    const windows = [{ label: "5h", leftPercent: 62 }, { label: "weekly", leftPercent: 40 }];
+    const rows = await allStatuses("/nowhere", async () => ({ windows, note: "", key: true }));
+    expect(rows.map((r) => r.left)).toEqual([undefined, undefined, 40, undefined]);
+  });
+
   it("reads stdout even when a warning with braces is on stderr", async () => {
     const binary = standIn("claude", `echo '{"loggedIn":true}'; echo 'warning {x}' >&2`);
     expect((await ask(findCli("claude"), binary, "/bin")).state).toBe("logged-in");

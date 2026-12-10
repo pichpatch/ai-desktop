@@ -7,7 +7,7 @@ import type { TeamBridge } from "./bridge";
 import { Compactor, type Reading } from "./compaction";
 import { type Clock, realClock } from "./idle";
 import { agentRequests, ownerTargets } from "./mentions";
-import { buildPrompt, type Progress } from "./prompt";
+import { buildPrompt, type Progress, TEAM_LINES } from "./prompt";
 import { choiceKey, choiceLabel, contextWindow, defaultModels, isRole, mayCall, MEMBERS, REVIEWERS, ROLES, validChoice } from "./roles";
 import type { Handle, RunResult } from "./runner";
 import type { Store } from "./store";
@@ -62,8 +62,10 @@ export interface Deps {
   sessionDir: string;
   project: { name: string; brief: string; directory: string };
   skills: { dir: string; roleFile(role: string): string };
-  /** Whether a CLI is installed and signed in. */
-  ready(cli: AgentCli): Promise<{ ok: boolean; why: string }>;
+  /** Whether a model can run: its CLI is installed, and signed in or given a usable account. */
+  ready(cli: AgentCli, choice: ModelChoice): Promise<{ ok: boolean; why: string }>;
+  /** The name of a model's account, and why it cannot be used. */
+  account?(choice: ModelChoice): { name: string; problem: string } | undefined;
   api(choice: ModelChoice): boolean;
   run(spec: RunSpec, onUpdate: (update: Update) => void): Handle;
   gitState(directory: string): Promise<string>;
@@ -146,7 +148,12 @@ interface Config {
 }
 
 /** `seen` is how much of the chat the run was given. */
-type Outcome = { reply: string; choice: ModelChoice; sessionId?: string; seen: number; total?: number } | "no-model" | "stopped" | "interrupted" | "quit";
+type Outcome =
+  | { reply: string; choice: ModelChoice; sessionId?: string; seen: number; total?: number; refused?: string[] }
+  | "no-model"
+  | "stopped"
+  | "interrupted"
+  | "quit";
 
 export class Engine {
   private queue: Queue;
@@ -176,7 +183,8 @@ export class Engine {
       session: (role) => this.config().sessions[sessionName(role, undefined)],
       setSession: (role, record) => this.setSession(role, undefined, record),
       chat: () => this.chat(),
-      ready: (cli) => deps.ready(cli),
+      ready: (cli, choice) => deps.ready(cli, choice),
+      notice: (text) => this.notice(text),
       unavailable: (choice) => deps.availability.get(choiceKey(choice)),
       markUnavailable: (choice, why, resetsAt) => {
         const now = deps.availability.now();
@@ -239,7 +247,7 @@ export class Engine {
   /** The saved queue, without entries that are not well formed: agents can edit the file. Test: test/team-engine.test.ts */
   private loadQueue(): Queue {
     const saved = this.deps.store.read<Partial<Queue>>(this.file("queue.yaml"), {});
-    const known = (name: string) => name === "you" || name === "command" || isRole(name);
+    const known = (name: string) => name === "you" || name === "command" || name === "app" || isRole(name);
     const jobs = (Array.isArray(saved.jobs) ? saved.jobs : []).filter(
       (j) =>
         [j?.id, j?.msg, j?.level].every(Number.isInteger) &&
@@ -686,12 +694,17 @@ export class Engine {
       problem: `${job?.role} could not run: ${job?.why}`,
     };
     const roles: RoleView[] = ROLES.map((name) => {
-      const models: ModelView[] = config.roles[name].map((choice) => ({
-        ...choice,
-        api: this.deps.api(choice),
-        ...this.deps.availability.get(choiceKey(choice)),
-      }));
-      const stuck = models.every((m) => m.until) || (job?.role === name && job.blocked === "no-model");
+      const models: ModelView[] = config.roles[name].map((choice) => {
+        const account = this.deps.account?.(choice);
+        return {
+          ...choice,
+          api: this.deps.api(choice),
+          ...this.deps.availability.get(choiceKey(choice)),
+          ...(account ? { accountName: account.name } : {}),
+          ...(account?.problem ? { problem: account.problem } : {}),
+        };
+      });
+      const stuck = models.every((m) => m.until || m.problem) || (job?.role === name && job.blocked === "no-model");
       const reading: Reading | undefined = this.compactor.reading(name);
       const session = reading && { state: reading.state, deadlineAt: reading.deadlineAt, percent: reading.percent, forked: reading.forked, alert: reading.alert };
       const member = name === "pm" || config.members.includes(name);
@@ -818,7 +831,7 @@ export class Engine {
   }
 
   /** Records a reply and queues what it asks for. Side effects: writes the chat, queue and logs. Test: test/team-engine.test.ts */
-  private finish(job: Job, { reply, choice, sessionId, seen, total }: Exclude<Outcome, string>): void {
+  private finish(job: Job, { reply, choice, sessionId, seen, total, refused }: Exclude<Outcome, string>): void {
     const { role } = job;
     this.queue.counts[job.msg] = (this.queue.counts[job.msg] ?? 0) + 1;
     this.append({ from: role, text: reply, kind: "message", model: choiceLabel(choice), api: this.deps.api(choice) });
@@ -859,6 +872,12 @@ export class Engine {
       const report = { id: this.queue.next++, msg: job.msg, role, from, request: REPORT, level: job.level, report: true, asked };
       next.push({ ...report, command: job.command, cwd: job.cwd });
     }
+    if (refused?.length) {
+      // A tool would answer at once; a written request is answered with the role's next call.
+      const request = `The app did not do what your reply asked with a Team line:\n- ${refused.join("\n- ")}`;
+      refused.forEach((why) => this.notice(`${role}, ${why}`));
+      next.unshift({ id: this.queue.next++, msg: job.msg, role, from: "app", request, level: job.level, report: true, asked, command: job.command, cwd: job.cwd });
+    }
     this.queue.jobs.splice(this.queue.jobs.indexOf(job), 1, ...next);
     if (!this.queue.jobs.some((j) => j.msg === job.msg)) delete this.queue.counts[job.msg];
     this.save();
@@ -886,7 +905,7 @@ export class Engine {
       const choice = models.find((c) => !tried.has(choiceKey(c)) && !deps.availability.get(choiceKey(c)));
       if (!choice) return "no-model";
       const key = choiceKey(choice);
-      const ready = await deps.ready(choice.cli);
+      const ready = await deps.ready(choice.cli, choice);
       if (cancelled()) return cancelled()!;
       if (!ready.ok) {
         tried.add(key);
@@ -948,10 +967,13 @@ export class Engine {
         this.compactor.begin(role);
       }
       const tools = job.discussion ? undefined : this.turns.tools(role, "main");
+      // agy cannot be given the tools for one run, so it writes them as lines of its reply.
+      const written = choice.cli === "agy" && tools !== undefined;
+      let refused: string[] = [];
       let ran: RunResult | undefined;
       try {
         const handle = deps.run(
-          { role, choice, prompt, sessionId: resume?.id, cwd, extraDirs: [deps.sessionDir, deps.skills.dir], team: tools?.team },
+          { role, choice, prompt: written ? `${prompt}\n\n${TEAM_LINES}` : prompt, sessionId: resume?.id, cwd, extraDirs: [deps.sessionDir, deps.skills.dir], team: written ? undefined : tools?.team },
           (update) => {
             if ("session" in update) session = update.session;
             if ("tokens" in update) Object.assign(tokens, { count: (update.total ? 0 : tokens.count ?? 0) + update.tokens, total: update.total });
@@ -962,6 +984,11 @@ export class Engine {
         active.handle = handle;
         deps.changed();
         ran = await handle.result;
+        if (written && ran.reply) {
+          const read = await this.turns.lines(tools!.state, ran.reply);
+          ran = { ...ran, reply: read.reply };
+          refused = read.refused;
+        }
       } finally {
         // A question asked in a run that failed is not asked.
         if (tools && !ran?.reply) tools.state.asked = undefined;
@@ -977,7 +1004,7 @@ export class Engine {
       progress.response = result.reply ?? "";
       deps.store.write(file, progress);
       if (result.reply) {
-        return { reply: result.reply, choice, sessionId: result.sessionId ?? resume?.id, seen: chat.length, total: tokens.total ? tokens.count : undefined };
+        return { reply: result.reply, choice, sessionId: result.sessionId ?? resume?.id, seen: chat.length, total: tokens.total ? tokens.count : undefined, refused };
       }
       if (result.stopped === "quit") return "quit";
       if (result.stopped === "stop") return "stopped";

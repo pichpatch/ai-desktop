@@ -8,6 +8,8 @@ const MODEL_NAMES: Record<AgentCli, string[]> = {
   claude: ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
   codex: ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"],
   opencode: ["opencode-go/deepseek-v4.1-flash"],
+  // Asked from `agy models` when you first choose it.
+  agy: [],
 };
 
 const REVIEW_ROLES = ["code-reviewer", "issue-reviewer"];
@@ -21,7 +23,8 @@ const barBox = byId("bar");
 const message = byId<HTMLTextAreaElement>("message");
 const projectForm = byId<HTMLFormElement>("project-form");
 const projectPath = byId("project-path");
-const modelCli = byId<HTMLSelectElement>("model-cli");
+/** A model without what the window added to it, for saving. */
+const keep = ({ cli, model, effort, account }: ModelChoice): ModelChoice => ({ cli, model, effort, ...(account ? { account } : {}) });
 
 /** Runs a team request and shows why it failed. */
 async function request(run: () => Promise<unknown>): Promise<void> {
@@ -33,13 +36,14 @@ async function request(run: () => Promise<unknown>): Promise<void> {
 }
 
 /** Shows one of the views; leaving unsaved command changes asks first. */
-function showView(name: "team" | "commands" | "clis"): void {
+function showView(name: "team" | "commands" | "clis" | "settings"): void {
   const leaving = !byId("view-commands").hidden && name !== "commands";
   if (leaving && !mayLeaveCommand()) return;
   // Changes you chose to leave are dropped.
   if (leaving) commandText.value = savedText;
   if (name === "commands") void loadCommandFiles();
-  for (const view of ["team", "commands", "clis"]) {
+  if (name === "settings") void drawSettings();
+  for (const view of ["team", "commands", "clis", "settings"]) {
     byId(`view-${view}`).hidden = view !== name;
     byId(`tab-${view}`).setAttribute("aria-pressed", String(view === name));
   }
@@ -217,7 +221,7 @@ function drawRoles(view: TeamView): void {
 /** Saves a role's list with one entry moved. */
 function move(role: RoleView, from: number, to: number): void {
   if (to < 0 || to >= role.models.length || from === to || from < 0) return;
-  const models = role.models.map(({ cli, model, effort }) => ({ cli, model, effort }));
+  const models = role.models.map(keep);
   models.splice(to, 0, ...models.splice(from, 1));
   void request(() => team.setModels(role.name, models)).then(() => {
     document.querySelector<HTMLElement>(`#models li:nth-child(${to + 1})`)?.focus();
@@ -240,14 +244,15 @@ function drawEditor(view: TeamView): void {
       const row = element("li", "");
       row.tabIndex = 0;
       row.draggable = true;
-      row.append(element("div", "", `${model.cli} · ${model.model}`));
+      row.append(element("div", "", `${model.cli} · ${model.model}${model.account ? ` · ${model.accountName}` : ""}`));
       const facts = [model.effort || "default effort", n === 0 ? "used first" : "fallback"];
       if (model.api) facts.push("[api]");
+      if (model.problem) facts.push(`not available (${model.problem})`);
       if (model.until) facts.push(`not available until ${new Date(model.until).toLocaleTimeString()} (${model.why})`);
       row.append(element("div", "small", facts.join(" · ")));
       const actions = element("div", "row");
       const remove = button("Remove", () => {
-        const rest = role.models.filter((_, i) => i !== n).map(({ cli, model, effort }) => ({ cli, model, effort }));
+        const rest = role.models.filter((_, i) => i !== n).map(keep);
         void request(() => team.setModels(role.name, rest));
       });
       remove.disabled = role.models.length === 1;
@@ -319,7 +324,9 @@ async function drawTeam(): Promise<void> {
   await request(async () => {
     teamView = await team.view();
     byId("skills-error").textContent = teamView.skillsError;
-    byId("skills-folder").title = teamView.skillsFolder;
+    headerAccounts = teamView.accounts;
+    drawHeader();
+    drawAccountChoices("model", teamView.accounts);
     drawProjects(teamView);
     drawChat(teamView);
     drawSteps(teamView);
@@ -345,7 +352,6 @@ byId("compact-all").addEventListener("click", () => void request(() => team.act(
 byId("tab-team").addEventListener("click", () => showView("team"));
 byId("tab-commands").addEventListener("click", () => showView("commands"));
 byId("tab-clis").addEventListener("click", () => showView("clis"));
-byId("skills-folder").addEventListener("click", () => void request(() => team.chooseSkillsFolder()));
 byId("new-project").addEventListener("click", () => (projectForm.hidden = !projectForm.hidden));
 byId("project-folder").addEventListener("click", () =>
   void request(async () => (projectPath.textContent = await team.pickProjectFolder())),
@@ -386,30 +392,71 @@ message.addEventListener("keydown", (event) => {
   sendMessage();
 });
 
-/** Suggests model names for the chosen AI. */
-function suggestModels(): void {
-  byId("model-names").replaceChildren(
-    ...MODEL_NAMES[modelCli.value as AgentCli].map((name) => Object.assign(document.createElement("option"), { value: name })),
-  );
+// The Team view and Settings each have a form that adds a model; `form` is its prefix of ids.
+type ModelForm = "model" | "defaults";
+
+let agyModels: string[] = [];
+
+/** The accounts that can run what the form holds now, after "your sign-in". */
+function drawAccountChoices(form: ModelForm, accounts: AccountView[]): void {
+  const cli = byId<HTMLSelectElement>(`${form}-cli`).value;
+  const provider = byId<HTMLInputElement>(`${form}-name`).value.trim().split("/")[0];
+  const select = byId<HTMLSelectElement>(`${form}-account`);
+  const chosen = select.value;
+  const fitting = accounts.filter((a) => a.cli === cli && (cli !== "opencode" || a.provider === provider));
+  select.replaceChildren(new Option("your sign-in", ""), ...fitting.map((a) => new Option(a.name, a.id)));
+  select.value = fitting.some((a) => a.id === chosen) ? chosen : "";
 }
-modelCli.addEventListener("change", suggestModels);
+
+/** Suggests model names for the chosen AI; agy's come from your plan. */
+async function suggestModels(form: ModelForm): Promise<void> {
+  const cli = byId<HTMLSelectElement>(`${form}-cli`).value as AgentCli;
+  if (cli === "agy" && !agyModels.length) agyModels = await team.agyModels();
+  const names = cli === "agy" ? agyModels : MODEL_NAMES[cli];
+  // The choice may have changed while agy answered.
+  if (byId<HTMLSelectElement>(`${form}-cli`).value !== cli) return;
+  byId(`${form}-names`).replaceChildren(...names.map((name) => Object.assign(document.createElement("option"), { value: name })));
+}
+
+/** The model the form holds, or nothing after saying what is wrong with it. */
+function typedModel(form: ModelForm): ModelChoice | undefined {
+  const added = keep({
+    cli: byId<HTMLSelectElement>(`${form}-cli`).value as AgentCli,
+    model: byId<HTMLInputElement>(`${form}-name`).value.trim(),
+    effort: byId<HTMLSelectElement>(`${form}-effort`).value,
+    account: byId<HTMLSelectElement>(`${form}-account`).value,
+  });
+  if (/^[A-Za-z0-9][A-Za-z0-9._/:-]{0,99}$/.test(added.model)) return added;
+  alert("A model name has letters, digits and . _ / : - only.");
+  return undefined;
+}
+
+/** Keeps a form's suggestions and accounts matching its AI and model. */
+function wireModelForm(form: ModelForm): void {
+  const accounts = () => drawAccountChoices(form, headerAccounts);
+  byId(`${form}-cli`).addEventListener("change", () => {
+    // agy's model names carry their own effort.
+    if (byId<HTMLSelectElement>(`${form}-cli`).value === "agy") byId<HTMLSelectElement>(`${form}-effort`).value = "";
+    accounts();
+    void request(() => suggestModels(form));
+  });
+  byId(`${form}-name`).addEventListener("input", accounts);
+  accounts();
+  void request(() => suggestModels(form));
+}
+
 byId("model-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const role = teamView?.open?.roles.find((r) => r.name === editing);
-  if (!role) return;
-  const name = byId<HTMLInputElement>("model-name");
-  const added: ModelChoice = {
-    cli: modelCli.value as AgentCli,
-    model: name.value.trim(),
-    effort: byId<HTMLSelectElement>("model-effort").value,
-  };
-  if (!/^[A-Za-z0-9][A-Za-z0-9._/:-]{0,99}$/.test(added.model)) return alert("A model name has letters, digits and . _ / : - only.");
-  const models = [...role.models.map(({ cli, model, effort }) => ({ cli, model, effort })), added];
+  const added = role && typedModel("model");
+  if (!role || !added) return;
   void request(async () => {
-    await team.setModels(role.name, models);
-    name.value = "";
+    await team.setModels(role.name, [...role.models.map(keep), added]);
+    byId<HTMLInputElement>("model-name").value = "";
+    // The next model is on your own sign-in unless you choose to pay again.
+    byId<HTMLSelectElement>("model-account").value = "";
   });
 });
 
-suggestModels();
+wireModelForm("model");
 void drawTeam();

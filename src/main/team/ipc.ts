@@ -1,5 +1,5 @@
 // The window's requests about the team. Every one is checked to come from our own page.
-import { app, dialog, ipcMain, Notification, powerMonitor, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { app, dialog, ipcMain, Notification, powerMonitor, safeStorage, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { TeamApp } from "./app";
@@ -12,6 +12,7 @@ export function registerTeam(
   check: (event: IpcMainInvokeEvent) => void,
   window: () => BrowserWindow | undefined,
   changed: () => void,
+  ran: () => void,
 ): TeamApp {
   /** A macOS notification when the app is not in front; a click opens that session. Checked by: pnpm smoke:team. */
   const notify = (text: string, open: () => void) => {
@@ -25,7 +26,8 @@ export function registerTeam(
     });
     note.show();
   };
-  const team = new TeamApp(process.env.AI_DESKTOP_HOME || join(homedir(), ".ai-desktop"), changed, notify);
+  const home = process.env.AI_DESKTOP_HOME || join(homedir(), ".ai-desktop");
+  const team = new TeamApp(home, changed, notify, homedir(), safeStorage, ran);
   // After sleep the idle deadlines are worked out again from their timestamps.
   powerMonitor.on("resume", () => team.powerResumed());
   const handle = (channel: string, run: (...args: any[]) => unknown) => {
@@ -54,6 +56,12 @@ export function registerTeam(
     const folder = await pick();
     if (folder) team.setSkillsFolder(folder);
   });
+  handle("team-settings", () => team.settings());
+  handle("team-add-account", (name, cli, key, provider) => team.addAccount(name, cli, key, provider));
+  handle("team-remove-account", (id) => team.removeAccount(id));
+  handle("team-default-models", (role, models) => team.setDefaultModels(role, models));
+  handle("team-plugin", (key, shown) => team.setPluginShown(key, shown));
+  handle("team-agy-models", () => team.agyModels());
   void team.checkAccounts().catch(() => {});
   return team;
 }

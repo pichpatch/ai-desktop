@@ -31,6 +31,16 @@ export interface PromptInput {
 
 const CHAT_MAX = 60_000;
 
+/** For an AI that cannot be given the team tools: how it uses them in its reply. */
+export const TEAM_LINES = [
+  "## The team tools on this AI",
+  "You have no team_ask, team_done or team_outcome tool here. To use one, write it as the very last lines of your reply, outside any code block, one line each:",
+  'Team: {"tool":"team_ask","to":"design-lead","question":"..."}',
+  'Team: {"tool":"team_done","topic":1}',
+  'Team: {"tool":"team_outcome","topic":1,"status":"decided","decision":"...","reason":"..."}',
+  'team_ask may add "refs" (a list of file#section). team_outcome\'s status is decided, rejected or needs-user, and it may add "changes", "follow_up", "assumptions" and "overturns" (topic numbers). Each line is one JSON object. Write one only when you mean it.',
+].join("\n");
+
 /** The newest messages that fit, oldest first, without the app's notices. Test: test/team-engine.test.ts */
 function conversation(chat: ChatEntry[], file: string): string {
   const lines = chat.filter((e) => e.kind === "message").map((e) => `[${e.from}] ${e.text}`);
@@ -86,7 +96,8 @@ export function buildPrompt(input: PromptInput): string {
   }
   if (input.handoff) parts.push(handoffText(input.handoff));
   if (input.interrupted) parts.push(interruptedText(input.interrupted));
-  const from = input.from === "you" ? "the owner" : input.from === "command" ? "a command the owner started" : input.from;
+  const names: Record<string, string> = { you: "the owner", command: "a command the owner started", app: "the app" };
+  const from = names[input.from] ?? input.from;
   parts.push(`## Your task now, from ${from}\n\n${input.request}`);
   return parts.join("\n\n");
 }

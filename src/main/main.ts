@@ -63,7 +63,7 @@ function createWindow(): void {
 
 /** Connects the window's requests to the main process. Checked by: pnpm smoke. */
 function register(): void {
-  team = registerTeam(check, () => window, () => send("team-changed"));
+  team = registerTeam(check, () => window, () => send("team-changed"), () => send("team-run-ended"));
   const home = process.env.AI_DESKTOP_HOME || join(homedir(), ".ai-desktop");
   const opencode = new OpencodeUsage(join(home, "opencode-usage-key"), safeStorage);
   ipcMain.handle("usage-key", (event, key) => {
