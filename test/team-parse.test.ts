@@ -58,7 +58,49 @@ describe("commands", () => {
   });
 });
 
+describe("fork, consultant, compaction and the team tools", () => {
+  const team = { command: "/app/node", script: "/app/mcp-server.js", socket: "/tmp/a.sock", token: "tok" };
+
+  it("forks a Claude session, keeps slash commands for /compact, and limits a consultant", () => {
+    const fork = commandFor(spec("claude", { sessionId: "id-1", fork: true }));
+    expect(fork.args).toEqual(expect.arrayContaining(["--resume", "id-1", "--fork-session"]));
+    expect(commandFor(spec("claude", { sessionId: "id-1" })).args).not.toContain("--fork-session");
+    expect(commandFor(spec("claude", { fork: true })).args).not.toContain("--fork-session");
+    expect(commandFor(spec("claude", { slash: true })).args).not.toContain("--disable-slash-commands");
+    expect(commandFor(spec("claude", { readOnly: true })).args).toContain("--disallowedTools=Edit,Write,NotebookEdit,Bash");
+    expect(commandFor(spec("claude")).args.join(" ")).not.toContain("disallowedTools");
+  });
+
+  it("makes a Codex consultant read-only", () => {
+    const args = commandFor(spec("codex", { readOnly: true })).args;
+    expect(args).toEqual(expect.arrayContaining(["-s", "read-only"]));
+    expect(args).not.toContain("--dangerously-bypass-approvals-and-sandbox");
+  });
+
+  it("gives each CLI the team tools server, with the socket and token in its environment", () => {
+    const mcp = commandFor(spec("claude", { team })).args.find((a) => a.startsWith("--mcp-config="))!;
+    expect(JSON.parse(mcp.slice("--mcp-config=".length))).toEqual({
+      mcpServers: { team: { command: "/app/node", args: ["/app/mcp-server.js"], env: { TEAM_SOCKET: "/tmp/a.sock", TEAM_TOKEN: "tok", ELECTRON_RUN_AS_NODE: "1" } } },
+    });
+    expect(commandFor(spec("claude")).args.some((a) => a.startsWith("--mcp-config"))).toBe(false);
+    const codex = commandFor(spec("codex", { team })).args;
+    expect(codex).toContain('mcp_servers.team.command="/app/node"');
+    expect(codex).toContain('mcp_servers.team.args=["/app/mcp-server.js"]');
+    expect(codex).toContain('mcp_servers.team.env={TEAM_SOCKET="/tmp/a.sock",TEAM_TOKEN="tok",ELECTRON_RUN_AS_NODE="1"}');
+  });
+});
+
 describe("events", () => {
+  it("reads the context size and a compaction from claude", () => {
+    const usage = { input_tokens: 3, cache_creation_input_tokens: 7, cache_read_input_tokens: 90 };
+    expect(readEvent("claude", { type: "assistant", message: { usage, content: [{ type: "text", text: "x" }] } })).toEqual([
+      { context: 100 },
+      { text: "x", replace: true },
+    ]);
+    const boundary = { type: "system", subtype: "compact_boundary", session_id: "s", compact_metadata: { pre_tokens: 50, post_tokens: 10 } };
+    expect(readEvent("claude", boundary)).toEqual([{ session: "s" }, { compacted: { pre: 50, post: 10 } }]);
+  });
+
   it("reads claude", () => {
     expect(readEvent("claude", { type: "system", subtype: "init", session_id: "s1" })).toEqual([{ session: "s1" }]);
     const tools = [

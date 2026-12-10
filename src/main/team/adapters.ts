@@ -12,6 +12,23 @@ export interface RunSpec {
   cwd: string;
   /** Folders outside the project that the agent may read and write. */
   extraDirs: string[];
+  /** Resume `sessionId` into a new session instead of continuing it (a topic's fork). Claude only. */
+  fork?: boolean;
+  /** Slash commands stay on, so `/compact` works. */
+  slash?: boolean;
+  /** A consultant: it may read and search, never change anything. */
+  readOnly?: boolean;
+  /** The team tools (ask, done, outcome) this run may use. */
+  team?: TeamTools;
+}
+
+export interface TeamTools {
+  /** The program that serves the tools: the app itself run as node. */
+  command: string;
+  /** Its script. */
+  script: string;
+  socket: string;
+  token: string;
 }
 
 export type Update =
@@ -22,6 +39,10 @@ export type Update =
   /** Tokens of this run, or with `total` of the whole session so far. */
   | { tokens: number; total?: boolean }
   /** The CLI says the turn ended well; the text is the reply, or "" for the text seen so far. */
+  /** The size of the context at the last request, in tokens. */
+  | { context: number }
+  /** The CLI compacted the session: tokens before and after. */
+  | { compacted: { pre: number; post: number } }
   | { done: string }
   | { failed: string }
   | { limit: { resetsAt?: number } };
@@ -38,13 +59,20 @@ export function commandFor(spec: RunSpec): { args: string[]; stdin: string } {
   if (cli === "claude") {
     const args = ["-p", "--output-format", "stream-json", "--verbose", "--model", model];
     if (effort) args.push("--effort", effort);
-    args.push("--disable-slash-commands", "--strict-mcp-config", ...addDirs, "--dangerously-skip-permissions");
+    if (!spec.slash) args.push("--disable-slash-commands");
+    args.push("--strict-mcp-config");
+    if (spec.team) args.push(`--mcp-config=${JSON.stringify(claudeMcp(spec.team))}`);
+    if (spec.readOnly) args.push("--disallowedTools=Edit,Write,NotebookEdit,Bash");
+    args.push(...addDirs, "--dangerously-skip-permissions");
     if (spec.sessionId) args.push("--resume", spec.sessionId);
+    if (spec.sessionId && spec.fork) args.push("--fork-session");
     return { args, stdin: spec.prompt };
   }
   if (cli === "codex") {
-    const options = ["--json", "-m", model, "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check"];
+    const power = spec.readOnly ? ["-s", "read-only"] : ["--dangerously-bypass-approvals-and-sandbox"];
+    const options = ["--json", "-m", model, ...power, "--skip-git-repo-check"];
     if (effort) options.push("-c", `model_reasoning_effort="${effort}"`);
+    if (spec.team) options.push(...codexMcp(spec.team));
     // `resume` takes no -C or --add-dir: it runs in the project folder it is started in.
     const args = spec.sessionId
       ? ["exec", "resume", ...options, spec.sessionId, "-"]
@@ -56,6 +84,31 @@ export function commandFor(spec: RunSpec): { args: string[]; stdin: string } {
   if (spec.sessionId) args.push("--session", spec.sessionId);
   // The prompt starts with words, never with "-".
   return { args: [...args, spec.prompt], stdin: "" };
+}
+
+/** The MCP server entry of the team tools for Claude's `--mcp-config`. Test: test/team-parse.test.ts */
+export function claudeMcp(team: TeamTools): object {
+  return {
+    mcpServers: {
+      team: { command: team.command, args: [team.script], env: { TEAM_SOCKET: team.socket, TEAM_TOKEN: team.token, ELECTRON_RUN_AS_NODE: "1" } },
+    },
+  };
+}
+
+/** The same for Codex, as `-c` overrides (TOML values). Test: test/team-parse.test.ts */
+export function codexMcp(team: TeamTools): string[] {
+  const toml = (text: string) => JSON.stringify(text);
+  return [
+    "-c",
+    `mcp_servers.team.command=${toml(team.command)}`,
+    "-c",
+    // The team tools are the app's own; a read-only consultant must still be able to call them.
+    'mcp_servers.team.default_tools_approval_mode="approve"',
+    "-c",
+    `mcp_servers.team.args=[${toml(team.script)}]`,
+    "-c",
+    `mcp_servers.team.env={TEAM_SOCKET=${toml(team.socket)},TEAM_TOKEN=${toml(team.token)},ELECTRON_RUN_AS_NODE="1"}`,
+  ];
 }
 
 /** An error message as a limit or a failure. Test: test/team-parse.test.ts */
@@ -81,6 +134,11 @@ function spent(counts: unknown[], total?: boolean): Update[] {
 
 /** Test: test/team-parse.test.ts */
 function claudeEvent(event: any): Update[] {
+  if (event.type === "system" && event.subtype === "compact_boundary") {
+    const m = event.compact_metadata;
+    const session: Update[] = typeof event.session_id === "string" ? [{ session: event.session_id }] : [];
+    return typeof m?.post_tokens === "number" ? [...session, { compacted: { pre: Number(m.pre_tokens) || 0, post: m.post_tokens } }] : session;
+  }
   if (event.type === "system") return typeof event.session_id === "string" ? [{ session: event.session_id }] : [];
   if (event.type === "rate_limit_event") {
     const info = event.rate_limit_info ?? event;
@@ -90,10 +148,13 @@ function claudeEvent(event: any): Update[] {
   }
   if (event.type === "assistant") {
     if (event.error === "rate_limit") return [{ limit: {} }];
-    return (event.message?.content ?? []).flatMap((part: any) => {
+    const u = event.message?.usage;
+    const context = spent([u?.input_tokens, u?.cache_creation_input_tokens, u?.cache_read_input_tokens]).map((x) => ({ context: (x as { tokens: number }).tokens }));
+    const parts = (event.message?.content ?? []).flatMap((part: any): Update[] => {
       if (part?.type === "tool_use") return tool(part.name, part.input);
       return part?.type === "text" ? [{ text: part.text, replace: true }] : [];
     });
+    return [...context, ...parts];
   }
   if (event.type !== "result") return [];
   const u = event.usage;

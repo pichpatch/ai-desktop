@@ -10,6 +10,10 @@ export interface RunResult {
   reply?: string;
   sessionId?: string;
   limit?: { resetsAt?: number };
+  /** The context size at the last request, when the CLI says. */
+  context?: number;
+  /** The CLI compacted the session. */
+  compacted?: { pre: number; post: number };
   /** Why there is no reply. */
   error?: string;
   stopped?: StopWhy;
@@ -62,6 +66,8 @@ export function runCli(binary: string, spec: RunSpec, env: NodeJS.ProcessEnv, on
     let failed: string | undefined;
     let limit: { resetsAt?: number } | undefined;
     let ended = false;
+    let context: number | undefined;
+    let compacted: { pre: number; post: number } | undefined;
 
     const take = (line: string) => {
       let updates: Update[];
@@ -78,6 +84,8 @@ export function runCli(binary: string, spec: RunSpec, env: NodeJS.ProcessEnv, on
         else if ("done" in update) done = update.done;
         else if ("failed" in update) failed = update.failed;
         else if ("limit" in update) limit = { ...limit, ...update.limit };
+        else if ("context" in update) context = update.context;
+        else if ("compacted" in update) compacted = update.compacted;
         try {
           onUpdate(update);
         } catch {
@@ -97,7 +105,10 @@ export function runCli(binary: string, spec: RunSpec, env: NodeJS.ProcessEnv, on
       const clean = spec.choice.cli === "opencode" ? code === 0 && !failed && !limit : done !== undefined;
       const reply = clean ? (done || text).trim() : "";
       const session = sessionId ? { sessionId } : {};
-      if (reply) return resolve({ reply, ...session });
+      const extra = { ...(context === undefined ? {} : { context }) };
+      // A compaction has no reply of its own: it worked when the CLI said it compacted.
+      if (compacted && !limit) return resolve({ reply: reply || "", compacted, ...extra, ...session });
+      if (reply) return resolve({ reply, ...extra, ...session });
       if (limit || LIMIT.test(errors)) return resolve({ limit: limit ?? {}, ...session });
       resolve({ error: failed ?? `ended with code ${code} without a reply`, ...session });
     };

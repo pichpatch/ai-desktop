@@ -1,6 +1,6 @@
 // Builds one complete file per role from the dev-team skills folder: the role's skill, the
 // shared skills it loads, and the app's own section at the end.
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { mayCall, ROLES } from "./roles";
 
@@ -50,6 +50,9 @@ function appSection(role: string): string {
       ? `- To ask another role, end your reply with one line per request: \`@role: request\`. You may ask: ${asks.join(", ")}.` +
         " The app runs them and calls you again with their answers."
       : "- You ask no other role. Finish your work and report; whoever asked you reads your reply.",
+    "- When a problem is not yours to settle, ask the role that owns it with the `team_ask` tool (to, question, refs). Quote the line that is the problem as file#section and give two options.",
+    "  After calling it, end your turn and say you are waiting: the app brings each answer as your next message, tagged `Topic N`. When you have what you need, call `team_done` with that topic number.",
+    "  When the app asks you for an answer on a topic, you are a consultant: answer from your role's domain, change nothing, and ask no one; when told the topic is finished, call `team_outcome`.",
     "- Report in your skill's own report format. The app shows your reply to the owner.",
     "- You may push a branch and open a pull request. Never push to the default branch, merge or deploy.",
     "",
@@ -94,4 +97,8 @@ export function buildSkills(sourceFolder: string, out: string): void {
     writeFileSync(temporary, `${text}\n`, { mode: 0o600 });
     renameSync(temporary, join(out, `${role}.md`));
   }
+  // What compaction keeps is written in a skill of its own; the app only sends it.
+  const compact = skill("compact");
+  if (existsSync(compact)) writeFileSync(join(out, "compact.md"), `${read(compact)}\n`, { mode: 0o600 });
+  else rmSync(join(out, "compact.md"), { force: true });
 }

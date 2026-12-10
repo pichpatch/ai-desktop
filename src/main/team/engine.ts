@@ -1,13 +1,18 @@
 // One session's role calls: who runs next, the `@` chain and its limits, and moving to the next
 // model when one is not available. Everything it must remember is in the session's files.
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import type { RunSpec, Update } from "./adapters";
+import type { TeamBridge } from "./bridge";
+import { Compactor, type Reading } from "./compaction";
+import { type Clock, realClock } from "./idle";
 import { agentRequests, ownerTargets } from "./mentions";
 import { buildPrompt, type Progress } from "./prompt";
-import { choiceKey, choiceLabel, defaultModels, isRole, mayCall, REVIEWERS, ROLES, validChoice } from "./roles";
+import { choiceKey, choiceLabel, contextWindow, defaultModels, isRole, mayCall, REVIEWERS, ROLES, validChoice } from "./roles";
 import type { Handle, RunResult } from "./runner";
 import type { Store } from "./store";
+import { type Topic, type TopicHost, Topics } from "./topics";
+import { type SessionRecord, Turns } from "./turns";
 
 const MAX_LEVELS = 3;
 const MAX_RUNS = 10;
@@ -65,7 +70,19 @@ export interface Deps {
   availability: Availability;
   lock: Lock;
   changed(): void;
+  /** The team tools: the socket the CLIs reach, and the program that serves them. Without it roles cannot ask by tool. */
+  bridge?: TeamBridge;
+  team?: { command: string; script: string };
+  clock?: Clock;
+  /** A line for you outside the chat (a notification when the app is not in front). */
+  alert?(text: string): void;
 }
+
+/** What compaction keeps when the compaction skill does not say. */
+export const DEFAULT_COMPACT =
+  "Keep: every confirmed requirement and decision with its file#section, the topics and assumptions still open, " +
+  "the rules and conventions you learned for this project, and what you were doing. " +
+  "Drop: your reasoning, options you tried, tool output, and code that is already in the repository.";
 
 interface Job {
   id: number;
@@ -119,11 +136,11 @@ interface Queue {
 interface Config {
   roles: Record<string, ModelChoice[]>;
   /** By role, and by role and checkout: a CLI keeps its sessions by folder. */
-  sessions: Record<string, { key: string; id: string; seen: number }>;
+  sessions: Record<string, SessionRecord>;
 }
 
 /** `seen` is how much of the chat the run was given. */
-type Outcome = { reply: string; choice: ModelChoice; sessionId?: string; seen: number } | "no-model" | "stopped" | "quit";
+type Outcome = { reply: string; choice: ModelChoice; sessionId?: string; seen: number; total?: number } | "no-model" | "stopped" | "quit";
 
 export class Engine {
   private queue: Queue;
@@ -135,9 +152,63 @@ export class Engine {
   private waiters = new Map<number, (reply: string | undefined) => void>();
   private replies = new Map<number, string>();
   hooks: Hooks | undefined;
+  readonly compactor: Compactor;
+  private readonly turns: Turns;
+  private readonly topics: Topics;
+  private sweeper: ReturnType<typeof setInterval> | undefined;
+  private lastTopicStatus = new Map<number, string>();
 
   /** Side effects: writes the session's first config; marks a run cut off by a quit. Test: test/team-engine.test.ts */
   constructor(private readonly deps: Deps) {
+    const clock = deps.clock ?? realClock;
+    this.turns = new Turns({
+      project: deps.project,
+      sessionDir: deps.sessionDir,
+      skillsDir: deps.skills.dir,
+      roleFile: (role) => deps.skills.roleFile(role),
+      choice: (role) => this.config().roles[role]?.[0],
+      session: (role) => this.config().sessions[sessionName(role, undefined)],
+      setSession: (role, record) => this.setSession(role, undefined, record),
+      chat: () => this.chat(),
+      ready: (cli) => deps.ready(cli),
+      unavailable: (choice) => deps.availability.get(choiceKey(choice)),
+      markUnavailable: (choice, why, resetsAt) => {
+        const now = deps.availability.now();
+        deps.availability.mark(choiceKey(choice), resetsAt ? Math.max(resetsAt * 1000, now + 60_000) : now + RETRY_AFTER_MS, why);
+      },
+      run: (spec, onUpdate) => deps.run(spec, onUpdate),
+      lock: (run) => deps.lock(deps.project.directory, run),
+      topics: () => this.topics,
+      bridge: deps.bridge,
+      team: deps.team,
+      compactInstruction: () => this.compactInstruction(),
+    });
+    this.turns.onForkOpen = (role) => this.compactor.forkOpened(role);
+    this.turns.onForkClose = (role) => this.compactor.forkClosed(role);
+    const host: TopicHost = {
+      fork: (topic, message) => this.turns.fork(topic, message),
+      main: (role, message, topic) => this.mainTurn(role, message, topic),
+      endFork: (topic) => this.turns.endFork(topic),
+      alert: (text) => this.alert(text),
+      now: () => clock.now(),
+      save: (all, topic) => this.saveTopics(all, topic),
+    };
+    this.topics = new Topics(host, this.loadTopics());
+    this.compactor = new Compactor(
+      {
+        clock,
+        perform: (role) => this.turns.compact(role),
+        alert: (text) => this.alert(text),
+        changed: () => deps.changed(),
+        save: (activity) => deps.store.write(this.file("sessions.yaml"), { activity }),
+      },
+      {},
+    );
+    const saved = deps.store.read<{ activity?: Record<string, { at: number; stopped: boolean; tokens?: number }> }>(this.file("sessions.yaml"), {});
+    for (const [role, a] of Object.entries(saved.activity ?? {})) {
+      if (isRole(role) && Number.isFinite(a?.at)) this.compactor.restore(role, a.at, !!a.stopped, a.tokens);
+    }
+    if (deps.bridge) this.sweeper = setInterval(() => this.topics.sweep(), 60_000).unref();
     this.queue = this.loadQueue();
     // Nothing starts by itself after a restart: the cut-off call waits for Retry. Only the call
     // that was running has unfinished work, and its cut session is not resumed.
@@ -240,6 +311,117 @@ export class Engine {
   /** A line from the app in the chat; agents are not sent it. Side effect: as append. Test: test/team-engine.test.ts */
   notice(text: string): void {
     this.append({ from: "app", text, kind: "notice" });
+  }
+
+  /** A line for you in the chat, and a notification when the app is not in front. Side effect: as notice. */
+  private alert(text: string): void {
+    this.notice(text);
+    this.deps.alert?.(text);
+  }
+
+  /** What compaction must keep: the compaction skill if there is one. Test: test/team-engine.test.ts */
+  private compactInstruction(): string {
+    const file = join(this.deps.skills.dir, "compact.md");
+    try {
+      const text = existsSync(file) ? this.deps.store.readText(file).trim() : "";
+      return text || DEFAULT_COMPACT;
+    } catch {
+      return DEFAULT_COMPACT;
+    }
+  }
+
+  /** The saved topics; agents can edit the file, so each is checked. Test: test/team-engine.test.ts */
+  private loadTopics(): Topic[] {
+    const saved = this.deps.store.read<Topic[]>(this.file("topics.yaml"), []);
+    return (Array.isArray(saved) ? saved : []).filter(
+      (t) => Number.isInteger(t?.id) && isRole(String(t.from)) && isRole(String(t.to)) && typeof t.question === "string" && Array.isArray(t.log),
+    );
+  }
+
+  /** Writes the topics and this one's discussion log, and says in the chat when one starts or ends. Side effects: topics.yaml, discussion/. Test: test/team-engine.test.ts */
+  private saveTopics(all: Topic[], topic: Topic): void {
+    this.deps.store.write(this.file("topics.yaml"), all);
+    const dir = this.file("discussion");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const lines = [`# Topic ${topic.id}: ${topic.from} to ${topic.to}`, `status: ${topic.status}`, `exchanges: ${topic.exchanges}`];
+    if (topic.refs.length) lines.push(`refs: ${topic.refs.join(", ")}`);
+    for (const l of topic.log) lines.push("", `## ${l.from} (${new Date(l.at).toISOString()})`, l.text);
+    if (topic.outcome) lines.push("", "## Outcome", `decision: ${topic.outcome.decision}`, `reason: ${topic.outcome.reason}`, `changes: ${topic.outcome.changes}`, `follow_up: ${topic.outcome.follow_up}`, `assumptions: ${topic.outcome.assumptions}`);
+    if (topic.why) lines.push("", `Failed: ${topic.why}`);
+    writeFileSync(join(dir, `${topic.id}-${topic.from}.md`), `${lines.join("\n")}\n`, { mode: 0o600 });
+    const before = this.lastTopicStatus.get(topic.id);
+    this.lastTopicStatus.set(topic.id, topic.status);
+    if (before === undefined) this.notice(`${topic.from} asks ${topic.to} (topic ${topic.id}): ${topic.question.slice(0, 200)}`);
+    else if (before !== topic.status && ["decided", "rejected"].includes(topic.status)) {
+      this.notice(`Topic ${topic.id} (${topic.from} and ${topic.to}) ${topic.status}: ${topic.outcome?.decision ?? ""}`);
+    }
+    this.deps.changed();
+  }
+
+  /** A topic's message to a role's main session, counted as that session's activity. Test: test/team-engine.test.ts */
+  private async mainTurn(role: string, message: string, topic: Topic) {
+    const choice = this.config().roles[role]?.[0];
+    if (choice) this.compactor.setWindow(role, contextWindow(choice));
+    this.compactor.begin(role);
+    let tokens: number | undefined;
+    try {
+      const out = await this.turns.main(role, message, topic);
+      tokens = out.contextTokens;
+      return out;
+    } finally {
+      this.compactor.end(role, tokens);
+    }
+  }
+
+  /** The compact button. Returns what to tell you. Side effect: runs the CLI. Test: test/team-engine.test.ts */
+  async compact(role: string): Promise<string> {
+    if (!isRole(role)) throw new Error(`There is no role named ${role}`);
+    if (!this.compactor.reading(role)) {
+      this.notice(`${role} was not compacted: it has no session yet.`);
+      return "skipped: it has no session";
+    }
+    const outcome = await this.compactor.compact(role, "button");
+    if (outcome === "done") this.notice(`${role} compacted.`);
+    else if (outcome !== "failed") this.notice(`${role} was not compacted: ${outcome.slice("skipped: ".length)}.`);
+    return outcome;
+  }
+
+  /** The compact-all button. Side effect: runs the CLI for each idle session. Test: test/team-engine.test.ts */
+  async compactAll(): Promise<void> {
+    const total = await this.compactor.compactAll([...ROLES]);
+    this.notice(`Compact all: ${total.done} compacted, ${total.skipped} skipped, ${total.failed} failed.`);
+  }
+
+  /** What starting a role's session new would lose, for you to confirm. Test: test/team-engine.test.ts */
+  newInfo(role: string): string {
+    const open = this.topics.openFor(role).map((t) => `topic ${t.id} between ${t.from} and ${t.to} (${t.status})`);
+    return open.length ? `${role} has open topics: ${open.join("; ")}.` : "";
+  }
+
+  /** The new button: forgets the role's sessions, so its next call starts from the files. Side effect: writes config.yaml. Test: test/team-engine.test.ts */
+  newSession(role: string): void {
+    if (!isRole(role)) throw new Error(`There is no role named ${role}`);
+    const config = this.config();
+    for (const key of Object.keys(config.sessions)) if (key === role || key.startsWith(`${role} `)) delete config.sessions[key];
+    this.writeConfig(config);
+    this.compactor.forget(role);
+    this.notice(`${role} starts a new session; its next call starts from its role file and the project files.`);
+  }
+
+  /** Your decision on a topic that did not finish. Side effect: runs both roles. Test: test/team-engine.test.ts */
+  decide(id: number, text: string): Promise<void> {
+    return this.topics.decide(id, text);
+  }
+
+  /** The Mac woke up: every idle deadline is worked out again. Test: test/team-engine.test.ts */
+  powerResumed(): void {
+    this.compactor.wake();
+    this.topics.sweep();
+  }
+
+  /** Resolves when no topic is running. Test: test/team-engine.test.ts */
+  topicsSettled(): Promise<unknown> {
+    return this.topics.settled();
   }
 
   /** The owner's message. Side effects: writes it and starts the roles it names, or `pm`. Test: test/team-engine.test.ts */
@@ -404,6 +586,7 @@ export class Engine {
   /** Ends the running call without losing it; used when the app quits. Test: test/team-engine.test.ts */
   shutdown(): void {
     this.closed = true;
+    if (this.sweeper) clearInterval(this.sweeper);
     this.active?.handle?.stop("quit");
   }
 
@@ -429,7 +612,9 @@ export class Engine {
         ...this.deps.availability.get(choiceKey(choice)),
       }));
       const stuck = models.every((m) => m.until) || (job?.role === name && job.blocked === "no-model");
-      return { name, state: this.active?.job.role === name ? "working" : stuck ? "blocked" : "free", models };
+      const reading: Reading | undefined = this.compactor.reading(name);
+      const session = reading && { state: reading.state, deadlineAt: reading.deadlineAt, percent: reading.percent, alert: reading.alert };
+      return { name, state: this.active?.job.role === name ? "working" : stuck ? "blocked" : "free", models, session, loses: this.newInfo(name) };
     });
     const { active } = this;
     return {
@@ -438,6 +623,7 @@ export class Engine {
       running: active?.handle && active.choice ? { role: active.job.role, model: active.choice, api: this.deps.api(active.choice) } : undefined,
       waiting: job?.blocked ? { kind: job.blocked, role: job.role, text: texts[job.blocked], msg: job.msg } : undefined,
       queued: this.queue.jobs.filter((j) => !j.blocked && !(active?.handle && j.id === active.job.id)).length,
+      topics: this.topics.list().map(({ id, from, to, question, status, exchanges }) => ({ id, from, to, question: question.slice(0, 200), status, exchanges })),
     };
   }
 
@@ -539,13 +725,13 @@ export class Engine {
   }
 
   /** Records a reply and queues what it asks for. Side effects: writes the chat, queue and logs. Test: test/team-engine.test.ts */
-  private finish(job: Job, { reply, choice, sessionId, seen }: Exclude<Outcome, string>): void {
+  private finish(job: Job, { reply, choice, sessionId, seen, total }: Exclude<Outcome, string>): void {
     const { role } = job;
     this.queue.counts[job.msg] = (this.queue.counts[job.msg] ?? 0) + 1;
     this.append({ from: role, text: reply, kind: "message", model: choiceLabel(choice), api: this.deps.api(choice) });
     if (job.level === 1) this.replies.set(job.msg, reply);
     // What arrived while it ran is sent next time.
-    if (sessionId) this.setSession(role, job.cwd, { key: choiceKey(choice), id: sessionId, seen });
+    if (sessionId) this.setSession(role, job.cwd, { key: choiceKey(choice), id: sessionId, seen, ...(total === undefined ? {} : { total }) });
     // Whose request this reply answers, if a role asked.
     const byRole = isRole(job.from);
     const asked = job.report ? job.asked : byRole ? { from: job.from, request: job.request, id: job.id } : undefined;
@@ -637,7 +823,8 @@ export class Engine {
         // A resumed session already holds its own replies.
         chat: reviewer ? [] : resume ? chat.slice(resume.seen).filter((e) => e.from !== role) : chat,
         from: job.from,
-        request: job.request,
+        // A compacted session is told what is still open for it.
+        request: [resume?.compacted ? this.turns.openLine(role) : "", job.request].filter(Boolean).join("\n\n"),
         handoff: job.handoff ? { record: before, git } : undefined,
         record: resume || reviewer || job.handoff ? undefined : deps.store.read<Progress | undefined>(file, undefined),
       });
@@ -657,25 +844,44 @@ export class Engine {
 
       const tokens: Tokens = {};
       let session = resume?.id;
-      const handle = deps.run(
-        { role, choice, prompt, sessionId: resume?.id, cwd, extraDirs: [deps.sessionDir, deps.skills.dir] },
-        (update) => {
-          if ("session" in update) session = update.session;
-          if ("tokens" in update) Object.assign(tokens, { count: (update.total ? 0 : tokens.count ?? 0) + update.tokens, total: update.total });
-          else this.track(job, key, chat.length, progress, update);
-        },
-      );
-      active.choice = choice;
-      active.handle = handle;
-      deps.changed();
-      const result: RunResult = await handle.result;
+      // The role's own session (not a command's checkout) is the one the idle timer and the 80% rule watch.
+      const watched = !job.cwd;
+      if (watched) {
+        this.compactor.setWindow(role, contextWindow(choice));
+        this.compactor.begin(role);
+      }
+      const tools = this.turns.tools(role, "main");
+      let ran: RunResult | undefined;
+      try {
+        const handle = deps.run(
+          { role, choice, prompt, sessionId: resume?.id, cwd, extraDirs: [deps.sessionDir, deps.skills.dir], team: tools.team },
+          (update) => {
+            if ("session" in update) session = update.session;
+            if ("tokens" in update) Object.assign(tokens, { count: (update.total ? 0 : tokens.count ?? 0) + update.tokens, total: update.total });
+            else this.track(job, key, chat.length, progress, update);
+          },
+        );
+        active.choice = choice;
+        active.handle = handle;
+        deps.changed();
+        ran = await handle.result;
+      } finally {
+        // A question asked in a run that failed is not asked.
+        if (!ran?.reply) tools.state.asked = undefined;
+        tools.finish();
+      }
+      const result: RunResult = ran;
       active.handle = undefined;
+      const context = result.context ?? (tokens.total && tokens.count !== undefined ? Math.max(0, tokens.count - (resume?.total ?? 0)) : undefined);
+      if (watched) this.compactor.end(role, context);
       this.hooks?.ran(job.msg, { role, choice, sessionId: session, tokens });
 
       progress.status = result.reply ? "done" : result.stopped === "quit" ? "interrupted" : result.stopped === "stop" ? "stopped" : "failed";
       progress.response = result.reply ?? "";
       deps.store.write(file, progress);
-      if (result.reply) return { reply: result.reply, choice, sessionId: result.sessionId ?? resume?.id, seen: chat.length };
+      if (result.reply) {
+        return { reply: result.reply, choice, sessionId: result.sessionId ?? resume?.id, seen: chat.length, total: tokens.total ? tokens.count : undefined };
+      }
       if (result.stopped === "quit") return "quit";
       if (result.stopped === "stop") return "stopped";
 

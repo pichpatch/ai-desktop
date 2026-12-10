@@ -54,7 +54,7 @@ function drawProjects(view: TeamView): void {
       name.title = project.directory;
       const sessions = element("div", "sessions");
       for (const session of project.sessions) {
-        const open = button(session.replace("session-", "Session "), () => void request(() => team.openSession(project.id, session)));
+        const open = button(session.replace("session-", "Feature "), () => void request(() => team.openSession(project.id, session)));
         open.setAttribute("aria-current", String(view.open?.project === project.id && view.open.session === session));
         sessions.append(open);
       }
@@ -79,7 +79,7 @@ function drawChat(view: TeamView): void {
     node.append(element("div", "text", entry.text));
     return node;
   });
-  if (!view.open) entries.push(element("div", "entry notice", view.sessionError || "Create a project, or open a session on the left."));
+  if (!view.open) entries.push(element("div", "entry notice", view.sessionError || "Create a project, or open a feature on the left."));
   chatBox.replaceChildren(...entries);
   if (atEnd) chatBox.scrollTop = chatBox.scrollHeight;
 }
@@ -165,16 +165,44 @@ function drawCommandList(): void {
   );
 }
 
+/** The dot of a role: its session decides when it has one (yellow once compacted). */
+function dotOf(role: RoleView): { cls: string; title: string } {
+  const state = role.session?.state;
+  if (state === "compacted") return { cls: "compacted", title: "compacted, idle" };
+  if (state === "compacting") return { cls: "working", title: "compacting" };
+  if (state === "failed") return { cls: "blocked", title: `needs fixing: ${role.session?.alert ?? ""}` };
+  return { cls: role.state, title: role.state === "blocked" ? "needs fixing" : role.state };
+}
+
+/** m:ss from a deadline, worked out from the clock each time. */
+function countdown(deadlineAt: number): string {
+  const left = Math.max(0, Math.ceil((deadlineAt - Date.now()) / 1000));
+  return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+}
+
+// The countdowns tick on their own; nothing is asked of the main process each second.
+setInterval(() => {
+  for (const el of document.querySelectorAll<HTMLElement>(".countdown[data-deadline]")) el.textContent = countdown(Number(el.dataset.deadline));
+}, 1000);
+
 /** The role list with its dots. */
 function drawRoles(view: TeamView): void {
   byId("roles").replaceChildren(
     ...(view.open?.roles ?? []).map((role) => {
       const row = element("li", "");
       const open = button("", () => edit(role.name));
-      const dot = element("span", `dot ${role.state}`);
-      dot.title = role.state === "blocked" ? "needs fixing" : role.state;
+      const { cls, title } = dotOf(role);
+      const dot = element("span", `dot ${cls}`);
+      dot.title = title;
       open.append(dot, element("span", "", role.name));
       if (role.models[0].api) open.append(element("span", "badge", "[api]"));
+      const { session } = role;
+      if (session?.deadlineAt !== undefined) {
+        const left = element("span", "countdown", countdown(session.deadlineAt));
+        left.dataset.deadline = String(session.deadlineAt);
+        left.title = "time until this session is compacted for being idle";
+        open.append(left);
+      } else if (session?.percent !== undefined) open.append(element("span", "countdown", `${session.percent}%`));
       open.setAttribute("aria-current", String(editing === role.name));
       row.append(open);
       return row;
@@ -198,6 +226,7 @@ function drawEditor(view: TeamView): void {
   byId("editor").hidden = !role;
   if (!role) return;
   byId("editor-role").textContent = `${role.name}: models, in order`;
+  drawSession(role);
   const warning = byId("editor-warning");
   warning.hidden = !(REVIEW_ROLES.includes(role.name) && role.models.length < 2);
   warning.textContent = "A review needs at least 2 models.";
@@ -239,6 +268,37 @@ function drawEditor(view: TeamView): void {
   if (focused >= 0) document.querySelector<HTMLElement>(`#models li:nth-child(${focused + 1})`)?.focus();
 }
 
+/** The role's session: how full it is, what needs attention, and the two buttons. */
+function drawSession(role: RoleView): void {
+  const { session } = role;
+  const facts = [session ? session.state : "no session yet"];
+  if (session?.percent !== undefined) facts.push(`${session.percent}% of its window`);
+  const box = byId("session-box");
+  box.replaceChildren(element("div", "small", facts.join(" · ")));
+  if (session?.alert) box.append(element("div", "warning", session.alert));
+  const row = element("div", "row");
+  row.append(
+    button("Compact", () => void request(() => team.act("compact", role.name))),
+    button("New", () => {
+      const lost = role.loses ? `\n\n${role.loses}` : "";
+      if (confirm(`Start ${role.name} with a new session? Everything it remembers is lost; its next call starts from its role file and the project files.${lost}`)) {
+        void request(() => team.act("new", role.name));
+      }
+    }),
+  );
+  box.append(row);
+}
+
+/** The topics between roles; one that waits for you says how to decide. */
+function drawTopics(view: TeamView): void {
+  byId("topics").replaceChildren(
+    ...(view.open?.topics ?? []).slice(-8).map((t) => {
+      const wait = t.status === "needs-user" ? ` · /decide ${t.id} your decision` : "";
+      return element("li", "", `#${t.id} ${t.from} → ${t.to}: ${t.status} (${t.exchanges})${wait}`);
+    }),
+  );
+}
+
 /** Opens a role's model list. */
 function edit(role: string): void {
   editing = role;
@@ -260,6 +320,7 @@ async function drawTeam(): Promise<void> {
     drawBar(teamView);
     drawCommandList();
     drawRoles(teamView);
+    drawTopics(teamView);
     drawEditor(teamView);
     byId<HTMLButtonElement>("composer").querySelector("button")!.disabled = !teamView.open;
   });
@@ -274,6 +335,7 @@ team.onChanged(() => {
   }, 50);
 });
 
+byId("compact-all").addEventListener("click", () => void request(() => team.act("compact-all")));
 byId("tab-team").addEventListener("click", () => showView("team"));
 byId("tab-commands").addEventListener("click", () => showView("commands"));
 byId("tab-clis").addEventListener("click", () => showView("clis"));

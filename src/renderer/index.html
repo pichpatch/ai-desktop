@@ -41,10 +41,12 @@
         </form>
       </main>
       <aside class="right">
-        <header><h1>Roles</h1></header>
+        <header><h1>Roles</h1><button id="compact-all" type="button" title="Compact every idle role session in this feature">Compact all</button></header>
         <ul id="roles"></ul>
+        <ul id="topics" class="small"></ul>
         <section id="editor" hidden>
           <strong id="editor-role"></strong>
+          <div id="session-box"></div>
           <p id="editor-warning" class="warning" hidden></p>
           <ol id="models"></ol>
           <form id="model-form">

@@ -8,6 +8,7 @@ import { ask } from "../status";
 import { isPayAsYouGo, type RunSpec, type Update } from "./adapters";
 import { CommandRunner } from "./command-run";
 import { commandList, loadCommands, parseCommand, removeCommand, saveCommand } from "./commands";
+import { TeamBridge } from "./bridge";
 import { Availability, createLock, type Deps, Engine } from "./engine";
 import { hub, programRunner } from "./github";
 import { type Handle, runCli, stopAllRuns } from "./runner";
@@ -47,6 +48,8 @@ export class TeamApp {
   private readonly runners = new Map<string, CommandRunner>();
   private readonly hub = hub(programRunner(searchPath));
   private readonly verdicts = new Map<AgentCli, Verdict>();
+  /** The socket the team tools reach; each run gets its own token. */
+  private readonly bridge = new TeamBridge();
   private opened: { project: string; session: string } | undefined;
   private picked = "";
   private path = "";
@@ -60,6 +63,8 @@ export class TeamApp {
   ) {
     this.store = new Store(root);
     this.skillsError = this.buildRoles();
+    // Until it listens, runs simply have no team tools.
+    void this.bridge.listen().catch(() => {});
   }
 
   /** Where the built role files are. Checked by: pnpm smoke:team. */
@@ -121,6 +126,10 @@ export class TeamApp {
       availability: this.availability,
       lock: this.lock,
       changed: this.changed,
+      bridge: this.bridge,
+      // The app itself, run as node (ELECTRON_RUN_AS_NODE is set in the tool's environment).
+      team: { command: process.execPath, script: join(__dirname, "mcp-server.js") },
+      alert: (text) => this.notify(text, () => this.openSession(project, session)),
     };
     engine = new Engine(deps);
     this.engines.set(sessionDir, engine);
@@ -246,14 +255,22 @@ export class TeamApp {
   async send(text: unknown): Promise<void> {
     if (typeof text !== "string") return;
     const message = text.slice(0, 20_000).trim();
+    const decision = /^\/decide\s+(\d+)\s+([\s\S]+)$/.exec(message);
+    if (decision) return this.current().decide(Number(decision[1]), decision[2].trim());
     const command = /^\/([a-z0-9-]+)(?:\s+([\s\S]*))?$/.exec(message);
     if (command) return this.runner().start(command[1], command[2]?.trim() ?? "");
     if (!this.runner().message(message)) this.current().send(message);
   }
 
   /** A button of the status bar or the roles panel. Checked by: pnpm smoke:team. */
-  act(action: unknown, role?: unknown): void {
+  act(action: unknown, role?: unknown): void | Promise<void> {
     const engine = this.current();
+    if (action === "compact-all") return engine.compactAll();
+    if (action === "compact" || action === "new") {
+      if (typeof role !== "string") throw new Error("Which role?");
+      if (action === "new") return engine.newSession(role);
+      return void engine.compact(role).then(() => {});
+    }
     if (action === "stop") engine.stop();
     else if (action === "switch") engine.switchModel();
     else if (action === "continue") engine.proceed();
@@ -274,8 +291,14 @@ export class TeamApp {
     this.changed();
   }
 
+  /** The Mac woke up: idle deadlines are worked out again from their timestamps. */
+  powerResumed(): void {
+    for (const engine of this.engines.values()) engine.powerResumed();
+  }
+
   /** Ends every run, keeping each as interrupted. Side effect: kills the CLIs. Test: test/team-files.test.ts (stopAllRuns) */
   shutdown(): void {
+    this.bridge.close();
     for (const runner of this.runners.values()) runner.shutdown();
     for (const engine of this.engines.values()) engine.shutdown();
     stopAllRuns();
