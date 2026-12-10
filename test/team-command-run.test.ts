@@ -325,7 +325,8 @@ describe("/review-issue (AC-12, AC-14, AC-16)", () => {
     await press(h, "continue");
     expect(h.calls).toHaveLength(80);
     expect(h.view().status).toBe("done");
-  });
+    // 80 runs, each saved to disk: about 2s alone, over the default 5s on a busy machine.
+  }, 20_000);
 });
 
 describe("what a command records (AC-17, AC-31, AC-32)", () => {
