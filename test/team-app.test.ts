@@ -128,6 +128,10 @@ describe("accounts and settings in the app (Issue #8)", () => {
     const saved = parse(readFileSync(join(root, "app", "demo", "session-2", "config.yaml"), "utf8"));
     expect(saved.roles.dev).toEqual([{ cli: "agy", model: "gemini-4-hydrogen-low", effort: "" }]);
     expect(() => team.setDefaultModels("dev", [{ cli: "sh", model: "x", effort: "" }])).toThrow("at least one model");
+    // A new project's first feature gets them too.
+    team.pickFolder(root);
+    team.createProject("Second", "");
+    expect(models()).toEqual(["gemini-4-hydrogen-low"]);
   });
 
   it("IT-8.4 shows a hand-edited account id as unavailable", () => {

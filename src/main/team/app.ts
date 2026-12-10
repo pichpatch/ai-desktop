@@ -147,7 +147,7 @@ export class TeamApp {
     return handle;
   }
 
-  /** The models of your agy plan. Side effect: runs `agy models`, which asks Google. Checked by: pnpm smoke:team. */
+  /** The models of your agy plan, read once and kept until the app quits. Side effect: runs `agy models`, which asks Google. Checked by: pnpm smoke:team. */
   async agyModels(): Promise<string[]> {
     if (this.agyList.length) return this.agyList;
     this.path = await searchPath();

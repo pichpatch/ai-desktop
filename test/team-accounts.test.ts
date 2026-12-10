@@ -70,6 +70,21 @@ describe("accounts (AC-04, SEC-2.1, 2.5, 2.7)", () => {
     expect(accounts.add("work", "codex", KEY)).toBe("");
   });
 
+  it("leaves no key behind when the list cannot be written, and removes nothing it cannot list", () => {
+    const { accounts, folder, store } = make();
+    accounts.add("work", "claude", KEY);
+    const [{ id }] = accounts.list();
+    const write = store.write.bind(store);
+    store.write = () => {
+      throw new Error("disk full");
+    };
+    expect(accounts.add("other", "claude", KEY)).toContain("could not be saved");
+    expect(() => accounts.remove(id)).toThrow("disk full");
+    store.write = write;
+    expect(readdirSync(folder).sort()).toEqual([`${id}.key`, "accounts.yaml"].sort());
+    expect(accounts.list()).toHaveLength(1);
+  });
+
   it("never overwrites a list it cannot read", () => {
     const { accounts, folder } = make();
     accounts.add("work", "claude", KEY);

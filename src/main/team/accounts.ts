@@ -81,6 +81,7 @@ export class Accounts {
     // One word of printable characters. A very short one would make `[key]` replace ordinary text.
     if (!/^[\x21-\x7e]{8,512}$/.test(secret)) return "That does not look like a key.";
     if (!this.vault.isEncryptionAvailable()) return "This Mac cannot encrypt the key, so it is not saved.";
+    let written = "";
     try {
       const all = this.read();
       if (all.some((a) => a.cli === cli && a.name.toLowerCase() === label.toLowerCase())) return `There is already an account named ${label} for ${cli}.`;
@@ -90,10 +91,11 @@ export class Accounts {
       while (all.some((a) => a.id === id) || existsSync(this.keyFile(id)));
       mkdirSync(this.folder, { recursive: true, mode: 0o700 });
       chmodSync(this.folder, 0o700);
-      writeFileSync(this.keyFile(id), encrypted, { mode: 0o600 });
+      writeFileSync((written = this.keyFile(id)), encrypted, { mode: 0o600 });
       this.store.write(this.listFile, [...all, { id, name: label, cli, ...(cli === "opencode" ? { provider } : {}) }]);
     } catch {
-      // A refused Keychain prompt, or files that cannot be read or written.
+      // A refused Keychain prompt, or files that cannot be read or written. No key is left behind.
+      if (written) rmSync(written, { force: true });
       return "The account could not be saved.";
     }
     return "";
@@ -102,8 +104,9 @@ export class Accounts {
   /** Removes an account and its key. Side effect: deletes the key file. Test: test/team-accounts.test.ts */
   remove(id: unknown): void {
     if (typeof id !== "string" || !ACCOUNT_ID.test(id)) return;
-    rmSync(this.keyFile(id), { force: true });
+    // The list first: when it cannot be read or written, the account stays whole.
     this.store.write(this.listFile, this.read().filter((a) => a.id !== id));
+    rmSync(this.keyFile(id), { force: true });
   }
 
   /**

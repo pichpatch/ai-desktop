@@ -99,6 +99,28 @@ describe("agy stream (AC-01)", () => {
   });
 });
 
+describe("a key an AI repeats (SEC-2.2)", () => {
+  const KEY = "sk-test-0123456789abcdef";
+  const delta = (text: string) => step({ step_type: "agent_response", text_delta: text });
+
+  it("is hidden in progress text split over two pieces, in commands and in the error", async () => {
+    const events = [
+      delta(`key ${KEY.slice(0, 10)}`),
+      delta(`${KEY.slice(10)} end`),
+      step({ state: "ACTIVE", step_type: "tool", tool_name: "run_command", tool_info: { parameters: { CommandLine: `echo ${KEY}` } } }),
+      result({ status: "ERROR", error: `${"x".repeat(490)} ${KEY}` }),
+    ];
+    const seen: unknown[] = [];
+    const run = await runCli(standIn("echo", events), spec(), { PATH: "/usr/bin:/bin" }, (u) => seen.push(u), KEY).result;
+    const everything = JSON.stringify([run, seen]);
+    // Not even its first half.
+    expect(everything).not.toContain(KEY.slice(0, 10));
+    expect(everything).toContain("key [key] end");
+    expect(everything).toContain("echo [key]");
+    expect(run.error).toBeDefined();
+  });
+});
+
 describe("Team lines (AC-02)", () => {
   const done = 'Team: {"tool":"team_done","topic":1}';
 
