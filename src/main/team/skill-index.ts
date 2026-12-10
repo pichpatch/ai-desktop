@@ -6,7 +6,7 @@ import { join, sep } from "node:path";
 import { parse } from "yaml";
 
 const NAME_MAX = 80;
-const TEXT_MAX = 300;
+const ENTRY_MAX = 300;
 const LINE_NAMES_MAX = 200;
 // Your delivery-team skills: the role files already hold what roles need of them.
 const LEFT_OUT = /^(my-|_shared$)/;
@@ -38,7 +38,8 @@ function skillsIn(folder: string, inside?: string): Skill[] {
   }
   return names.flatMap((entry): Skill[] => {
     const path = join(folder, entry, "SKILL.md");
-    if (LEFT_OUT.test(entry) || /[\u0000-\u001f]/.test(path)) return [];
+    // A folder name can hold any character; one that could break its line is skipped.
+    if (LEFT_OUT.test(entry) || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(path)) return [];
     try {
       // statSync follows links: most personal skills are links.
       if (!statSync(path).isFile() || (inside && !realpathSync(path).startsWith(inside))) return [];
@@ -49,7 +50,7 @@ function skillsIn(folder: string, inside?: string): Skill[] {
       } catch {
         // Front matter that cannot be read: the folder name is enough.
       }
-      return [{ name: oneLine(meta.name, NAME_MAX) || oneLine(entry, NAME_MAX), about: oneLine(meta.description, TEXT_MAX), path }];
+      return [{ name: oneLine(meta.name, NAME_MAX) || oneLine(entry, NAME_MAX), about: oneLine(meta.description, ENTRY_MAX), path }];
     } catch {
       return [];
     }
@@ -94,6 +95,13 @@ export function listPlugins(home: string): { key: string; name: string }[] {
     .map(({ key, name }) => ({ key, name }));
 }
 
+/** One skill as one line: name and path first, so a cut shortens only the description. Test: test/team-skill-index.test.ts */
+function entryLines({ name, about, path }: Skill): string[] {
+  const head = `- ${name} (${path})`;
+  // A path too long to show whole is no use.
+  return head.length > ENTRY_MAX ? [] : [`${head}: ${about}`.slice(0, ENTRY_MAX)];
+}
+
 /** Writes a file only when its content differs. Side effect: writes it. Test: test/team-skill-index.test.ts */
 function writeChanged(file: string, text: string): void {
   if (existsSync(file) && readFileSync(file, "utf8") === text) return;
@@ -118,8 +126,8 @@ export function buildSkillIndex(home: string, out: string, hidden: string[] = []
     for (let n = 2; taken.has(group); n++) group = `${base}-${n}`;
     taken.add(group);
     const file = join(folder, `${group}.md`);
-    writeChanged(file, [`# Skills: ${group}`, "", ...skills.map((s) => `- ${s.name}: ${s.about}\n  ${s.path}`), ""].join("\n"));
-    lines.push(`- ${group} (${file}): ${skills.map((s) => s.name).join(", ").slice(0, LINE_NAMES_MAX)}`);
+    writeChanged(file, [`# Skills: ${group}`, "", ...skills.flatMap(entryLines), ""].join("\n"));
+    lines.push(`- ${group} (${file}): ${skills.map((s) => s.name).join(", ").slice(0, LINE_NAMES_MAX)}`.slice(0, ENTRY_MAX));
   }
   for (const entry of readdirSync(folder)) if (!taken.has(entry.replace(/\.md$/, ""))) rmSync(join(folder, entry), { force: true, recursive: true });
   writeChanged(join(out, "index.md"), ["# Installed skills", "", "Open a group's file only when you need one of its skills.", "", ...lines, ""].join("\n"));

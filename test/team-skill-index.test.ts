@@ -56,13 +56,28 @@ describe("skill index", () => {
     expect(index).toContain("linked, sentry-cli");
     for (const absent of ["my-x", "hidden", "stray", "do-not-copy"]) expect(index).not.toContain(absent);
     const design = readFileSync(join(out, "index", "design.md"), "utf8");
-    const line = design.split("\n").find((l) => l.startsWith("- draw:"))!;
-    expect(line).toContain("line one line two");
-    expect(line.length).toBeLessThanOrEqual("- draw: ".length + 300);
+    const line = design.split("\n").find((l) => l.startsWith("- draw ("))!;
+    expect(line).toContain("SKILL.md): line one line two");
+    expect(line.length).toBe(300);
+    // One line for each skill, and nothing else but the heading.
+    expect(design.split("\n").filter(Boolean).every((l) => l.startsWith("- ") || l.startsWith("# "))).toBe(true);
     expect(design).not.toContain("BODY-OF");
     // Nothing was written outside the index folder.
     expect(existsSync(join(out, "evil.md"))).toBe(false);
     expect(existsSync(join(root, "evil.md"))).toBe(false);
+  });
+
+  it("SEC-1.1 skips a skill whose folder name could break its line", () => {
+    const { home, out } = setup();
+    for (const mark of [0x0a, 0x85, 0x2028, 0x2029]) {
+      const folder = join(home, ".claude", "skills", `bad${String.fromCharCode(mark)}- fake`);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "SKILL.md"), "---\nname: broken\n---\n");
+    }
+    buildSkillIndex(home, out);
+    const personal = readFileSync(join(out, "index", "personal.md"), "utf8");
+    expect(personal).not.toContain("broken");
+    expect(personal).not.toContain("fake");
   });
 
   it("leaves unchanged files alone and removes a group that is gone", () => {

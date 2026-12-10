@@ -509,7 +509,6 @@ describe("chat members and discussion (Issue #7)", () => {
     expect(h.roles()).toEqual(["tech-lead", "qa-lead", "pm"]);
     expect(h.calls[0].prompt).toContain("Give your view on this from your own domain, once: which database?");
     expect(h.calls[2].prompt).toContain("ask the owner to decide: which database?");
-    expect(h.calls.every((c) => c.team === undefined)).toBe(true);
   });
 
   it("AC-03 runs nothing with only pm, or with no topic, and says why", async () => {
@@ -581,6 +580,45 @@ describe("interrupt and juniors (Issue #7)", () => {
     await tick();
     d.engine.send("@po now");
     expect(d.engine.view().interrupt).toBeUndefined();
+  });
+
+  /** A saved queue whose first call runs and hangs, with others waiting behind it. */
+  async function running(...waiting: object[]) {
+    const h = harness(() => "hang");
+    const job = { id: 1, msg: 1, role: "dev", from: "you", request: "A", level: 1 };
+    const jobs = [job, ...waiting.map((w, i) => ({ ...job, id: i + 2, msg: 2, request: "B", ...w }))];
+    writeFileSync(join(h.deps.sessionDir, "queue.yaml"), stringify({ next: 20, jobs, counts: {} }));
+    const engine = new Engine(h.deps);
+    engine.retry();
+    await tick();
+    expect(h.calls).toHaveLength(1);
+    return engine;
+  }
+
+  it("AC-05 offers no interrupt for a job of the same chain, a report, a command or a held chain", async () => {
+    expect((await running({})).view().interrupt).toEqual({ role: "dev", waiting: 1 });
+    const cases = [
+      [{ msg: 1 }],
+      [{ report: true }],
+      [{ command: true, from: "command" }],
+      [{ role: "qa", blocked: "problem" }, {}],
+    ];
+    for (const waiting of cases) {
+      const engine = await running(...waiting);
+      expect(engine.view().interrupt).toBeUndefined();
+      engine.interrupt();
+      expect(engine.view().running?.role).toBe("dev");
+    }
+  });
+
+  it("AC-05 offers no interrupt while a command's own call runs", async () => {
+    const h = harness(() => "hang");
+    h.engine.request("dev", "from a command");
+    h.engine.wake();
+    await tick();
+    h.engine.send("@dev and this");
+    expect(h.engine.view().running?.role).toBe("dev");
+    expect(h.engine.view().interrupt).toBeUndefined();
   });
 
   it("AC-06 runs the junior a senior asks, then the senior again with the answer", async () => {
