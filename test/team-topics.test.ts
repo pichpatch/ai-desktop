@@ -91,7 +91,8 @@ describe("topics", () => {
     expect(topic.exchanges).toBe(MAX_EXCHANGES);
     expect(alerts).toHaveLength(1);
     expect(alerts[0]).toContain("Please decide");
-    expect(ended()).toBe(0);
+    // The fork ends at once, so it does not hold back compaction while you think.
+    expect(ended()).toBe(1);
     calls.length = 0;
     await topics.decide(topic.id, "use the queue");
     expect(calls).toEqual(["main tech-lead: [user] Decision on topic 1: use the queue", "main dev: [user] Decision on topic 1: use the queue"]);
