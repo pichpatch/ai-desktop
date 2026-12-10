@@ -476,3 +476,156 @@ describe("review of 77565c2", () => {
     expect(h.calls[1].prompt).toContain("Your answer: the widget is blue");
   });
 });
+
+describe("chat members and discussion (Issue #7)", () => {
+  const members = (h: ReturnType<typeof harness>) => h.engine.view().roles.filter((r) => r.member).map((r) => r.name);
+
+  it("AC-01 adds the leads you or pm bring in, and keeps them after a restart", async () => {
+    const h = harness((spec) => say(spec.role === "pm" && spec.prompt.endsWith("plan it") ? "@qa-lead: check" : "ok"));
+    expect(members(h)).toEqual(["pm"]);
+    h.engine.send("@tech-lead hi");
+    h.engine.send("@dev hi");
+    h.engine.send("plan it");
+    await h.engine.settled();
+    expect(members(h)).toEqual(["pm", "tech-lead", "qa-lead"]);
+    expect(members({ ...h, engine: new Engine(h.deps) })).toEqual(["pm", "tech-lead", "qa-lead"]);
+  });
+
+  it("AC-01 drops names that cannot be members from a hand-edited file", () => {
+    const h = harness(() => say("ok"));
+    const file = join(h.deps.sessionDir, "config.yaml");
+    writeFileSync(file, stringify({ members: ["dev", "root", "po"] }));
+    expect(members({ ...h, engine: new Engine(h.deps) })).toEqual(["pm", "po"]);
+  });
+
+  it("AC-02 asks each member once, then pm, and runs nothing a view asks for", async () => {
+    const h = harness((spec) => say(spec.role === "pm" ? "Your call.\n\n@dev: build it" : "My view.\n\n@dev: x"));
+    h.engine.send("@qa-lead hi");
+    h.engine.send("@tech-lead hi");
+    await h.engine.settled();
+    h.calls.length = 0;
+    h.engine.discuss("which database?");
+    await h.engine.settled();
+    expect(h.roles()).toEqual(["tech-lead", "qa-lead", "pm"]);
+    expect(h.calls[0].prompt).toContain("Give your view on this from your own domain, once: which database?");
+    expect(h.calls[2].prompt).toContain("ask the owner to decide: which database?");
+  });
+
+  it("AC-03 runs nothing with only pm, or with no topic, and says why", async () => {
+    const h = harness(() => say("ok"));
+    h.engine.discuss("x");
+    h.engine.discuss("  ");
+    await h.engine.settled();
+    expect(h.calls).toHaveLength(0);
+    expect(h.notices()).toEqual([expect.stringContaining("Only pm is in this chat"), expect.stringContaining("Say what to discuss")]);
+  });
+});
+
+describe("interrupt and juniors (Issue #7)", () => {
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+  it("AC-04 stops the run and starts your waiting message with the unfinished record", async () => {
+    const h = harness((spec, nth) => (nth === 1 ? "hang" : say("did B")));
+    h.deps.run = ((run) => (spec, onUpdate) => {
+      const handle = run(spec, onUpdate);
+      if (h.calls.length === 1) onUpdate({ file: "a.ts" });
+      return handle;
+    })(h.deps.run);
+    h.engine.send("@dev do A");
+    await tick();
+    expect(h.engine.view().interrupt).toBeUndefined();
+    h.engine.send("@dev stop, do B");
+    expect(h.engine.view().interrupt).toEqual({ role: "dev", waiting: 1 });
+    h.engine.interrupt();
+    await h.engine.settled();
+    expect(h.calls).toHaveLength(2);
+    const next = h.calls[1];
+    expect(next.sessionId).toBeUndefined();
+    expect(next.prompt).toContain("You were interrupted");
+    expect(next.prompt).toContain("The earlier task: @dev do A");
+    expect(next.prompt).toContain("- a.ts");
+    expect(parse(readFileSync(join(h.deps.sessionDir, "queue.yaml"), "utf8")).jobs).toEqual([]);
+  });
+
+  it("AC-04 also cuts in between two models of the interrupted run", async () => {
+    const h = harness((_spec, nth) => (nth === 1 ? { limit: {} } : say("did B")));
+    let open!: () => void;
+    let git = 0;
+    // The second model's attempt reads git first; the interrupt arrives while it does.
+    h.deps.gitState = () => (git++ ? Promise.resolve("") : new Promise((resolve) => (open = () => resolve(""))));
+    h.engine.send("@dev do A");
+    await tick();
+    h.engine.send("@dev do B");
+    h.engine.interrupt();
+    open();
+    await h.engine.settled();
+    expect(h.notices().join("\n")).toContain("Interrupted dev.");
+    expect(h.calls).toHaveLength(2);
+    expect(h.calls[1].prompt).toContain("The earlier task: @dev do A");
+  });
+
+  it("AC-05 offers no interrupt for another role's message or during a discussion", async () => {
+    const h = harness(() => "hang");
+    h.engine.send("@dev do A");
+    h.engine.send("@qa check");
+    await tick();
+    expect(h.engine.view().interrupt).toBeUndefined();
+    h.engine.interrupt();
+    expect(h.calls).toHaveLength(1);
+    const d = harness(() => "hang");
+    d.engine.send("@po hi");
+    d.engine.stop();
+    await tick();
+    d.engine.discuss("x");
+    await tick();
+    d.engine.send("@po now");
+    expect(d.engine.view().interrupt).toBeUndefined();
+  });
+
+  /** A saved queue whose first call runs and hangs, with others waiting behind it. */
+  async function running(...waiting: object[]) {
+    const h = harness(() => "hang");
+    const job = { id: 1, msg: 1, role: "dev", from: "you", request: "A", level: 1 };
+    const jobs = [job, ...waiting.map((w, i) => ({ ...job, id: i + 2, msg: 2, request: "B", ...w }))];
+    writeFileSync(join(h.deps.sessionDir, "queue.yaml"), stringify({ next: 20, jobs, counts: {} }));
+    const engine = new Engine(h.deps);
+    engine.retry();
+    await tick();
+    expect(h.calls).toHaveLength(1);
+    return engine;
+  }
+
+  it("AC-05 offers no interrupt for a job of the same chain, a report, a command or a held chain", async () => {
+    expect((await running({})).view().interrupt).toEqual({ role: "dev", waiting: 1 });
+    const cases = [
+      [{ msg: 1 }],
+      [{ report: true }],
+      [{ command: true, from: "command" }],
+      [{ role: "qa", blocked: "problem" }, {}],
+    ];
+    for (const waiting of cases) {
+      const engine = await running(...waiting);
+      expect(engine.view().interrupt).toBeUndefined();
+      engine.interrupt();
+      expect(engine.view().running?.role).toBe("dev");
+    }
+  });
+
+  it("AC-05 offers no interrupt while a command's own call runs", async () => {
+    const h = harness(() => "hang");
+    h.engine.request("dev", "from a command");
+    h.engine.wake();
+    await tick();
+    h.engine.send("@dev and this");
+    expect(h.engine.view().running?.role).toBe("dev");
+    expect(h.engine.view().interrupt).toBeUndefined();
+  });
+
+  it("AC-06 runs the junior a senior asks, then the senior again with the answer", async () => {
+    const h = harness((spec, nth) => say(nth === 1 ? "@junior-dev: write the helper" : nth === 2 ? "helper written" : "done"));
+    h.engine.send("@dev build it");
+    await h.engine.settled();
+    expect(h.roles()).toEqual(["dev", "junior-dev", "dev"]);
+    expect(h.calls[2].prompt).toContain("helper written");
+  });
+});

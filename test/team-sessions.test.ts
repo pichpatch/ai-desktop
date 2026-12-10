@@ -85,6 +85,28 @@ const flush = async (n = 30) => {
 };
 const ok = (reply: string, sessionId: string): RunResult => ({ reply, sessionId });
 
+describe("a discussion has no team tools (Issue #7)", () => {
+  it("SEC-1.4 gives tools to an ordinary run only, and starts nothing a view asks for", async () => {
+    const tried: { text?: string; error?: string }[] = [];
+    const h = await harness(async (spec, tool) => {
+      if (!spec.prompt.includes("Team discussion") && !spec.prompt.includes("Sum up the views")) return ok("hi", "s");
+      tried.push(await tool("team_ask", { to: "dev", question: "build it?" }));
+      return ok("My view.\n\n@devops: deploy\n@dev: build it", "s");
+    });
+    h.engine.send("@po hi");
+    await h.engine.settled();
+    expect(h.calls[0].team).toBeDefined();
+    h.calls.length = 0;
+    h.engine.discuss("which database?");
+    await h.engine.settled();
+    await flush();
+    expect(h.roles()).toEqual(["po", "pm"]);
+    expect(h.calls.map((c) => c.team)).toEqual([undefined, undefined]);
+    expect(tried).toEqual([{ error: "no tools" }, { error: "no tools" }]);
+    expect(h.engine.view().topics).toEqual([]);
+  });
+});
+
 describe("asking by tool", () => {
   it("opens a topic after the turn, relays it to a fork, and merges the outcome into both sessions", async () => {
     const h = await harness(async (spec, tool) => {
@@ -454,5 +476,18 @@ describe("a topic that does not finish", () => {
     expect(last).toEqual(["tech-lead: Topic 1: [user] Decision on topic 1: use the queue", "dev: Topic 1: [user] Decision on topic 1: use the queue"]);
     expect(h.engine.view().topics[0].status).toBe("decided");
     expect(readdirSync(join(h.sessionDir, "discussion"))).toEqual(["1-dev.md"]);
+  });
+});
+
+describe("chat members through the team tools (Issue #7)", () => {
+  it("AC-01 adds the lead pm asks by team_ask", async () => {
+    const h = await harness(async (spec, tool) => {
+      if (spec.role === "pm" && spec.prompt.endsWith("plan it")) await tool("team_ask", { to: "design-lead", question: "q" });
+      return ok("ok", spec.role);
+    }, { pm: claude(), "design-lead": claude() });
+    h.engine.send("plan it");
+    await h.engine.settled();
+    await h.engine.topicsSettled();
+    expect(h.role("design-lead").member).toBe(true);
   });
 });

@@ -80,8 +80,6 @@ export class Topics {
   private topics: Topic[];
   private next: number;
   private chain: Promise<unknown> = Promise.resolve();
-  /** Topics whose fork is open (waiting for your decision). */
-  private forks = new Set<number>();
 
   /** Side effect: a topic that was running when the app quit ends as failed. Test: test/team-topics.test.ts */
   constructor(
@@ -153,7 +151,6 @@ export class Topics {
     topic.status = "failed";
     topic.why = why;
     this.host.endFork(topic);
-    this.forks.delete(topic.id);
     this.host.save(this.topics, topic);
     this.host.alert(`Topic ${topic.id} (${topic.from} → ${topic.to}) failed: ${why}`);
   }
@@ -194,7 +191,8 @@ export class Topics {
   /** Five exchanges and no end: you decide. Test: test/team-topics.test.ts */
   private escalate(topic: Topic): void {
     topic.status = "needs-user";
-    this.forks.add(topic.id);
+    // Your decision goes to the main sessions, so the fork is done with and must not hold back compaction.
+    this.host.endFork(topic);
     this.host.save(this.topics, topic);
     this.host.alert(
       `Topic ${topic.id} between ${topic.from} and ${topic.to} did not finish in ${MAX_EXCHANGES} exchanges: ${topic.question.slice(0, 160)}. Please decide.`,
@@ -242,13 +240,12 @@ export class Topics {
       if (told.error) this.host.alert(`Could not tell ${earlier.from} that topic ${id} was overturned: ${told.error}`);
     }
     this.host.endFork(topic);
-    this.forks.delete(topic.id);
     topic.status = outcome.status === "needs-user" ? "needs-user" : outcome.status;
     this.touch(topic, "app", `Merged: ${outcome.status}`);
     if (outcome.status === "needs-user") this.host.alert(`Topic ${topic.id} (${topic.from} → ${topic.to}) needs you: ${outcome.decision}`);
   }
 
-  /** Your decision on a topic that did not finish: both roles are told, the fork is deleted. Test: test/team-topics.test.ts */
+  /** Your decision on a topic that did not finish: both roles are told. Its fork ended when it stopped. Test: test/team-topics.test.ts */
   async decide(id: number, text: string): Promise<void> {
     const topic = this.get(id);
     if (!topic || topic.status !== "needs-user") throw new Error(`Topic ${id} is not waiting for you`);
@@ -259,8 +256,6 @@ export class Topics {
       if (sent.error) this.host.alert(`Could not tell ${role} your decision on topic ${id}: ${sent.error}`);
       else this.answered(topic, role, sent.reply);
     }
-    this.host.endFork(topic);
-    this.forks.delete(id);
     topic.status = "decided";
     topic.outcome = { status: "decided", decision: text, reason: "decided by the owner", changes: "none", follow_up: "none", assumptions: "none", overturns: [] };
     this.touch(topic, "app", "Decided by you");

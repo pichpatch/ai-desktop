@@ -20,6 +20,9 @@ export const ROLES = [
   "issue-reviewer",
 ] as const;
 
+/** The roles that join a feature's chat when you or pm bring them in. pm is always in it. */
+export const MEMBERS: string[] = ["po", "tech-lead", "design-lead", "qa-lead", "devops", "cyber-security"];
+
 /** Reviewers never get the conversation, and until commands exist they never resume a session. */
 export const REVIEWERS: string[] = ["code-reviewer", "issue-reviewer"];
 

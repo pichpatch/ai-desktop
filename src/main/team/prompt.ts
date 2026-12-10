@@ -25,6 +25,8 @@ export interface PromptInput {
   handoff?: { record: Progress | undefined; git: string };
   /** The role's last task, for a new session that is not taking over unfinished work. */
   record?: Progress;
+  /** The run the owner stopped to send this message. */
+  interrupted?: Progress;
 }
 
 const CHAT_MAX = 60_000;
@@ -54,6 +56,18 @@ function handoffText({ record, git }: { record: Progress | undefined; git: strin
     .join("\n\n");
 }
 
+/** What the role was doing when the owner cut in. Test: test/team-engine.test.ts */
+function interruptedText(record: Progress): string {
+  const list = (items: string[]) => (items.length ? items.map((i) => `- ${i}`).join("\n") : "- none recorded");
+  return [
+    "## You were interrupted",
+    "The owner stopped your earlier task to send the message below. Do not continue the earlier task unless asked. Its changes are still in place.",
+    `The earlier task: ${record.request}`,
+    `Files it changed:\n${list(record.files)}`,
+    `Commands it ran:\n${list(record.commands)}`,
+  ].join("\n\n");
+}
+
 /** The text of one role call. Test: test/team-engine.test.ts */
 export function buildPrompt(input: PromptInput): string {
   const fresh = input.roleFile !== undefined;
@@ -71,6 +85,7 @@ export function buildPrompt(input: PromptInput): string {
     parts.push(`## Your own record\n\nYour last task: ${input.record.request}\n\nYour answer: ${input.record.response}`);
   }
   if (input.handoff) parts.push(handoffText(input.handoff));
+  if (input.interrupted) parts.push(interruptedText(input.interrupted));
   const from = input.from === "you" ? "the owner" : input.from === "command" ? "a command the owner started" : input.from;
   parts.push(`## Your task now, from ${from}\n\n${input.request}`);
   return parts.join("\n\n");

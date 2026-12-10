@@ -23,6 +23,8 @@ export interface Reading {
   deadlineAt?: number;
   /** Context used, percent of the model's window, when known. */
   percent?: number;
+  /** A topic fork of this role is open, so it cannot be compacted. */
+  forked?: boolean;
   /** Why it needs attention: still large after compacting, or the error. */
   alert?: string;
 }
@@ -246,6 +248,7 @@ export class Compactor {
       ...(remainingMs === undefined ? {} : { remainingMs }),
       ...(deadlineAt === undefined ? {} : { deadlineAt }),
       percent: this.percent(role),
+      ...(e.forks > 0 ? { forked: true } : {}),
       alert: e.alert,
     };
   }

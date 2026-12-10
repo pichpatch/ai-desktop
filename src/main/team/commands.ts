@@ -181,6 +181,7 @@ export function parseCommand(text: string, expected?: string): Command {
   const need = (map: Map<string, any>, key: string, node: any): any => map.get(key) ?? refuse(node, `"${key}" is missing`);
   const name = text_(need(top, "name", doc.contents), "name");
   if (!NAME.test(name)) refuse(top.get("name"), "name may have small letters, digits and dashes only");
+  if (name === "discuss" || name === "decide") refuse(top.get("name"), `/${name} is built into the app; use another name`);
   if (expected && name !== expected) refuse(top.get("name"), `name must be "${expected}", the file's name`);
   const about = text_(need(top, "about", doc.contents), "about");
   const takes = top.has("takes") ? oneOf(top.get("takes"), TAKES, "takes") : "none";

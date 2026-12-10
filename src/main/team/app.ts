@@ -1,6 +1,7 @@
 // Joins the team engine to this Mac: the real CLIs, git, the skills folder and the app folder.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { findCli, type Verdict } from "../clis";
 import { childEnv, findBinary, searchPath } from "../env";
@@ -12,6 +13,7 @@ import { TeamBridge } from "./bridge";
 import { Availability, createLock, type Deps, Engine } from "./engine";
 import { hub, programRunner } from "./github";
 import { type Handle, runCli, stopAllRuns } from "./runner";
+import { buildSkillIndex } from "./skill-index";
 import { buildSkills } from "./skills";
 import { Store } from "./store";
 
@@ -60,6 +62,8 @@ export class TeamApp {
     root: string,
     private readonly changed: () => void,
     private readonly notify: (text: string, open: () => void) => void = () => {},
+    /** Where your own skills and plugins are read from; tests use another folder. */
+    private readonly userHome = homedir(),
   ) {
     this.store = new Store(root);
     this.skillsError = this.buildRoles();
@@ -76,10 +80,15 @@ export class TeamApp {
   private buildRoles(): string {
     try {
       buildSkills(this.store.skillsFolder(), this.skillsDir);
-      return "";
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
+    try {
+      buildSkillIndex(this.userHome, this.skillsDir);
+    } catch {
+      // The index is a help only; roles work without it.
+    }
+    return "";
   }
 
   /** Whether a CLI can run now. Side effect: runs its status command. Checked by: pnpm smoke:team. */
@@ -218,6 +227,7 @@ export class TeamApp {
     const { skillsError } = this;
     const loaded = loadCommands(this.commandsDir);
     const commands: TeamView["commands"] = [...loaded.commands.values()].map(({ name, about }) => ({ name, about }));
+    commands.push({ name: "discuss", about: "Each member gives a view, then pm sums up" });
     for (const [name, refused] of loaded.refused) commands.push({ name, about: "", refused });
     return { projects: this.store.projects(), skillsFolder: this.store.skillsFolder(), skillsError, sessionError, commands, open };
   }
@@ -257,6 +267,14 @@ export class TeamApp {
     const message = text.slice(0, 20_000).trim();
     const decision = /^\/decide\s+(\d+)\s+([\s\S]+)$/.exec(message);
     if (decision) return this.current().decide(Number(decision[1]), decision[2].trim());
+    const discussion = /^\/discuss(?:\s+([\s\S]*))?$/.exec(message);
+    if (discussion) {
+      const running = this.runner().view();
+      if (running && running.status !== "done" && running.status !== "stopped") {
+        return this.current().notice(`/${running.name} is not finished. Stop or close it, then /discuss.`);
+      }
+      return this.current().discuss(discussion[1] ?? "");
+    }
     const command = /^\/([a-z0-9-]+)(?:\s+([\s\S]*))?$/.exec(message);
     if (command) return this.runner().start(command[1], command[2]?.trim() ?? "");
     if (!this.runner().message(message)) this.current().send(message);
@@ -273,6 +291,7 @@ export class TeamApp {
     }
     if (action === "stop") engine.stop();
     else if (action === "switch") engine.switchModel();
+    else if (action === "interrupt") engine.interrupt();
     else if (action === "continue") engine.proceed();
     else if (action === "retry") engine.retry();
     else if (action === "try-again") engine.tryAgain(typeof role === "string" ? role : undefined);

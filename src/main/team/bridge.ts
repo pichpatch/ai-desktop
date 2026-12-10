@@ -41,7 +41,13 @@ export class TeamBridge {
       });
       server.once("error", reject);
       server.listen(this.path, () => {
-        chmodSync(this.path, 0o600);
+        // Closed again before it listened (a quick quit): there is no socket to protect.
+        try {
+          chmodSync(this.path, 0o600);
+        } catch (error) {
+          server.close();
+          return reject(error);
+        }
         this.server = server;
         resolve(this.path);
       });

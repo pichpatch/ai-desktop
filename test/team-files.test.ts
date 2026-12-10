@@ -73,6 +73,13 @@ describe("role files (AC-30)", () => {
     expect(files).toEqual([...ROLES].map((r) => `${r}.md`).sort());
   });
 
+  it("points every role to the skill index and lets it read a listed skill (Issue #7)", () => {
+    for (const name of ROLES) {
+      expect(role(name)).toContain(`Other installed skills are listed in ${join(out, "index.md")}`);
+      expect(role(name)).not.toContain("Do not load skills");
+    }
+  });
+
   it("holds the skill and its shared skills, with role links as role names", () => {
     const dev = role("dev");
     expect(dev).toContain("SHARED RULES");

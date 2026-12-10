@@ -247,7 +247,7 @@ export class Turns {
     const choice = ctx.choice(role);
     const resume = record && choice && record.key === choiceKey(choice) ? record : undefined;
     const note = resume?.compacted ? this.openLine(role) : "";
-    const text = `Topic ${topic.id}: ${message}${role === topic.from ? `\n\n(When you have what you need, call team_done with topic ${topic.id}. Otherwise reply with your next message.)` : ""}`;
+    const text = `Topic ${topic.id}: ${message}${role === topic.from && topic.status === "open" ? `\n\n(When you have what you need, call team_done with topic ${topic.id}. Otherwise reply with your next message.)` : ""}`;
     const out = await this.once({
       role,
       kind: "main",
