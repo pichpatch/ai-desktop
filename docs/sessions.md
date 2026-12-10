@@ -143,7 +143,7 @@ After any compaction (timer, 80% rule or the `compact` button), the app reads th
 
 - It has no per-run MCP, so it uses the three team tools as the last lines of its reply (`Team: {"tool":"team_ask",...}`), outside any code block. The app runs them through the same checks, takes them out of the reply, and brings a refusal back as the role's next message (in a topic turn: shows it in the chat).
 - No fork and no `/compact` in print mode: as for Codex, a consultant starts a fresh conversation, and compaction has the role write its memory for a new one. Its context size is the last request's input and cache-read tokens; the window is assumed to be 1,000,000.
-- **A consulted `agy` role is not read-only.** It runs with `--sandbox` and without auto-approval, but in real runs on 2026-12-10, with and without `--sandbox`, it still wrote a file and ran a command. Only its instructions tell it to change nothing.
+- A consulted `agy` role runs with `--sandbox`, no auto-approval, and deny rules for that run only (`--settings`: writing files, commands, MCP tools, opening URLs). Without the rules it wrote a file and ran a command in real runs; with them a real run read a file while the write and the command were refused (2026-12-10). Other tools of agy are not covered.
 
 **Not built:**
 

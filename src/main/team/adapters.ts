@@ -49,6 +49,11 @@ export type Update =
 
 export const LIMIT = /rate[ _-]?limit|usage[ _-]?limit|quota|limit (reached|exceeded)|hit (your|the) .{0,20}limit|too many requests|\b429\b/i;
 
+/** What a consulted agy may not do. Reading stays allowed. */
+const AGY_CONSULTANT = JSON.stringify({
+  permissions: { deny: ["write_file(*)", "command(*)", "unsandboxed(*)", "mcp(*)", "execute_url(*)"] },
+});
+
 /**
  * The arguments and input of one role run, with all permissions (the owner's decision). Skills
  * and MCP servers are off for Claude; global instructions and hooks stay. Test: test/team-parse.test.ts
@@ -83,9 +88,10 @@ export function commandFor(spec: RunSpec): { args: string[]; stdin: string } {
     // The prompt starts with words, never with "-".
     const args = ["-p", spec.prompt, "--output-format", "stream-json", "--model", model, "--disable-slash-commands", ...addDirs];
     if (effort) args.push("--effort", effort);
-    // A consultant gets no auto-approval and a restricted terminal. This does not make it
-    // read-only: in real runs it could still write a file and run a command (docs/sessions.md).
-    args.push(spec.readOnly ? "--sandbox" : "--dangerously-skip-permissions");
+    // A consultant is refused writing and running by rules of this run only; `--settings` is never
+    // saved. Without them it did both in real runs, with and without `--sandbox`.
+    if (spec.readOnly) args.push("--sandbox", "--settings", AGY_CONSULTANT);
+    else args.push("--dangerously-skip-permissions");
     if (spec.sessionId) args.push("--conversation", spec.sessionId);
     return { args, stdin: "" };
   }

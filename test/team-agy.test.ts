@@ -54,9 +54,12 @@ describe("agy arguments (AC-01, SEC-2.6)", () => {
     expect(resumed.join(" ")).toContain("--effort high --dangerously-skip-permissions --conversation c-1");
   });
 
-  it("runs a consultant with no auto-approval and a restricted terminal", () => {
+  it("runs a consultant with no auto-approval, and refuses it writing and running for that run", () => {
     const args = commandFor(spec({ readOnly: true })).args;
     expect(args).toContain("--sandbox");
+    const settings = JSON.parse(args[args.indexOf("--settings") + 1]);
+    expect(settings.permissions.deny).toEqual(["write_file(*)", "command(*)", "unsandboxed(*)", "mcp(*)", "execute_url(*)"]);
+    expect(commandFor(spec()).args).not.toContain("--settings");
     expect(args).not.toContain("--dangerously-skip-permissions");
     expect(args).not.toContain("--mode");
   });
