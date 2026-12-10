@@ -62,10 +62,33 @@ interface ModelView extends ModelChoice {
   why?: string;
 }
 
+/** One role's session: the dot colour, the countdown to its idle compaction and how full it is. */
+interface RoleSessionView {
+  state: "idle" | "working" | "compacting" | "compacted" | "cold" | "failed";
+  /** Epoch milliseconds the idle compaction happens; only while idle. */
+  deadlineAt?: number;
+  /** Context used, percent of the window. */
+  percent?: number;
+  alert?: string;
+}
+
 interface RoleView {
   name: string;
   state: "free" | "working" | "blocked";
   models: ModelView[];
+  session?: RoleSessionView;
+  /** What a new session would lose (open topics), or "". */
+  loses?: string;
+}
+
+/** A conversation between two roles, relayed by the app. */
+interface TopicView {
+  id: number;
+  from: string;
+  to: string;
+  question: string;
+  status: string;
+  exchanges: number;
 }
 
 interface ChatEntry {
@@ -133,6 +156,7 @@ interface SessionView {
   /** Role calls not started yet. */
   queued: number;
   command?: CommandView;
+  topics: TopicView[];
 }
 
 interface ProjectView {
@@ -155,7 +179,7 @@ interface TeamView {
   open?: SessionView & { project: string; session: string };
 }
 
-type TeamAction = "stop" | "switch" | "continue" | "retry" | "try-again";
+type TeamAction = "stop" | "switch" | "continue" | "retry" | "try-again" | "compact" | "compact-all" | "new";
 
 interface TeamApi {
   view(): Promise<TeamView>;

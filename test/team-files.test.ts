@@ -133,6 +133,28 @@ describe("runner", () => {
     expect(seen).toContainEqual({ command: "ls" });
   });
 
+  it("counts a compaction without a reply as done, and reads the context size", async () => {
+    const compacted = standIn(
+      "compact",
+      [
+        "cat >/dev/null",
+        line({ type: "system", subtype: "init", session_id: "s1" }),
+        line({ type: "system", subtype: "compact_boundary", session_id: "s1", compact_metadata: { trigger: "manual", pre_tokens: 900, post_tokens: 100 } }),
+        line({ type: "result", subtype: "success", is_error: false, result: "" }),
+      ].join("\n"),
+    );
+    expect(await runCli(compacted, spec("claude"), env, () => {}).result).toEqual({ reply: "", compacted: { pre: 900, post: 100 }, sessionId: "s1" });
+    const sized = standIn(
+      "sized",
+      [
+        "cat >/dev/null",
+        line({ type: "assistant", message: { usage: { input_tokens: 5, cache_creation_input_tokens: 10, cache_read_input_tokens: 85 }, content: [{ type: "text", text: "hi" }] } }),
+        line({ type: "result", subtype: "success", result: "hi" }),
+      ].join("\n"),
+    );
+    expect(await runCli(sized, spec("claude"), env, () => {}).result).toMatchObject({ reply: "hi", context: 100 });
+  });
+
   it("is a failure when the program ends without a final reply, and a limit when it says so", async () => {
     const quiet = standIn("quiet", `${line({ type: "text", part: { text: "half" } })}; exit 2`);
     expect(await runCli(quiet, spec("opencode"), env, () => {}).result).toMatchObject({ error: expect.stringContaining("2") });
