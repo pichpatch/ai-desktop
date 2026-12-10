@@ -548,6 +548,23 @@ describe("interrupt and juniors (Issue #7)", () => {
     expect(parse(readFileSync(join(h.deps.sessionDir, "queue.yaml"), "utf8")).jobs).toEqual([]);
   });
 
+  it("AC-04 also cuts in between two models of the interrupted run", async () => {
+    const h = harness((_spec, nth) => (nth === 1 ? { limit: {} } : say("did B")));
+    let open!: () => void;
+    let git = 0;
+    // The second model's attempt reads git first; the interrupt arrives while it does.
+    h.deps.gitState = () => (git++ ? Promise.resolve("") : new Promise((resolve) => (open = () => resolve(""))));
+    h.engine.send("@dev do A");
+    await tick();
+    h.engine.send("@dev do B");
+    h.engine.interrupt();
+    open();
+    await h.engine.settled();
+    expect(h.notices().join("\n")).toContain("Interrupted dev.");
+    expect(h.calls).toHaveLength(2);
+    expect(h.calls[1].prompt).toContain("The earlier task: @dev do A");
+  });
+
   it("AC-05 offers no interrupt for another role's message or during a discussion", async () => {
     const h = harness(() => "hang");
     h.engine.send("@dev do A");

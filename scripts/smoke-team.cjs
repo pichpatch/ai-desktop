@@ -89,6 +89,20 @@ async function main() {
   await page("[...document.querySelectorAll('#bar button')].find(b => b.textContent === 'Stop').click()");
   await until("document.getElementById('bar').hidden", "Stop ends it");
 
+  // Issue #7: a message to a busy role can cut in, and a lead you call joins the chat.
+  const bar = "document.getElementById('bar').innerText";
+  const press = (label) => page(`[...document.querySelectorAll('#bar button')].find(b => b.textContent === '${label}').click()`);
+  await send("@tech-lead first");
+  await until(`${bar}.includes('tech-lead is working')`, "tech-lead runs");
+  await send("@tech-lead no, second");
+  await until(`${bar}.includes('1 waiting for tech-lead') && ${bar}.includes('Interrupt')`, "Interrupt is offered");
+  await shot("team-interrupt.png");
+  await press("Interrupt");
+  await until(`${chat}.includes('Interrupted tech-lead.') && !${bar}.includes('waiting for tech-lead')`, "the waiting message cuts in");
+  await press("Stop");
+  await until("document.getElementById('bar').hidden", "Stop ends the second one");
+  await until("[...document.querySelectorAll('#roles li')][1].innerText.includes('tech-lead') && [...document.querySelectorAll('#roles li')][1].innerText.includes('in chat')", "tech-lead is listed as a member");
+
   await page("[...document.querySelectorAll('#roles button')].find(b => b.innerText.includes('code-reviewer')).click()");
   await until("document.querySelectorAll('#models li').length === 2", "model list");
   await page("document.querySelector('#models li').focus()");
@@ -101,7 +115,7 @@ async function main() {
   await shot("team-models.png");
 
   await page("const m = document.getElementById('message'); m.value = '/'; m.dispatchEvent(new Event('input'))");
-  await until("document.querySelectorAll('#command-list li').length === 7", "/ lists the commands");
+  await until("document.querySelectorAll('#command-list li').length === 8", "/ lists the commands");
   await shot("team-commands.png");
   await send("/issue an idea");
   await until(`${chat}.includes('did not start')`, "a folder without git is named");

@@ -515,13 +515,9 @@ export class Engine {
     if (!next || !active) return;
     this.queue.jobs = [next, ...this.queue.jobs.filter((j) => j !== next)];
     this.save();
-    if (active.handle) {
-      active.cutBy = next;
-      return active.handle.stop("interrupt");
-    }
-    // Still waiting for the folder: nothing was started, so only the old request goes.
-    active.stop = true;
-    this.drop(active.job.msg);
+    // With no run to kill (it waits for the folder, or is between two models) the call ends itself.
+    active.cutBy = next;
+    active.handle?.stop("interrupt");
   }
 
   /** A role call for a command; `wake` starts it, after the command has noted its number. Test: test/team-command-run.test.ts */
@@ -790,7 +786,9 @@ export class Engine {
     if (outcome === "no-model") return this.block(job, "no-model");
     if (outcome === "interrupted") {
       const next = active.cutBy!;
-      next.cut = this.deps.store.read<Progress | undefined>(this.file(`${job.role}.yaml`), undefined);
+      // The role's file may still hold an earlier task when this one never started a run.
+      const record = this.deps.store.read<Progress | undefined>(this.file(`${job.role}.yaml`), undefined);
+      next.cut = record?.request === job.request ? record : undefined;
       // As after any cut-off run, the role starts again from the files.
       this.setSession(job.role, job.cwd, undefined);
       this.drop(job.msg);
@@ -878,7 +876,7 @@ export class Engine {
     const tried = new Set<string>();
     const failures = new Map<string, number>();
     const skipped: string[] = [];
-    const cancelled = () => (this.closed ? "quit" : active.stop ? "stopped" : undefined);
+    const cancelled = () => (this.closed ? "quit" : active.cutBy ? "interrupted" : active.stop ? "stopped" : undefined);
     for (;;) {
       if (cancelled()) return cancelled()!;
       // Checked before every run, so a moved folder is not counted against a model.
