@@ -51,8 +51,7 @@ require("../dist/main/team/app.js").TeamApp.prototype.run = function (spec, onUp
   let end;
   const result = new Promise((done) => (end = done));
   if (spec.role === "pm") setTimeout(() => end({ reply: calls.length === 1 ? "I will ask dev.\n\n@dev: <b>add</b> a button" : "Done: the button is there.", sessionId: "a" }), 200);
-  else if (spec.choice.cli === "claude") setTimeout(() => { onUpdate({ command: "pnpm test" }); end({ limit: {} }); }, 200);
-  else if (calls.length < 5) setTimeout(() => end({ reply: "Button added.", sessionId: "b" }), 200);
+  else if (calls.length === 2) setTimeout(() => end({ reply: "Button added.", sessionId: "b" }), 200);
   // Any later call stays running until it is stopped.
   void result.then(() => app.ran());
   return { result, stop: (why) => end({ stopped: why }) };
@@ -96,7 +95,7 @@ async function main() {
   await send("add a button");
   await until(`${chat}.includes('Done: the button is there.')`, "pm, dev and pm again answer");
   const text = await page(chat);
-  for (const part of ["reached its limit", "dev is now using codex", "codex · gpt-6.2-astra", "<b>add</b>"]) {
+  for (const part of ["Button added.", "claude · claude-sonnet-5-5", "<b>add</b>"]) {
     if (!text.includes(part)) failed.push(`chat shows ${part}`);
   }
   if (await page("document.querySelector('#chat b') !== null")) failed.push("agent text stays text");
@@ -129,14 +128,10 @@ async function main() {
   await until("[...document.querySelectorAll('#roles li')][1].innerText.includes('tech-lead') && [...document.querySelectorAll('#roles li')][1].innerText.includes('in chat')", "tech-lead is listed as a member");
 
   await page("[...document.querySelectorAll('#roles button')].find(b => b.innerText.includes('code-reviewer')).click()");
-  await until("document.querySelectorAll('#models li').length === 2", "model list");
-  await page("document.querySelector('#models li').focus()");
-  window.webContents.focus();
-  window.webContents.sendInputEvent({ type: "keyDown", keyCode: "Down" });
-  window.webContents.sendInputEvent({ type: "keyUp", keyCode: "Down" });
-  await until("document.querySelector('#models li').innerText.includes('gpt-6.2-astra')", "down key reorders");
-  await page("document.querySelector('#models li button').click()");
-  await until("document.querySelectorAll('#models li').length === 1 && !document.getElementById('editor-warning').hidden", "warning under 2 models");
+  await until("document.querySelectorAll('#models li').length === 1 && document.getElementById('editor-warning').hidden", "one reviewer model is sufficient");
+  await page("[...document.querySelectorAll('#roles button')].find(b => b.innerText.trim() === 'qa').click()");
+  await until(bar + ".includes('Talking to qa')", "direct QA chat");
+  await press("Back to PM");
   await shot("team-models.png");
 
   await page("const m = document.getElementById('message'); m.value = '/'; m.dispatchEvent(new Event('input'))");

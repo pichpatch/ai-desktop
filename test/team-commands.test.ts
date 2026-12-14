@@ -16,13 +16,13 @@ describe("command files (AC-10, IT-06)", () => {
     expect([...refused]).toEqual([]);
     expect([...commands.keys()]).toEqual(["issue", "review-issue", "implement", "review-pr", "brainstorm", "pentest"]);
     expect(flatten("implement", commands).map((s) => (s.kind === "role" ? s.roles[0] : s.kind))).toEqual([
-      "design", "dev", "qa", "code-reviewer", "tech-lead", "cybersecurity", "design-tester", "code-reviewer",
+      "pm", "qa-lead", "design", "design-lead", "tech-lead", "qa", "dev", "qa", "qa", "code-reviewer", "ask", "qa",
     ]);
     const steps = flatten("issue", commands);
     expect(steps.map((s) => (s.kind === "role" ? s.roles[0] : s.kind))).toEqual([
-      "po", "design-lead", "design-tester", "tech-lead", "cybersecurity", "qa-lead", "ask", "issue-reviewer",
+      "pm", "po", "design-lead", "tech-lead", "cybersecurity", "qa-lead", "ask", "issue-reviewer",
     ]);
-    expect(steps.at(-1)).toMatchObject({ command: "review-issue", all: true, review: true, fixer: "owner-of-part", rounds: 3 });
+    expect(steps.at(-1)).toMatchObject({ command: "review-issue", all: false, fresh: true, review: true, fixer: "owner-of-part", rounds: 3 });
     expect(Object.keys(DEFAULTS)).toEqual(["issue", "review-issue", "implement", "review-pr", "brainstorm", "pentest"]);
   });
 
@@ -33,7 +33,7 @@ describe("command files (AC-10, IT-06)", () => {
     ["  - {role: dev, do: x, review: true}", "line 4: a review step needs a fixer"],
     ["  - {role: dev, do: x, rounds: 4, review: true, fixer: dev}", "line 4: rounds must be 1, 2 or 3"],
     ["  - {role: dev, run: issue}", "line 4: a step has exactly one of"],
-    ["  - {role: issue-reviewer, review: true, fixer: po, do: x}", 'a review by issue-reviewer needs "all: true"'],
+    ["  - {role: qa, fresh: true, do: x}", "fresh and include need a review"],
     ["  - {role: dev, do: x\n", "line "],
   ])("refuses %s with its line", (steps, message) => {
     expect(() => parseCommand(file(steps))).toThrow(message);
@@ -143,7 +143,7 @@ describe("git and gh (AC-15)", () => {
     const f = fake({ "gh issue list": list, "gh issue view": view });
     expect(await f.hub.findIssue("/p", "abc")).toBe(3);
     await f.hub.setReady("/p", 3);
-    expect(f.calls).toContain("gh issue edit 3 --add-label ready to implement");
+    expect(f.calls).toContain("gh issue edit 3 --add-label ready-to-implement");
     expect(f.calls).toContain("gh issue edit 3 --remove-label draft");
   });
 });

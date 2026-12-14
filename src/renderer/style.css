@@ -78,7 +78,9 @@ button[aria-current="true"] { border-color: var(--green); }
 #composer { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--line); align-items: flex-end; }
 #composer textarea { flex: 1; }
 #roles { flex: 1 1 40%; min-height: 80px; }
-#roles li { padding: 0; }
+#roles li { padding: 0; display: flex; align-items: center; }
+#roles button:first-child { min-width: 0; flex: 1; flex-wrap: wrap; }
+#roles button + button { width: auto; color: var(--muted); font-size: 12px; }
 #roles button { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; border-radius: 0; background: none; text-align: left; padding: 6px 12px; }
 #roles button[aria-current="true"] { background: #2a2f38; }
 .dot.free { background: var(--green); }

@@ -361,7 +361,7 @@ export class Turns {
       role,
       kind: "compact",
       sessionId: record.id,
-      prompt: `Write your memory of this project for a new session that starts from nothing but this text. ${instruction}\nReply with the memory only.`,
+      prompt: instruction,
     });
     if (summary.error || !summary.reply) return { ok: false, error: summary.error ?? "it wrote no summary" };
     const seeded = await this.once({
