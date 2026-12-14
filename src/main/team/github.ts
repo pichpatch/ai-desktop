@@ -181,8 +181,10 @@ export function hub(run: Exec): Hub {
     },
     async syncHead(path, head) {
       if (!/^[0-9a-f]{7,64}$/.test(head)) throw new Error("Invalid PR head.");
-      if ((await git(path, "status", "--porcelain")).trim()) throw new Error("Uncommitted work in PR checkout. Check it before continuing.");
-      if ((await git(path, "rev-parse", "HEAD")).trim() !== head) await git(path, "merge", "--ff-only", head);
+      // Leftover test output is no reason to stop; git itself refuses to overwrite an untracked file.
+      if ((await git(path, "rev-parse", "HEAD")).trim() === head) return;
+      if ((await git(path, "status", "--porcelain", "--untracked-files=no")).trim()) throw new Error("Uncommitted work in PR checkout. Check it before continuing.");
+      await git(path, "merge", "--ff-only", head);
       if ((await git(path, "rev-parse", "HEAD")).trim() !== head) throw new Error("Checkout differs from PR head.");
     },
     async removeIfClean(directory, path) {

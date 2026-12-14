@@ -211,6 +211,31 @@ describe("user-selected models", () => {
     expect(h.calls).toHaveLength(1);
   });
 
+  it("switches from a session another model left, without asking it for a summary", async () => {
+    const h = harness((_spec, n) => ({ reply: n === 2 ? "ready" : "ok", sessionId: "s" + n }));
+    h.engine.send("@dev hello");
+    await h.engine.settled();
+    h.engine.setModels("dev", [{ cli: "codex", model: "a", effort: "" }]);
+    await h.engine.changeModels("dev", [{ cli: "claude", model: "b", effort: "" }]);
+    expect(h.calls).toHaveLength(2);
+    expect(h.engine.models("dev")[0].model).toBe("b");
+  });
+
+  it("keeps an OpenCode session to the folder it was made in", async () => {
+    const h = harness((_spec, n) => ({ reply: "ok", sessionId: "s" + n }));
+    h.engine.setModels("dev", [{ cli: "opencode", model: "opencode-go/a", effort: "" }]);
+    h.engine.send("@dev hello");
+    await h.engine.settled();
+    for (let i = 0; i < 2; i++) {
+      h.engine.request("dev", "build", tmpdir());
+      h.engine.wake();
+      await h.engine.settled();
+    }
+    h.engine.send("@dev again");
+    await h.engine.settled();
+    expect(h.calls.map((c) => c.sessionId)).toEqual([undefined, undefined, "s2", "s1"]);
+  });
+
   it("keeps the previous model after a failed probe", async () => {
     const h = harness(() => say("bad"));
     const old = h.engine.models("dev");
@@ -546,6 +571,20 @@ describe("interrupt and juniors (Issue #7)", () => {
     await h.engine.settled();
     expect(h.roles()).toEqual(["pm","po","po","pm"]);
     expect(h.calls[2].sessionId).toBe("s2");
+  });
+
+  it("sends a message naming another role to it, not as the answer to a helper's question", async () => {
+    const h = harness((_spec, n) => ({ reply: ["@po: check it", "Which?\nResult: waiting for user", "noted", "done", "complete"][n - 1], sessionId: "s" + n }));
+    h.engine.send("plan");
+    await h.engine.settled();
+    h.engine.send("@dev what is the date?");
+    await h.engine.settled();
+    expect(h.roles()).toEqual(["pm", "po", "dev"]);
+    expect(h.engine.view().direct).toBe("po");
+    expect(() => h.engine.endTalk()).not.toThrow();
+    h.engine.send("the first");
+    await h.engine.settled();
+    expect(h.roles()).toEqual(["pm", "po", "dev", "po", "pm"]);
   });
 
   it("brings a role asking a question into direct talk", async () => {

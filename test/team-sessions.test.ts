@@ -551,7 +551,7 @@ describe("agy asks in its reply (Issue #8)", () => {
 
   it("AC-03 compacts into a new conversation seeded with its own summary", async () => {
     const h = await harness(async (spec) => {
-      if (spec.prompt.startsWith("Keep: every confirmed")) return ok("MEMORY OF DEV", "old");
+      if (spec.prompt.startsWith("Write your memory") && spec.prompt.endsWith("Reply with the memory only.")) return ok("MEMORY OF DEV", "old");
       if (spec.prompt.includes("Your memory from before")) return ok("ok", "new");
       return ok("done", "old");
     }, { dev: agy() });

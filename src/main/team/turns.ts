@@ -78,6 +78,10 @@ export interface OnceOut extends RunResult {
 
 const str = (v: unknown, max = 4000): string => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
+/** Asks a session for its memory; the instruction alone only says what to keep. */
+export const summaryPrompt = (instruction: string): string =>
+  `Write your memory of this project for a new session that starts from nothing but this text. ${instruction}\nReply with the memory only.`;
+
 export class Turns {
   /** The fork session of each open topic. */
   private forks = new Map<number, string>();
@@ -361,7 +365,7 @@ export class Turns {
       role,
       kind: "compact",
       sessionId: record.id,
-      prompt: instruction,
+      prompt: summaryPrompt(instruction),
     });
     if (summary.error || !summary.reply) return { ok: false, error: summary.error ?? "it wrote no summary" };
     const seeded = await this.once({

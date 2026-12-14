@@ -113,7 +113,7 @@ After any compaction (timer, 60% rule or the `compact` button), the app reads th
 | plan.md | Now |
 | --- | --- |
 | Each role has an ordered model list and the app falls back to the next | One active model per role. Saved alternatives are selected manually. |
-| A call resumes the role's CLI session and the process ends after each answer | One long-lived main session per role (forks per topic). Hosts: Claude Code, Codex `agy` and OpenCode. |
+| A call resumes the role's CLI session and the process ends after each answer | One long-lived main session per role (forks per topic). Hosts: Claude Code, Codex `agy` and OpenCode. OpenCode also keeps one per command checkout: it cannot resume a session from another folder. |
 | `@role: request` at the end of a reply | `team_ask`, relayed by the app, with forks. |
 | Handoff after a limit by switching model | A role at its limit waits for the user. A provider change needs a successful summary. |
 | Reviewers never see the conversation | Independent review sessions use the selected model. |
