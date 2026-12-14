@@ -11,7 +11,7 @@ describe("/issue (AC-11, AC-13)", () => {
   it("runs the default steps in order, then asks; review leads to ready and removes the checkouts", async () => {
     const h = harness(agreeable);
     await type(h, "issue", "add dark mode");
-    expect(h.roles()).toEqual(["po", "design-lead", "pm", "tech-lead", "pm", "qa-lead"]);
+    expect(h.roles()).toEqual(["pm", "po", "design-lead", "tech-lead", "cybersecurity", "qa-lead"]);
     expect(h.view()).toMatchObject({ status: "waiting", waits: "ask", options: ["Review", "Keep draft"], issue: 7 });
     expect(h.calls[0].prompt).toContain("ai-desktop-run: run-1");
     expect(h.calls[1].prompt).toContain("The Issue is #7");
@@ -19,11 +19,29 @@ describe("/issue (AC-11, AC-13)", () => {
     await press(h, "option:0");
     expect(h.view().status).toBe("done");
     const reviewers = h.calls.slice(6);
-    expect(reviewers.map((c) => `${c.role} ${c.choice.model}`)).toEqual(["issue-reviewer claude-fable-5-2", "issue-reviewer gpt-6.2-astra"]);
-    // AC-28: each is told which model it is and works in its own checkout.
-    expect(reviewers[1].prompt).toContain("running as the model codex · gpt-6.2-astra");
-    expect(reviewers[0].cwd).not.toBe(reviewers[1].cwd);
-    expect(h.events).toEqual(["add 1", "add 2", "ready 7", "remove 1", "remove 2"]);
+    expect(reviewers.map(c => c.role)).toEqual(["issue-reviewer"]);
+    expect(reviewers[0].prompt).toContain("without comments");
+    expect(h.events).toEqual(["add 1", "ready 7", "remove 1"]);
+  });
+
+  it("routes a role question back to the same session before continuing", async () => {
+    let asked = false;
+    const h = harness((spec, n) => {
+      if (spec.role === "po" && !asked) {
+        asked = true;
+        return say("Which customers?\nResult: waiting for user");
+      }
+      return agreeable(spec,n);
+    });
+    await type(h, "issue", "idea");
+    expect(h.view().replyRole).toBe("po");
+    expect(h.roles()).toEqual(["pm","po"]);
+    h.runner.message("Retail only");
+    await h.idle();
+    expect(h.calls[2]).toMatchObject({role:"po", sessionId:"s1"});
+    expect(h.calls[2].prompt).toContain("Retail only");
+    expect(h.view().waits).toBe("ask");
+    expect(readFileSync(join(h.sessionDir,"lifecycle.jsonl"),"utf8")).not.toContain("Retail only");
   });
 
   it("keeps a draft when you say so", async () => {
@@ -34,31 +52,25 @@ describe("/issue (AC-11, AC-13)", () => {
     expect(h.events).toEqual([]);
   });
 
-  it.each([
-    ["yes", true],
-    ["no", false],
-    ["hard to say", true],
-  ])("IT-07 pm answers sensitive %s", async (answer, runs) => {
-    const h = harness((spec, nth) => (spec.role === "pm" && spec.prompt.includes("secrets") ? say(answer) : agreeable(spec, nth)));
-    await type(h, "issue", "idea");
-    expect(h.roles().includes("cybersecurity")).toBe(runs);
+  it("does not skip security or add a design tester even on a new layout", async () => {
+    const h = harness(agreeable);
+    await type(h, "issue", "new layout");
+    expect(h.roles()).toContain("cybersecurity");
+    expect(h.roles()).not.toContain("design-tester");
   });
 
-  it.each([
-    ["yes", true],
-    ["no", false],
-  ])("IT-18 pm answers new layout %s", async (answer, runs) => {
-    const h = harness((spec, nth) => (spec.role === "pm" && spec.prompt.includes("wireframe") ? say(answer) : agreeable(spec, nth)));
-    await type(h, "issue", "idea");
-    expect(h.roles().includes("design-tester")).toBe(runs);
-    expect(h.view().answers).toContainEqual({ key: "new-layout", yes: runs });
+  it("rejects an incomplete body before any reviewer runs", async () => {
+    const h = harness(agreeable, {body: "## QA\nPending: qa-lead"});
+    await type(h, "review-issue", "#7");
+    expect(h.view().status).toBe("stopped");
+    expect(h.roles()).toEqual([]);
   });
 
   it("skips the parts an existing draft already has", async () => {
     const h = harness(agreeable, { body: "## Progress\n- [x] PO\n- [x] Design\n- [ ] Technical\n" });
     await type(h, "issue", "#7");
     // No po, design-lead or wireframe question: those parts are ticked.
-    expect(h.roles()).toEqual(["tech-lead", "pm", "qa-lead"]);
+    expect(h.roles()).toEqual(["pm", "tech-lead", "cybersecurity", "qa-lead"]);
   });
 
   it("asks for the input when typed alone", async () => {
@@ -104,7 +116,7 @@ describe("starting and stopping (AC-07, AC-09, AC-15, SEC-1)", () => {
   it("takes turns in the project folder when there is no commit to check out", async () => {
     const h = harness(agreeable, { noCommit: true });
     await type(h, "review-issue", "#3");
-    expect(h.calls.map((c) => c.cwd)).toEqual([h.root, h.root]);
+    expect(h.calls.map((c) => c.cwd)).toEqual([h.root]);
     expect(h.events).toEqual(["ready 3"]);
   });
 
@@ -143,7 +155,7 @@ describe("starting and stopping (AC-07, AC-09, AC-15, SEC-1)", () => {
     await type(h, "issue");
     h.runner.message("#7");
     await h.idle();
-    expect(h.roles()[0]).toBe("design-lead");
+    expect(h.roles().slice(0,2)).toEqual(["pm", "design-lead"]);
   });
 
   it("IT-11 says what is missing and runs nothing", async () => {
@@ -154,12 +166,11 @@ describe("starting and stopping (AC-07, AC-09, AC-15, SEC-1)", () => {
     expect(h.runner.view()).toBeUndefined();
   });
 
-  it("says so at start when a review has only 1 model registered", async () => {
+  it("runs with one registered model", async () => {
     const h = harness(agreeable);
     h.engine.setModels("issue-reviewer", [{ cli: "claude", model: "m", effort: "" }]);
     await type(h, "review-issue", "#3");
-    expect(h.chat()).toContain("Register at least 2 models for issue-reviewer");
-    expect(h.calls).toEqual([]);
+    expect(h.calls.map(c => c.choice.model)).toEqual(["m"]);
   });
 
   it("Pause then Stop ends the running role and frees the session", async () => {
@@ -193,11 +204,11 @@ describe("starting and stopping (AC-07, AC-09, AC-15, SEC-1)", () => {
     await slow.runner.act("pause");
     end();
     await h.idle();
-    expect(h.roles()).toEqual(["po"]);
+    expect(h.roles()).toEqual(["pm","po"]);
     expect(slow.runner.view()).toMatchObject({ status: "paused", issue: 7 });
     await slow.runner.act("resume");
     await h.idle();
-    expect(h.roles()).toEqual(["po", "design-lead", "pm", "tech-lead", "pm", "qa-lead"]);
+    expect(h.roles()).toEqual(["pm", "po", "design-lead", "tech-lead", "cybersecurity", "qa-lead"]);
   });
 
   it("IT-05 is paused after a quit and resumes at the same step without redoing step 1", async () => {
@@ -212,12 +223,12 @@ describe("starting and stopping (AC-07, AC-09, AC-15, SEC-1)", () => {
     expect(h.calls).toEqual([]);
     await again.runner.act("resume");
     await h.idle();
-    expect(h.roles()).toEqual(["design-lead", "pm", "tech-lead", "pm", "qa-lead"]);
+    expect(h.roles()).toEqual(["design-lead", "tech-lead", "cybersecurity", "qa-lead"]);
   });
 
   it("IT-20 finds the Issue made before a quit by its run line, so there is no second one", async () => {
     let made: number | undefined;
-    const h = harness((spec, nth) => (spec.role === "po" ? "hang" : agreeable(spec, nth)), { found: () => made });
+    const h = harness((spec, nth) => (spec.role === "pm" ? "hang" : agreeable(spec, nth)), { found: () => made });
     await type(h, "issue", "idea");
     h.runner.shutdown();
     h.engine.shutdown();
@@ -229,27 +240,27 @@ describe("starting and stopping (AC-07, AC-09, AC-15, SEC-1)", () => {
     await h.idle();
     expect(again.runner.view()!.issue).toBe(9);
     expect(h.calls.filter((c) => c.role === "po")).toHaveLength(1);
-    expect(h.roles()[1]).toBe("design-lead");
+    expect(h.roles().at(-4)).toBe("design-lead");
   });
 });
 
 describe("/review-issue (AC-12, AC-14, AC-16)", () => {
   const concerns = (part: string): Answer => say(`Part: ${part}\nThis is missing.\nVerdict: concerns`);
 
-  it("IT-08 stops at the round limit after 3 rounds; only your pass sets the label", async () => {
+  it("IT-08 stops at the round limit after 3 rounds; cannot bypass missing acceptance", async () => {
     const h = harness((spec, nth) => (reviewing(spec) ? concerns("Technical") : agreeable(spec, nth)));
     await type(h, "review-issue", "#3");
     expect(h.view()).toMatchObject({ status: "round-limit", round: "round 3 of 3" });
-    expect(h.roles().filter((r) => r === "issue-reviewer")).toHaveLength(6);
+    expect(h.roles().filter((r) => r === "issue-reviewer")).toHaveLength(3);
     expect(h.roles().filter((r) => r === "tech-lead")).toHaveLength(2);
     expect(h.roles().at(-1)).toBe("pm");
     expect(h.events.filter((e) => e.startsWith("ready"))).toEqual([]);
     await press(h, "pass");
-    expect(h.view().status).toBe("done");
-    expect(h.events).toContain("ready 3");
+    expect(h.view().status).toBe("stopped");
+    expect(h.events).not.toContain("ready 3");
   });
 
-  it("resumes each reviewer's own session in the next round with what changed", async () => {
+  it("starts fresh each round without prior findings", async () => {
     let round = 0;
     const h = harness((spec, nth) => {
       if (!reviewing(spec)) return say(spec.role === "tech-lead" ? "I added the limit." : "ok");
@@ -258,32 +269,31 @@ describe("/review-issue (AC-12, AC-14, AC-16)", () => {
     });
     await type(h, "review-issue", "#3");
     const second = h.calls.filter(reviewing)[2];
-    expect(second.sessionId).toBe("rclaude");
-    expect(second.prompt).toContain("I added the limit.");
-    expect(second.prompt).not.toContain("ROLE FILE");
+    expect(second.sessionId).toBeUndefined();
+    expect(second.prompt).not.toContain("I added the limit.");
+    expect(second.prompt).toContain("ROLE FILE");
     expect(h.view().status).toBe("done");
   });
 
-  it("IT-09 does not pass with one answer; Try again continues when the model is back", async () => {
+  it("IT-09 does not pass without an answer; Try again continues when the model is back", async () => {
     let limited = true;
-    const h = harness((spec, nth) => (spec.choice.cli === "codex" && limited ? { limit: {} } : agreeable(spec, nth)));
+    const h = harness((spec, nth) => (reviewing(spec) && limited ? { limit: {} } : agreeable(spec, nth)));
     await type(h, "review-issue", "#3");
-    expect(h.view()).toMatchObject({ status: "too-few-answers", unavailable: ["codex · gpt-6.2-astra"] });
+    expect(h.view()).toMatchObject({ status: "too-few-answers", unavailable: ["claude · claude-fable-5-2"] });
     expect(h.events.filter((e) => e.startsWith("ready"))).toEqual([]);
     limited = false;
     await press(h, "try-again");
     expect(h.view().status).toBe("done");
-    // The model that had answered is not asked again.
-    expect(h.calls.filter((c) => c.choice.cli === "claude")).toHaveLength(1);
+    expect(h.calls.filter(reviewing)).toHaveLength(2);
     expect(h.events).toContain("ready 3");
   });
 
-  it("IT-10 asks once for a missing verdict, then counts concerns", async () => {
+  it("IT-10 asks once for a missing verdict, then waits for retry", async () => {
     const h = harness((spec, nth) => (reviewing(spec) ? say("Looks odd.") : agreeable(spec, nth)));
     await type(h, "review-issue", "#3");
     const first = h.calls.filter(reviewing).filter((c) => c.choice.cli === "claude");
     expect(first[1].prompt).toContain("End your reply with exactly");
-    expect(h.view().status).toBe("round-limit");
+    expect(h.view().status).toBe("too-few-answers");
   });
 
   it("IT-19 sends concerns about two parts to both owners in turn", async () => {
@@ -291,8 +301,8 @@ describe("/review-issue (AC-12, AC-14, AC-16)", () => {
     const h = harness((spec, nth) => {
       if (!reviewing(spec)) return say("fixed");
       asked++;
-      if (asked > 2) return say("Verdict: accept");
-      return concerns(spec.choice.cli === "claude" ? "QA Preparation" : "Technical");
+      if (asked > 1) return say("Verdict: accept");
+      return concerns("Technical\nMissing AC-1");
     });
     await type(h, "review-issue", "#3");
     expect(h.roles().filter((r) => r !== "issue-reviewer")).toEqual(["tech-lead", "qa-lead"]);
@@ -307,7 +317,7 @@ describe("/review-issue (AC-12, AC-14, AC-16)", () => {
       return say(fixed === 1 ? "Needs owner: which database?" : "done");
     });
     await type(h, "review-issue", "#3");
-    expect(h.view()).toMatchObject({ status: "waiting", waits: "owner", why: "which database?" });
+    expect(h.view()).toMatchObject({ status: "waiting", waits: "owner", why: "tech-lead — which database?" });
     expect(h.runner.message("SQLite")).toBe(true);
     await h.idle();
     expect(h.calls.filter((c) => c.role === "tech-lead")[1].prompt).toContain("SQLite");
@@ -340,7 +350,7 @@ describe("what a command records (AC-17, AC-31, AC-32)", () => {
     expect(h.notes).toEqual(["/review-issue is done"]);
   });
 
-  it("counts tokens, pay-as-you-go apart, running totals once, and says when some are unknown", async () => {
+  it("counts tokens for three fresh reviews, and says when some are unknown", async () => {
     let round = 0;
     const h = harness((spec) => {
       if (!reviewing(spec)) return say("fixed");
@@ -350,7 +360,7 @@ describe("what a command records (AC-17, AC-31, AC-32)", () => {
       return { reply: verdict, sessionId: spec.choice.cli, updates: [tokens] };
     });
     await type(h, "review-issue", "#3");
-    expect(h.view().tokens).toBe("2,000 tokens · [api] 200 · some unknown");
+    expect(h.view().tokens).toBe("3,000 tokens · some unknown");
   });
 
   it("names no model's reply in the notification when it waits", async () => {

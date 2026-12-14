@@ -25,7 +25,7 @@ export const ROLES = [
 export const MEMBERS: string[] = ["po", "tech-lead", "design-lead", "qa-lead", "devops", "cybersecurity"];
 
 /** Reviewers never get the conversation, and until commands exist they never resume a session. */
-export const REVIEWERS: string[] = ["code-reviewer", "issue-reviewer"];
+export const REVIEWERS: string[] = ["code-reviewer", "issue-reviewer", "design-tester"];
 
 const JUNIOR_OF: Record<string, string> = { dev: "junior-dev", qa: "junior-qa", design: "junior-design" };
 
@@ -37,7 +37,8 @@ export function isRole(name: string): boolean {
 /** Whether an agent's `@` may run that role. Only the owner calls devops. Test: test/team-engine.test.ts */
 export function mayCall(from: string, to: string): boolean {
   if (from === "pm") return to !== "devops" && to !== "pm";
-  return JUNIOR_OF[from] === to;
+  if (from === "qa-lead" && ["design-lead", "tech-lead", "cybersecurity"].includes(to)) return true;
+  return JUNIOR_OF[from] === to || (from === "design" && to === "design-tester");
 }
 
 const claude = (model: string): ModelChoice => ({ cli: "claude", model, effort: "medium" });
@@ -45,12 +46,21 @@ const codex = (model: string): ModelChoice => ({ cli: "codex", model, effort: "m
 
 /** A new session's models for a role: the one in use first. Test: test/team-engine.test.ts */
 export function defaultModels(role: string): ModelChoice[] {
-  const second = codex(role.startsWith("junior-") ? "gpt-6-luna" : "gpt-6.2-astra");
-  if (role === "pm") return [{ cli: "opencode", model: "opencode-go/deepseek-v4.1-flash", effort: "" }, second];
-  if (["po", "tech-lead", "design-lead", "qa-lead", "cybersecurity"].includes(role)) return [claude("claude-opus-5-5"), second];
-  if (REVIEWERS.includes(role)) return [claude("claude-fable-5-2"), second];
-  if (["dev", "qa", "design", "devops"].includes(role)) return [claude("claude-sonnet-5-5"), second];
-  return [claude("claude-haiku-5-5"), second];
+  // Keep the PM's primary model. Each specialist uses the shared Agents table.
+  const open = (model: string, effort = ""): ModelChoice => ({ cli: "opencode", model: "opencode-go/" + model, effort });
+  switch (role) {
+    case "pm": return [open("deepseek-v4.1-flash"), codex("gpt-6.3-astra")];
+    case "design-lead": return [codex("gpt-6.3-astra")];
+    case "cybersecurity": return [codex("gpt-6.2-sol")];
+    case "design": case "qa": case "code-reviewer": return [open("hy4-flash")];
+    case "design-tester": return [open("minimax-m3.1-flash")];
+    case "junior-design": return [codex("gpt-6-luna")];
+    case "junior-qa": return [open("deepseek-v4.1-flash", "high")];
+    case "junior-dev": return [claude("claude-haiku-5-5")];
+    case "issue-reviewer": return [claude("claude-fable-5-2")];
+    case "dev": case "devops": return [claude("claude-sonnet-5-5")];
+    default: return [claude("claude-opus-5-5")];
+  }
 }
 
 /**

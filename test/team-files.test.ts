@@ -58,7 +58,10 @@ function fakeSkills(): string {
     "[security](../cybersecurity/SKILL.md). See [docs](https://example.test/x).\n");
   write("devops/SKILL.md", "# Devops\n\nRun [health](health.py).\n");
   write("devops/health.py", "print()\n");
-  write("shared/contract/SKILL.md", "# Contract\n\nSHARED RULES. More in [brainstorm](brainstorm.md).\n");
+  write("compact/SKILL.md", "# Compact\nKeep decisions.");
+  write("workflows/my-issue/SKILL.md", "CLI ONLY CONTENT");
+  write("shared/nested/SKILL.md", "Nested shared rules");
+  write("shared/contract/SKILL.md", "# Contract\n\nSHARED RULES. [nested](../nested/SKILL.md). [CLI](../../workflows/my-issue/SKILL.md). More in [brainstorm](brainstorm.md).\n");
   return source;
 }
 
@@ -69,7 +72,10 @@ describe("role files (AC-30)", () => {
 
   it("builds one file for each of the 16 roles and none for pentest", () => {
     const files = readdirSync(out).filter((f) => f.endsWith(".md")).sort();
-    expect(files).toEqual([...ROLES].map((r) => `${r}.md`).sort());
+    expect(role("compact")).toContain("Keep decisions.");
+    expect(role("pm")).toContain("Nested shared rules");
+    expect(role("pm")).not.toContain("CLI ONLY CONTENT");
+    expect(files).toEqual([...ROLES, "compact"].map((r) => `${r}.md`).sort());
   });
 
   it("points every role to the skill index and lets it read a listed skill (Issue #7)", () => {
@@ -89,8 +95,8 @@ describe("role files (AC-30)", () => {
     expect(role("pm")).not.toContain("name: pm");
   });
 
-  it("gives code-reviewer the security skill and copies the devops files", () => {
-    expect(role("code-reviewer")).toContain("# Skill of cybersecurity");
+  it("keeps cybersecurity separate and copies the devops files", () => {
+    expect(role("code-reviewer")).not.toContain("# Skill of cybersecurity");
     expect(readFileSync(join(out, "devops", "health.py"), "utf8")).toBe("print()\n");
     expect(role("devops")).toContain(join(out, "devops", "health.py"));
   });

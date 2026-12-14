@@ -1,6 +1,7 @@
-// One session's role calls: who runs next, the `@` chain and its limits, and moving to the next
-// model when one is not available. Everything it must remember is in the session's files.
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+// One session's role calls: who runs next, the `@` chain and its limits, and user-selected models.
+// Everything it must remember is in the session's files.
+import { appendFileSync, mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import type { RunSpec, Update } from "./adapters";
 import type { TeamBridge } from "./bridge";
@@ -12,7 +13,7 @@ import { choiceKey, choiceLabel, contextWindow, defaultModels, isRole, mayCall, 
 import type { Handle, RunResult } from "./runner";
 import type { Store } from "./store";
 import { type Topic, type TopicHost, Topics } from "./topics";
-import { type SessionRecord, Turns } from "./turns";
+import { summaryPrompt, type SessionRecord, Turns } from "./turns";
 
 const MAX_LEVELS = 3;
 const MAX_RUNS = 10;
@@ -94,6 +95,7 @@ interface Job {
   from: string;
   request: string;
   level: number;
+  question?: boolean;
   report?: boolean;
   /** On a report call: the request another role made that this role is still answering. */
   asked?: { from: string; request: string; id: number };
@@ -102,6 +104,7 @@ interface Job {
   why?: string;
   /** Part of what a command asked for, so the command decides when it may start. */
   command?: boolean;
+  once?: boolean;
   /** Where it works when not the project folder: a command's branch checkout in the session. */
   cwd?: string;
   /** Part of a team discussion: one view, no tools, and nothing it asks for runs. */
@@ -110,8 +113,7 @@ interface Job {
   cut?: Progress;
 }
 
-/** The name a role's saved session has for the folder it was made in. Test: test/team-engine.test.ts */
-const sessionName = (role: string, cwd?: string): string => (cwd ? `${role} ${cwd}` : role);
+const DIRECT = [...MEMBERS, "dev", "qa", "design"];
 
 /** What a running command is told about the calls it asked for. */
 export interface Hooks {
@@ -141,7 +143,7 @@ interface Queue {
 
 interface Config {
   roles: Record<string, ModelChoice[]>;
-  /** By role, and by role and checkout: a CLI keeps its sessions by folder. */
+  /** One current session per role, shared with workflow turns; OpenCode also has one per checkout. */
   sessions: Record<string, SessionRecord>;
   /** Who is in the chat besides pm. */
   members: string[];
@@ -163,6 +165,27 @@ export class Engine {
   private again = false;
   private closed = false;
   private waiters = new Map<number, (reply: string | undefined) => void>();
+  private direct?: string;
+  talk(role?: string): void {
+    if (role && !DIRECT.includes(role)) throw new Error("This role is not available for direct chat.");
+    const asking = this.queue?.jobs.filter(j => j.question) ?? [];
+    if (asking.length && !asking.some(j => j.role === role)) throw new Error("Reply to the waiting role first.");
+    if (this.direct) this.audit("talk.end", this.direct);
+    this.direct = role;
+    if (role) this.audit("talk.start", role);
+    this.deps.changed();
+  }
+
+  /** Back to pm, unless a role still waits for your answer. */
+  endTalk(): void {
+    if (!this.queue.jobs.some(j => j.question)) this.talk();
+  }
+
+  audit(event: string, role: string, choice?: ModelChoice, session?: string, state?: string): void {
+    const entry = { at: new Date().toISOString(), event, role, cli: choice?.cli, model: choice?.model, effort: choice?.effort, session, state };
+    appendFileSync(this.file("lifecycle.jsonl"), JSON.stringify(entry) + "\n", { mode: 0o600 });
+  }
+
   private replies = new Map<number, string>();
   hooks: Hooks | undefined;
   readonly compactor: Compactor;
@@ -180,8 +203,8 @@ export class Engine {
       skillsDir: deps.skills.dir,
       roleFile: (role) => deps.skills.roleFile(role),
       choice: (role) => this.config().roles[role]?.[0],
-      session: (role) => this.config().sessions[sessionName(role, undefined)],
-      setSession: (role, record) => this.setSession(role, undefined, record),
+      session: (role) => this.config().sessions[role],
+      setSession: (role, record) => this.setSession(role, record),
       chat: () => this.chat(),
       ready: (cli, choice) => deps.ready(cli, choice),
       notice: (text) => this.notice(text),
@@ -190,7 +213,12 @@ export class Engine {
         const now = deps.availability.now();
         deps.availability.mark(choiceKey(choice), resetsAt ? Math.max(resetsAt * 1000, now + 60_000) : now + RETRY_AFTER_MS, why);
       },
-      run: (spec, onUpdate) => deps.run(spec, onUpdate),
+      run: (spec, onUpdate) => {
+        this.audit(spec.sessionId ? "continue" : "start", spec.role, spec.choice, spec.sessionId);
+        const handle = deps.run(spec, onUpdate);
+        void handle.result.then(result => this.audit(result.error || result.stopped ? "failed" : "report", spec.role, spec.choice, result.sessionId));
+        return handle;
+      },
       lock: (run) => deps.lock(deps.project.directory, run),
       topics: () => this.topics,
       bridge: deps.bridge,
@@ -215,7 +243,12 @@ export class Engine {
     this.compactor = new Compactor(
       {
         clock,
-        perform: (role) => this.turns.compact(role),
+        perform: async (role) => {
+          const before = this.config().sessions[role]?.id;
+          const result = await this.turns.compact(role);
+          this.audit(result.ok ? "compact" : "failed", role, this.models(role)[0], this.config().sessions[role]?.id, before);
+          return result;
+        },
         alert: (text) => this.alert(text),
         changed: () => deps.changed(),
         save: (activity) => deps.store.write(this.file("sessions.yaml"), { activity }),
@@ -231,15 +264,18 @@ export class Engine {
     // Nothing starts by itself after a restart: the cut-off call waits for Retry. Only the call
     // that was running has unfinished work, and its cut session is not resumed.
     const cut = this.queue.jobs.find((j) => j.id === this.queue.running);
-    const first = cut ?? this.queue.jobs.find((j) => !j.blocked);
+    const question = this.queue.jobs.find(j => j.question && DIRECT.includes(j.role));
+    if (question) this.direct = question.role;
+    const first = cut ?? this.queue.jobs.find((j) => !j.blocked && j.msg !== question?.msg);
     if (first) first.blocked ??= "interrupted";
     // Only your own click starts devops, also from a saved queue.
     for (const job of this.queue.jobs) if (job.role === "devops") job.blocked = "interrupted";
     this.queue.running = undefined;
     this.writeConfig(this.config());
-    if (cut) {
+    if (cut?.once) this.drop(cut.msg);
+    else if (cut) {
       cut.handoff = true;
-      this.setSession(cut.role, cut.cwd, undefined);
+      this.forgetSession(cut);
     }
     this.save();
   }
@@ -316,11 +352,25 @@ export class Engine {
     this.writeConfig(config);
   }
 
+  /**
+   * The name a role's saved session has. A role has one, except for OpenCode, which hangs when it
+   * resumes from another folder than the one the session was made in. Test: test/team-engine.test.ts
+   */
+  private slot(role: string, cli: ModelChoice["cli"], cwd: string): string {
+    return cli === "opencode" && cwd !== this.deps.project.directory ? `${role} ${cwd}` : role;
+  }
+
+  /** Forgets the session a cut-off call used. Side effect: writes config.yaml. */
+  private forgetSession(job: Job): void {
+    const cli = this.config().roles[job.role][0].cli;
+    this.setSession(this.slot(job.role, cli, job.cwd ?? this.deps.project.directory), undefined);
+  }
+
   /** Remembers or forgets a role's CLI session. Side effect: writes config.yaml. Test: test/team-engine.test.ts */
-  private setSession(role: string, cwd: string | undefined, session: Config["sessions"][string] | undefined): void {
+  private setSession(role: string, session: Config["sessions"][string] | undefined): void {
     const config = this.config();
-    if (session) config.sessions[sessionName(role, cwd)] = session;
-    else delete config.sessions[sessionName(role, cwd)];
+    if (session) config.sessions[role] = session;
+    else delete config.sessions[role];
     this.writeConfig(config);
   }
 
@@ -475,10 +525,23 @@ export class Engine {
     if (!message) return;
     this.append({ from: "you", text: message, kind: "message" });
     const { roles, unknown } = ownerTargets(message);
+    const pending = this.queue.jobs.find(j => j.question && j.role === this.direct);
+    if (pending && !unknown.length && roles.every(r => r === pending.role)) {
+      pending.request = message;
+      pending.question = false;
+      this.audit("from.user", pending.role);
+      this.talk(this.queue.jobs.find(j => j.question)?.role);
+      this.save();
+      this.pump();
+      return;
+    }
     unknown.forEach((name) => this.notice(`There is no role named ${name}.`));
     if (!roles.length && unknown.length) return;
+    if (roles.some(r => REVIEWERS.includes(r))) return this.notice("Use a review command for a fresh reviewer.");
+    if (roles.length && this.direct) this.endTalk();
     const msg = this.queue.next++;
-    for (const role of roles.length ? roles : ["pm"]) {
+    for (const role of roles.length ? roles : [this.direct ?? "pm"]) {
+      this.audit("from.user", role);
       this.join(role);
       this.queue.jobs.push({ id: this.queue.next++, msg, role, from: "you", request: message, level: 1 });
     }
@@ -510,7 +573,7 @@ export class Engine {
   private cutIns(): Job[] {
     const running = this.active?.job;
     if (!running || running.command || running.discussion) return [];
-    const held = new Set(this.queue.jobs.filter((j) => j.blocked).map((j) => j.msg));
+    const held = new Set(this.queue.jobs.filter((j) => j.blocked || j.question).map((j) => j.msg));
     return this.queue.jobs.filter(
       (j) => j.role === running.role && j.from === "you" && j.level === 1 && j.msg !== running.msg && !held.has(j.msg) && !j.report && !j.command && !j.discussion,
     );
@@ -529,9 +592,9 @@ export class Engine {
   }
 
   /** A role call for a command; `wake` starts it, after the command has noted its number. Test: test/team-command-run.test.ts */
-  request(role: string, text: string, cwd?: string): number {
+  request(role: string, text: string, cwd?: string, once = false): number {
     const msg = this.queue.next++;
-    this.queue.jobs.push({ id: this.queue.next++, msg, role, from: "command", request: text, level: 1, command: true, cwd });
+    this.queue.jobs.push({ id: this.queue.next++, msg, role, from: "command", request: text, level: 1, command: true, cwd, once });
     this.save();
     return msg;
   }
@@ -615,9 +678,10 @@ export class Engine {
       active.stop = true;
       return active.handle.stop("stop");
     }
-    const waiting = this.queue.jobs.find((j) => j.blocked);
+    const waiting = this.queue.jobs.find((j) => j.blocked || j.question);
     if (waiting) {
       this.drop(waiting.msg);
+      if (waiting.question) this.talk();
       return this.notice(`Dropped the unfinished request for ${waiting.role}.`);
     }
     if (!active) return;
@@ -626,7 +690,7 @@ export class Engine {
     this.drop(active.job.msg);
   }
 
-  /** Moves the running role to its next model. Side effect: kills the run. Test: test/team-engine.test.ts */
+  /** Legacy switch action. Stops the call and waits for a selection. Side effect: kills the run. Test: test/team-engine.test.ts */
   switchModel(): void {
     this.active?.handle?.stop("switch");
   }
@@ -666,9 +730,59 @@ export class Engine {
     const valid = Array.isArray(models) ? models.map(validChoice).filter((c) => c !== undefined) : [];
     if (!isRole(role) || !valid.length) throw new Error("A role needs at least one model");
     const config = this.config();
+    const old = config.roles[role][0];
+    const next = valid[0];
+    const record = config.sessions[role];
+    if (record && record.key === choiceKey(old) && old.cli === next.cli && old.account === next.account) record.key = choiceKey(next);
+    this.audit("model", role, next, record?.id, choiceKey(old));
     config.roles[role] = valid;
     this.writeConfig(config);
     this.deps.changed();
+  }
+
+  /** Validate the selected provider without sending it project content. Serialize with role turns. */
+  async changeModels(role: string, models: unknown): Promise<void> {
+    const next = Array.isArray(models) && validChoice(models[0]);
+    if (!isRole(role) || !next || /(?:^|[-/:])free\b/i.test(next.model)) throw new Error("Choose a valid paid model.");
+    await this.deps.lock(this.deps.project.directory, async () => {
+      const old = this.models(role)[0];
+      if (choiceKey(old) === choiceKey(next) && old.effort === next.effort) return this.setModels(role, models);
+      const folder = mkdtempSync(join(tmpdir(), "aid-check-"));
+      try {
+        const ready = await this.deps.ready(next.cli, next);
+        if (!ready.ok) throw new Error(ready.why);
+        const probe = await this.deps.run({ role, choice: next, cwd: folder, extraDirs: [], readOnly: true, prompt: "Reply with exactly one word: ready" }, () => {}).result;
+        if (probe.reply?.trim() !== "ready") throw new Error("Model check failed. Kept the current model.");
+        this.audit("test", role, next, undefined, "ready");
+        const record = this.config().sessions[role];
+        // A session another model left (an older fallback) cannot be resumed with this one.
+        if (record && record.key !== choiceKey(old)) {
+          this.setSession(role, undefined);
+          this.compactor.forget(role);
+        } else if (record && !REVIEWERS.includes(role) && (old.cli !== next.cli || old.account !== next.account)) {
+          const cwd = this.deps.project.directory;
+          this.audit("continue", role, old, record.id);
+          const summary = await this.deps.run({ role, choice: old, cwd, extraDirs: [], sessionId: record.id, prompt: summaryPrompt(this.compactInstruction()) }, () => {}).result;
+          if (!summary.reply?.trim()) throw new Error(`No compact summary. Kept the current model. To switch without the old session, press New session for ${role}, then switch.`);
+          this.audit("report", role, old, record.id, "summary");
+          const seed = await this.deps.run({ role, choice: next, cwd, extraDirs: [this.deps.skills.dir],
+            prompt: [this.deps.skills.roleFile(role), "Continue from your summary. Check actual state before continuing. Reply ready only.", summary.reply].join("\n\n") }, () => {}).result;
+          if (!seed.sessionId || !seed.reply) throw new Error("Handover failed. Kept the current model.");
+          this.audit("start", role, next, seed.sessionId);
+          this.setSession(role, { key: choiceKey(next), id: seed.sessionId, seen: record.seen, compacted: true });
+          this.audit("compact", role, next, seed.sessionId, record.id);
+          this.compactor.forget(role);
+          this.compactor.restore(role, Date.now(), true, seed.context, contextWindow(next));
+        }
+        this.setModels(role, models);
+        this.notice(role + " switched to " + choiceLabel(next) + ". Model check passed.");
+      } catch (error) {
+        this.audit("failed", role, next);
+        throw error;
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    });
   }
 
   /** Ends the running call without losing it; used when the app quits. Test: test/team-engine.test.ts */
@@ -704,7 +818,7 @@ export class Engine {
           ...(account?.problem ? { problem: account.problem } : {}),
         };
       });
-      const stuck = models.every((m) => m.until || m.problem) || (job?.role === name && job.blocked === "no-model");
+      const stuck = !!(models[0].until || models[0].problem) || (job?.role === name && job.blocked === "no-model");
       const reading: Reading | undefined = this.compactor.reading(name);
       const session = reading && { state: reading.state, deadlineAt: reading.deadlineAt, percent: reading.percent, forked: reading.forked, alert: reading.alert };
       const member = name === "pm" || config.members.includes(name);
@@ -714,6 +828,7 @@ export class Engine {
     const cutIns = this.cutIns();
     return {
       interrupt: cutIns.length ? { role: cutIns[0].role, waiting: cutIns.length } : undefined,
+      direct: this.direct,
       chat: this.chat(),
       roles,
       running: active?.handle && active.choice ? { role: active.job.role, model: active.choice, api: this.deps.api(active.choice) } : undefined,
@@ -725,6 +840,7 @@ export class Engine {
 
   /** Removes everything one owner message asked for. Side effect: writes queue.yaml. Test: test/team-engine.test.ts */
   private drop(msg: number): void {
+    if (this.queue.jobs.some(j => j.msg === msg && j.question)) this.direct = undefined;
     this.queue.jobs = this.queue.jobs.filter((j) => j.msg !== msg);
     delete this.queue.counts[msg];
     this.save();
@@ -768,7 +884,7 @@ export class Engine {
   private async drain(): Promise<void> {
     while (!this.closed) {
       // A waiting request holds back the rest of its own chain, not your later messages.
-      const held = new Set(this.queue.jobs.filter((j) => j.blocked).map((j) => j.msg));
+      const held = new Set(this.queue.jobs.filter((j) => j.blocked || j.question).map((j) => j.msg));
       const job = this.queue.jobs.find((j) => !held.has(j.msg) && (!j.command || (this.hooks?.mayRun(j.msg) ?? true)));
       if (!job) return;
       try {
@@ -803,7 +919,7 @@ export class Engine {
       const record = this.deps.store.read<Progress | undefined>(this.file(`${job.role}.yaml`), undefined);
       next.cut = record?.request === job.request ? record : undefined;
       // As after any cut-off run, the role starts again from the files.
-      this.setSession(job.role, job.cwd, undefined);
+      this.forgetSession(job);
       this.drop(job.msg);
       return this.notice(`Interrupted ${job.role}.`);
     }
@@ -835,9 +951,22 @@ export class Engine {
     const { role } = job;
     this.queue.counts[job.msg] = (this.queue.counts[job.msg] ?? 0) + 1;
     this.append({ from: role, text: reply, kind: "message", model: choiceLabel(choice), api: this.deps.api(choice) });
-    if (job.level === 1) this.replies.set(job.msg, reply);
+    if (job.level === 1 && job.command) this.replies.set(job.msg, reply);
     // What arrived while it ran is sent next time.
-    if (sessionId) this.setSession(role, job.cwd, { key: choiceKey(choice), id: sessionId, seen, ...(total === undefined ? {} : { total }) });
+    const waiting = /^Result:\s*waiting for user/im.test(reply);
+    this.audit("report", role, choice, sessionId, waiting ? "waiting for user" : /^Result:\s*(blocked|partly done)/im.exec(reply)?.[1] ?? "done");
+    this.audit("to.user", role);
+    const slot = this.slot(role, choice.cli, job.cwd ?? this.deps.project.directory);
+    if (sessionId && !REVIEWERS.includes(role)) this.setSession(slot, { key: choiceKey(choice), id: sessionId, seen, ...(total === undefined ? {} : { total }) });
+    if (waiting && !job.command && job.level === 1 && DIRECT.includes(role) && !this.queue.jobs.some(j => j.question)) this.talk(role);
+    if (waiting && job.level > 1 && DIRECT.includes(role)) {
+      // Keep the parent and its pending report behind this helper until the user replies.
+      const first = !this.queue.jobs.some(j => j.question);
+      job.question = true;
+      if (first) this.talk(role);
+      this.save();
+      return;
+    }
     // Whose request this reply answers, if a role asked.
     const byRole = isRole(job.from);
     const asked = job.report ? job.asked : byRole ? { from: job.from, request: job.request, id: job.id } : undefined;
@@ -885,7 +1014,7 @@ export class Engine {
   }
 
   /**
-   * One role call, moving along the role's models until one answers. Each model is tried at most
+   * One call on the selected model. Transient failures are tried at most
    * twice, so this ends. Side effects: runs CLIs, writes the role's file and its session.
    * Test: test/team-engine.test.ts
    */
@@ -894,35 +1023,29 @@ export class Engine {
     const { role } = job;
     const tried = new Set<string>();
     const failures = new Map<string, number>();
-    const skipped: string[] = [];
     const cancelled = () => (this.closed ? "quit" : active.cutBy ? "interrupted" : active.stop ? "stopped" : undefined);
     for (;;) {
       if (cancelled()) return cancelled()!;
       // Checked before every run, so a moved folder is not counted against a model.
       if (!existsSync(deps.project.directory)) throw new Error(`the project folder ${deps.project.directory} is not there`);
       if (job.cwd && !existsSync(job.cwd)) throw new Error(`the checkout ${job.cwd} is not there`);
-      const models = this.config().roles[role];
-      const choice = models.find((c) => !tried.has(choiceKey(c)) && !deps.availability.get(choiceKey(c)));
-      if (!choice) return "no-model";
+      const choice = this.config().roles[role][0];
+      if (!choice || tried.has(choiceKey(choice)) || deps.availability.get(choiceKey(choice))) return "no-model";
       const key = choiceKey(choice);
       const ready = await deps.ready(choice.cli, choice);
       if (cancelled()) return cancelled()!;
       if (!ready.ok) {
+        this.audit("failed", role, choice);
         tried.add(key);
-        skipped.push(`${choiceLabel(choice)} is ${ready.why}`);
+        this.notice(choiceLabel(choice) + " is " + ready.why);
         continue;
       }
 
-      const record = this.config().sessions[sessionName(role, job.cwd)];
-      const first = choiceKey(models[0]);
-      if (record?.key !== key && (record || key !== first)) {
-        const mark = deps.availability.get(first);
-        const why = skipped.join("; ") || (mark && key !== first ? `${choiceLabel(models[0])}: ${mark.why}` : "");
-        this.notice(`${role} is now using ${choiceLabel(choice)}${why ? ` (${why})` : ""}.`);
-      }
+      const cwd = job.cwd ?? deps.project.directory;
+      const slot = this.slot(role, choice.cli, cwd);
+      const record = this.config().sessions[slot];
       const reviewer = REVIEWERS.includes(role);
       const resume = !reviewer && record?.key === key ? record : undefined;
-      const cwd = job.cwd ?? deps.project.directory;
       const chat = this.chat();
       const file = this.file(`${role}.yaml`);
       const saved = job.handoff ? deps.store.read<Progress | undefined>(file, undefined) : undefined;
@@ -960,8 +1083,8 @@ export class Engine {
 
       const tokens: Tokens = {};
       let session = resume?.id;
-      // The role's own session (not a command's checkout) is the one the idle timer and the 80% rule watch.
-      const watched = !job.cwd;
+      // The role's own session (not a command's checkout) is the one the idle timer and the 60% rule watch.
+      const watched = !reviewer && slot === role;
       if (watched) {
         this.compactor.setWindow(role, contextWindow(choice));
         this.compactor.begin(role);
@@ -972,12 +1095,13 @@ export class Engine {
       let refused: string[] = [];
       let ran: RunResult | undefined;
       try {
+        this.audit(resume ? "continue" : "start", role, choice, resume?.id);
         const handle = deps.run(
           { role, choice, prompt: written ? `${prompt}\n\n${TEAM_LINES}` : prompt, sessionId: resume?.id, cwd, extraDirs: [deps.sessionDir, deps.skills.dir], team: written ? undefined : tools?.team },
           (update) => {
             if ("session" in update) session = update.session;
             if ("tokens" in update) Object.assign(tokens, { count: (update.total ? 0 : tokens.count ?? 0) + update.tokens, total: update.total });
-            else this.track(job, key, chat.length, progress, update);
+            else this.track(job, slot, key, chat.length, progress, update);
           },
         );
         active.choice = choice;
@@ -1004,14 +1128,19 @@ export class Engine {
       progress.response = result.reply ?? "";
       deps.store.write(file, progress);
       if (result.reply) {
-        return { reply: result.reply, choice, sessionId: result.sessionId ?? resume?.id, seen: chat.length, total: tokens.total ? tokens.count : undefined, refused };
+        return { reply: result.reply, choice, sessionId: result.sessionId ?? session, seen: chat.length, total: tokens.total ? tokens.count : undefined, refused };
       }
+      this.audit("failed", role, choice, session);
       if (result.stopped === "quit") return "quit";
       if (result.stopped === "stop") return "stopped";
       if (result.stopped === "interrupt") return "interrupted";
+      if (job.once) {
+        this.notice("One-time test interrupted. Check the PR before requesting another run.");
+        return "stopped";
+      }
 
       // Whoever goes on starts fresh from the files: a cut-off or lost session is not resumed.
-      this.setSession(role, job.cwd, undefined);
+      if (!result.limit) this.setSession(slot, undefined);
       job.handoff = true;
       this.save();
       const now = deps.availability.now();
@@ -1033,9 +1162,10 @@ export class Engine {
   }
 
   /** Keeps the record another model would continue from. Side effect: writes the role's file. Test: test/team-engine.test.ts */
-  private track(job: Job, key: string, seen: number, progress: Progress, update: Update): void {
+  private track(job: Job, slot: string, key: string, seen: number, progress: Progress, update: Update): void {
     const { role } = job;
-    if ("session" in update) return this.setSession(role, job.cwd, { key, id: update.session, seen });
+    if ("session" in update && REVIEWERS.includes(role)) return;
+    if ("session" in update) return this.setSession(slot, { key, id: update.session, seen });
     if ("file" in update && !progress.files.includes(update.file)) progress.files = [...progress.files, update.file].slice(-100);
     else if ("command" in update) progress.commands = [...progress.commands, update.command.slice(0, 300)].slice(-50);
     else if ("text" in update && update.text) progress.lastMessage = update.text.slice(-4000);

@@ -45,7 +45,7 @@ function appSection(role: string, index: string): string {
     "  After calling it, end your turn and say you are waiting: the app brings each answer as your next message, tagged `Topic N`. When you have what you need, call `team_done` with that topic number.",
     "  When the app asks you for an answer on a topic, you are a consultant: answer from your role's domain, change nothing, and ask no one; when told the topic is finished, call `team_outcome`.",
     "- Report in your skill's own report format. The app shows your reply to the owner.",
-    "- You may push a branch and open a pull request. Never push to the default branch, merge or deploy.",
+    "- Follow the app assignment for push and PR ownership. Only QA or QA Lead opens drafts. Dev pushes only during PR fixes. Never load CLI workflows. End questions with Result: waiting for user. Never push to the default branch, merge or deploy.",
     "",
     "The app reads these endings, and only at the end of your final reply. Use each only when it applies:",
     "`@role:` request, `Verdict:` accept or concerns, `Part:` the part a concern is about,",
@@ -72,13 +72,13 @@ export function buildSkills(sourceFolder: string, out: string): void {
   }
 
   for (const role of ROLES) {
-    const own = role === "code-reviewer" ? [role, "cybersecurity"] : [role];
+    const own = [role];
     const files = own.map(skill);
     // The shared skills those files link to, each once.
-    for (const file of [...files]) {
+    for (const file of files) {
       for (const [, , target] of read(file).matchAll(LINK)) {
         const path = resolve(dirname(file), target.split("#")[0]);
-        if (path.startsWith(join(source, "shared/")) && path.endsWith("/SKILL.md") && existsSync(path) && !files.includes(path)) {
+        if (path.startsWith(join(source, "shared") + "/") && path.endsWith("/SKILL.md") && existsSync(path) && !files.includes(path)) {
           files.push(path);
         }
       }

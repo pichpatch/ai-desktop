@@ -157,6 +157,7 @@ interface CommandFile {
 
 /** The step bar of the command in a session. */
 interface CommandView {
+  replyRole?: string;
   name: string;
   issue?: number;
   pr?: number;
@@ -180,6 +181,7 @@ interface CommandView {
 }
 
 interface SessionView {
+  direct?: string;
   chat: ChatEntry[];
   roles: RoleView[];
   running: { role: string; model: ModelChoice; api: boolean } | undefined;
@@ -213,7 +215,7 @@ interface TeamView {
   open?: SessionView & { project: string; session: string };
 }
 
-type TeamAction = "stop" | "switch" | "continue" | "retry" | "try-again" | "compact" | "compact-all" | "new" | "interrupt";
+type TeamAction = "talk" | "stop" | "switch" | "continue" | "retry" | "try-again" | "compact" | "compact-all" | "new" | "interrupt";
 
 interface TeamApi {
   view(): Promise<TeamView>;

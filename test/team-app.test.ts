@@ -124,7 +124,7 @@ describe("accounts and settings in the app (Issue #8)", () => {
     expect(models()).toEqual(before);
     team.createSession("demo");
     expect(models()).toEqual(["gemini-4-hydrogen-low"]);
-    expect(team.view().open!.roles.find((r) => r.name === "qa")!.models.map((m) => m.model)).toEqual(before);
+    expect(team.view().open!.roles.find((r) => r.name === "qa")!.models.map((m) => m.model)).toEqual(["opencode-go/hy4-flash"]);
     const saved = parse(readFileSync(join(root, "app", "demo", "session-2", "config.yaml"), "utf8"));
     expect(saved.roles.dev).toEqual([{ cli: "agy", model: "gemini-4-hydrogen-low", effort: "" }]);
     expect(() => team.setDefaultModels("dev", [{ cli: "sh", model: "x", effort: "" }])).toThrow("at least one model");

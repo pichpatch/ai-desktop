@@ -2,6 +2,14 @@
 
 Status: **built 2026-12-10 on branch `feat/role-sessions`** (checked with real Claude and Codex runs, see section 7). Changes [plan.md](plan.md) sections 2 and 5 where they differ (see the end). Not yet built: the items in section 7 under "Not built". The skills say only who to ask and when (`conversation.md` in the dev-team skills); everything below belongs to the app and to the prefix the app adds to each role's prompt.
 
+## Using the team
+
+Click PO, Tech Lead, Design Lead, QA Lead, Cybersecurity, DevOps, Dev, QA or Design to chat directly. Back to PM exits direct chat. When a workflow role asks a question, the composer identifies the recipient and the answer continues that session. Reviewers always start fresh.
+
+Choose Models beside a role. Add a model with its AI and effort, then choose Use. The app checks the model in an empty directory. A change on the same AI and account keeps the session ID. A different AI or account starts from the previous session’s compact summary. A failed check leaves the old selection in place.
+
+Each feature keeps model selections and session IDs in `config.yaml`, activity in `sessions.yaml`, workflow progress in `command.yaml` and lifecycle events in `lifecycle.jsonl`. The event log omits chat text.
+
 ## 1. Principles
 
 - **Project, feature, team.** A project holds many features; each feature has its own team of roles. **One role, one AI, one main session per feature.** A role never has two models, and the same role in two features is two separate sessions that share nothing but the project brief, the repository and its documents.
@@ -79,18 +87,18 @@ One timer per session, in every feature of every project, each with its own dead
 - **While the session is working there is no countdown.** The deadline starts when the turn ends. While one of its forks is open the countdown is paused, and the outcome merge resets it.
 - **Arm with one `setTimeout` per session.** `touch(session)` clears and re-arms it. When it fires, check `now >= deadline`; if not, re-arm for the rest (timers fire early or late). After the Mac sleeps (`powerMonitor` resume) and at app start, recompute every deadline from `lastActivityAt`.
 - **A missed window:** if the deadline passed more than the cache time ago (the Mac was asleep), the cache is already cold. Do not compact automatically; leave the dot green with no countdown and say "cache cold". The next turn pays full price on the whole context, and you can press `compact`. (Decision wanted: compact anyway?)
-- **Single-flight:** a session has one `compacting` flag. A fire, a button press and the 80% rule all go through it; whoever arrives second does nothing. Preconditions: idle, no open fork, not already compacted since its last activity. Otherwise do not compact.
+- **Single-flight:** a session has one `compacting` flag. A fire, a button press and the 60% rule all go through it; whoever arrives second does nothing. Preconditions: idle, no open fork, not already compacted since its last activity. Otherwise do not compact.
 - **During a compaction** the dot shows compacting, the button is disabled, and a command that arrives waits until it finishes, then runs and resets the deadline.
 - **Yellow stops the timer.** After a compaction the dot turns yellow and no timer runs. The next activity turns it green and starts a new 55 minutes. A yellow session is never compacted again until it has been active.
 - **A failed compaction** turns the dot gray with the error. No automatic retry (this avoids a loop); `compact` or `new` are the choices.
 
-### 4.2 80% rule
+### 4.2 60% rule
 
-After each turn ends, if the context is at or above 80% of the model's window and the session meets the preconditions, compact now, never mid-turn. Where the host has its own auto-compact (Claude Code, Codex), set it above 80% or off so only the app compacts.
+After each turn ends, if the context is at or above 60% of the model's window and the session meets the preconditions, compact now, never mid-turn. Where the host has its own auto-compact (Claude Code, Codex), set it above 60% or off so only the app compacts.
 
 ### 4.3 Alert at 60% after a compaction
 
-After any compaction (timer, 80% rule or the `compact` button), the app reads the context again. If it is still at or above 60% of the window, it alerts you and does nothing else: no second compaction, and no automatic retry. The dot goes yellow as usual and the alert names the role and the percentage. You choose `compact` again (a stricter compaction skill can be used then) or `new`. This also fires when the role file, brief and skills alone are at or above 60%, which `compact` cannot fix.
+After any compaction (timer, 60% rule or the `compact` button), the app reads the context again. If it is still at or above 60% of the window, it alerts you and does nothing else: no second compaction, and no automatic retry. The dot goes yellow as usual and the alert names the role and the percentage. You choose `compact` again (a stricter compaction skill can be used then) or `new`. This also fires when the role file, brief and skills alone are at or above 60%, which `compact` cannot fix.
 
 ### 4.4 Buttons
 
@@ -104,11 +112,11 @@ After any compaction (timer, 80% rule or the `compact` button), the app reads th
 
 | plan.md | Now |
 | --- | --- |
-| Each role has an ordered model list and the app falls back to the next | One AI per role; no list, no fallback. |
-| A call resumes the role's CLI session and the process ends after each answer | One long-lived main session per role (forks per topic). Hosts: Claude Code, Codex and `agy` (section 7); OpenCode is out. |
+| Each role has an ordered model list and the app falls back to the next | One active model per role. Saved alternatives are selected manually. |
+| A call resumes the role's CLI session and the process ends after each answer | One long-lived main session per role (forks per topic). Hosts: Claude Code, Codex `agy` and OpenCode. OpenCode also keeps one per command checkout: it cannot resume a session from another folder. |
 | `@role: request` at the end of a reply | `team_ask`, relayed by the app, with forks. |
-| Handoff after a limit by switching model | Open: a role whose AI hits a limit turns gray and waits. Switching its AI is a `new` seeded from the app's progress record. (Decision wanted.) |
-| Reviewers never see the conversation | Independence rule removed; models are assigned by you. |
+| Handoff after a limit by switching model | A role at its limit waits for the user. A provider change needs a successful summary. |
+| Reviewers never see the conversation | Independent review sessions use the selected model. |
 | Compression of chat and logs | Replaced by `compact` and `new`. |
 | A project has sessions, each with its own roles (`{project}/{session}/`) | That level is now a **feature**, so the word *session* means only an AI session. One team per feature; project holds the brief and many features. |
 | Agent-to-agent logs `{role}-to-{role}.yaml` | Replaced by the discussion log in section 2. |
@@ -117,13 +125,12 @@ After any compaction (timer, 80% rule or the `compact` button), the app reads th
 
 - Does a fork's request refresh the main session's cache? Assumed no; the idle timer pauses while a fork is open instead. Not measured.
 - Compact a session whose window was missed (4.1)? Built as "do not": the dot stays green with no countdown and its state reads `cold`; the button still compacts it.
-- What happens when a role's AI hits a limit (section 5)? Today the engine still moves to the role's next model (fallback not removed, see section 7).
 
 ## 7. What was built and checked
 
 **Built** (`idle.ts`, `compaction.ts`, `topics.ts`, `turns.ts`, `bridge.ts`, `mcp-server.ts`, and changes to `engine.ts`, `adapters.ts`, `runner.ts`, `app.ts`, the window):
 
-- Per-session idle timer with a stored deadline, one lock per session, the 80% rule, the alert at 60%, failure without retry, `compact`, `compact all` (two at a time) and `new`, with the yellow dot, the countdown and the `%` in the roles panel.
+- Per-session idle timer with a stored deadline, one lock per session, the 60% rule, the alert at 60%, failure without retry, `compact`, `compact all` (two at a time) and `new`, with the yellow dot, the countdown and the `%` in the roles panel.
 - Topics: `team_ask`, `team_done`, `team_outcome`; relay through a fork; five exchanges then an alert and `/decide N text`; outcome note merged into both main sessions; overturned topics notify their requesters; one fork per chain; discussion logs; a topic running at a quit ends as failed.
 - Compaction through Claude's `/compact` (with the compaction skill `compact.md` built from your skills folder, else a default), and for Codex the role writes its memory and a new session starts from it. After a compaction the next prompt lists the open topics and assumptions once.
 - Sessions per feature (the old "session" folders are now shown as Features).
@@ -147,10 +154,7 @@ After any compaction (timer, 80% rule or the `compact` button), the app reads th
 
 **Not built:**
 
-- One AI per role: model lists and fallback to the next model still exist, so `plan.md`'s handoff after a limit still runs.
 - `@role:` requests are still read (juniors and `pm` use them) beside the tools; commands still run through them.
-- OpenCode is still in the code.
-- `compact` on a command's own checkout session; only a role's main session is watched.
 - Deleting a feature or project from the window, and deleting a fork's CLI transcript (the app forgets the fork; the CLI keeps its own file).
 - `compact all` for a whole project and for the whole app: only a feature's button exists.
 - Idle timers of features not opened since the app started.

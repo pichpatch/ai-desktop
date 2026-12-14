@@ -1,4 +1,4 @@
-// When a role's session is compacted: the idle timer, the 80% rule, the alert at 60%, and the
+// When a role's session is compacted: the idle timer, the 60% rule, the alert at 60%, and the
 // lock that lets only one compaction run per session. It runs no CLI itself: `perform` does.
 // docs/sessions.md section 4.
 import { type Clock, IdleTimers } from "./idle";
@@ -79,7 +79,7 @@ export class Compactor {
     private readonly deps: CompactorDeps,
     options: CompactorOptions = {},
   ) {
-    this.autoPercent = options.autoPercent ?? 80;
+    this.autoPercent = options.autoPercent ?? 60;
     this.alertPercent = options.alertPercent ?? 60;
     this.concurrency = options.concurrency ?? 2;
     this.timers = new IdleTimers(deps.clock, ({ key, cold }) => this.fired(key, cold), options.idleMs, options.cacheMs);
@@ -117,7 +117,7 @@ export class Compactor {
   }
 
   /**
-   * A turn ended (it also counts as activity): the countdown starts, and the 80% rule is checked,
+   * A turn ended (it also counts as activity): the countdown starts, and the 60% rule is checked,
    * never mid-turn. Side effect: may start a compaction. Test: test/team-compaction.test.ts
    */
   end(role: string, tokens?: number): void {
@@ -130,7 +130,7 @@ export class Compactor {
     this.persist();
     this.deps.changed();
     // Not at once: the engine still records this turn's session, and the compaction needs it.
-    if (e.forks === 0 && (this.percent(role) ?? 0) >= this.autoPercent) setTimeout(() => void this.compact(role, "limit"), 0).unref?.();
+    if (e.forks === 0 && (e.tokens ?? 0) * 100 >= this.autoPercent * e.window) setTimeout(() => void this.compact(role, "limit"), 0).unref?.();
   }
 
   /** A topic fork of this role opened: the countdown waits, and nothing compacts. Test: test/team-compaction.test.ts */

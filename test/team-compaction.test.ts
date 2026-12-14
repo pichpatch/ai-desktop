@@ -79,13 +79,13 @@ describe("compaction", () => {
     expect(compactor.reading("dev")?.remainingMs).toBe(55 * MIN);
   });
 
-  it("compacts after a turn at 80% of the window, never at 79%", async () => {
+  it("compacts after a turn at 60% of the window, never just below it", async () => {
     const { performed, compactor } = setup();
     compactor.setWindow("dev", 100_000);
-    compactor.end("dev", 79_000);
+    compactor.end("dev", 59_999);
     await flush();
     expect(performed).toEqual([]);
-    compactor.end("dev", 80_000);
+    compactor.end("dev", 60_000);
     await flush();
     expect(performed).toEqual(["dev"]);
   });

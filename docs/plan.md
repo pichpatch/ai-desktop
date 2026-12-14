@@ -23,7 +23,7 @@ Keep working when one AI hits its limit: another AI picks up the same task from 
 - Left panel (show/hide): projects and sessions. A project has a name, a local directory (required, fixed) and an editable brief. git is not required; the app recommends a GitHub repository so changes can be tracked.
 - Right panel (show/hide): roles, with dots (green free, red working, gray needs fixing). Add from a searchable fixed list. Each role has an ordered list of models (AI, model, effort): drag or use the up and down keys to reorder; the first is the one used. A model on a pay-as-you-go account shows `[api]`. `pm` cannot be removed.
 - Center: main chat, a working log per role, and agent-to-agent logs. Compression was replaced by `compact` and `new` ([sessions.md](sessions.md)); log views and deleting are not built.
-- When a model is not available (limit, signed out, not installed, or failing twice), the app switches to the role's next model by itself and says so in the chat. A running role has `Switch model` and `Stop`. With no model left, the app names the role and offers `Try again` and `Change models`. A pay-as-you-go account needs no second confirmation.
+- When the selected model fails or reaches its limit, choose Try again or Change models. The app waits for your choice.
 - Deleting a project or session moves its app data to the Trash. Your directory is not touched.
 
 **Default models** (a new session gets all 16 roles; its model lists are edited in the app)
@@ -31,14 +31,16 @@ Keep working when one AI hits its limit: another AI picks up the same task from 
 | Default | Roles |
 | --- | --- |
 | OpenCode `opencode-go/deepseek-v4.1-flash` | `pm` |
-| Claude Opus | `po`, `tech-lead`, `design-lead`, `qa-lead`, `cybersecurity` |
-| Claude Fable | `code-reviewer`, `issue-reviewer` |
-| Claude Sonnet | `dev`, `qa`, `design`, `devops` |
-| Claude Haiku | `design-tester`, `junior-dev`, `junior-qa`, `junior-design` |
-
-The second model of each role is Codex `gpt-6.2-astra` at medium effort (`gpt-6-luna` for the three juniors). `pentest` is a command, not a role.
-
-Free models are not blocked.
+| Claude Opus | PO, Tech Lead, QA Lead |
+| Claude Fable | Issue Reviewer |
+| Claude Sonnet | Dev, DevOps |
+| Claude Haiku | Junior Dev |
+| Codex `gpt-6.3-astra` | Design Lead |
+| Codex `gpt-6.2-sol` | Cybersecurity |
+| Codex `gpt-6-luna` | Junior Design |
+| OpenCode Go HY4 Flash | Design, QA, Code Reviewer |
+| OpenCode Go MiniMax M3.1 Flash | Design Tester |
+| OpenCode Go DeepSeek V4.1 Flash, high effort | Junior QA |
 
 ## 3. App framework: Electron
 
@@ -129,8 +131,8 @@ Step 2 compares one role call before and after. The saving is not measured yet.
 
 **Role skills**
 
-- Source: your dev-team skills folder (configurable). Each of the 16 roles has its own skill, with shared rules under `shared/`. The rewrite there is still being edited.
-- The app builds one file per role: the role's skill plus the shared skills it loads. Links to other roles become role names. `code-reviewer` also gets `cybersecurity`.
+- Source: your dev-team skills folder (configurable). Each of the 16 roles has its own skill, with shared rules under `shared/`.
+- The app builds one file per role: the role's skill plus the shared skills it loads. Links to other roles become role names. Shared links are followed recursively. CLI workflows are excluded.
 - `devops` also has a health-check script and example files, which are copied beside its role file.
 - A short app section at the end overrides how the host works: you are this role, ask other roles with `@` (juniors too), report in the skills' own report format, and end with the lines the app reads (`@role:`, `Verdict:`, `Part:`, `Needs owner:`, `Issue: #N`, `PR: #N`). No `pentest` role file is built.
 - The dev-team installer adds "load the `pm` skill" to each CLI's global instructions. Role runs keep those, so the app's first message names the role.
@@ -141,24 +143,21 @@ Only your own message starts a command. Each command is a readable file of steps
 
 | Command | What runs |
 | --- | --- |
-| `/issue` | `po`, `design-lead`, `tech-lead`, `qa-lead` write the Issue (`design-tester` for a new layout, `cybersecurity` when sensitive), then review it or keep it a draft |
-| `/review-issue` | Every `issue-reviewer` model reviews; the role that owns a part fixes it |
-| `/implement` | `design` (with UI), `dev`, `qa`, a draft PR, every `code-reviewer` model, then `/review-pr` |
-| `/review-pr` | The leads check the PR against what they specified, plus `cybersecurity` and `design-tester` when relevant |
-| `/brainstorm` | Chosen models discuss a topic until they agree |
-| `/pentest` | Every `cybersecurity` model tests a target and discusses |
+| `/issue` | PM confirms the request and creates or resumes a draft. PO, Design Lead, Tech Lead, Cybersecurity and QA Lead write their own sections before the review choice. |
+| `/review-issue` | One fresh reviewer checks the body. Owners fix findings. QA Lead owns AC lines. A ready verdict on the current body sets `ready-to-implement`. |
+| `/implement` | A ready Issue becomes `in-progress`. For a brief without an Issue, PM confirms the requirement and QA Lead opens the draft with acceptance criteria. Design finishes UI first. QA prepares cases before Dev builds. QA checks the change and publishes the draft, then review starts. |
+| `/review-pr` | Code Reviewer always joins. Security joins for SEC requirements or on request. Design Tester joins for screen changes. Design Lead decides on reported design findings. |
+| `/brainstorm` | Chosen models discuss a topic until they agree. |
+| `/pentest` | Security reports findings as draft Issues. Start `/review-issue` separately. |
 
-A review or discussion stops after 3 rounds, and one with several models needs at least 2 answers. Then you decide.
+**Command execution**
 
-**How a command runs**
-
-- The app's own code runs the steps, counts rounds and runs, and sets `ready to implement` only after the review passed or you passed it. Models write, review and answer `pm`'s yes or no questions, which you can change on the step bar.
-- A role step goes through the same queue as an `@` message, so it can ask other roles, fall back and hand off. A review by every model runs them side by side, each in its own checkout and its own session for the command; without a git commit they take turns in the project folder.
-- `Pause` lets the running agent finish and starts nothing new. `Stop` ends the command and keeps files. After a quit it shows `paused`; an Issue created just before is found by its `ai-desktop-run:` line, so none is made twice.
-- `/implement` on an Issue without `ready to implement` runs `/issue` first, then asks before building. `design`, `dev` and `qa` share one branch, made from the remote's default branch, in one checkout; a typed `/review-pr` uses a checkout of the PR's branch. PRs from forks are refused.
-- The building and fixing roles run in the branch checkout, so your own checkout is not touched; the leads review from the project folder with their earlier session. A PR from the default branch is refused.
-- Each review round of a PR uses its current head and waits when commits are not pushed or the PR does not close the Issue. Code the leads' concerns changed goes back to `code-reviewer`. The app marks the PR ready only for `/implement`, after the reviews passed, and never merges.
-- `/brainstorm` lists every registered model by letter for you to choose, each with a role if you like; for `#issue`, `pm` gives the roles. Its models speak at the same time and `pm` sums up each round. `/pentest` models take turns on one target.
+- `commands.ts` validates YAML and expands nested commands. `command-run.ts` runs that snapshot and persists the current step in `command.yaml`. Local overrides continue to take precedence. Reset a customized command in Commands to adopt its new default.
+- A `role` review can use `fresh: true` and an `include` map for conditional reviewers. Every participating role uses its selected model in an independent checkout. Reviewers start together. Each new head requires fresh verdicts. Three total rounds is the limit.
+- A passing PR review changes a draft to ready for review. The following `ask` step offers Run full test or Skip full test. Approval is valid for one head only. The `once: true` QA step stops on interruption. Dev fixes failures and reruns only the failed cases, recording the note in the PR. The app never merges.
+- After a merge, `/implement merged #11` verifies PR 11, moves linked in-progress Issues to `waiting-to-deploy` and asks Dev for cleanup. Existing labels containing spaces need renaming in repositories that use them.
+- A stopped implementation can resume from the same feature with its Issue number. Forks and default-branch PRs are refused.
+- `/brainstorm` retains its participant picker and discussion rounds.
 - A pentest target other than `localhost`, `127.0.0.1`, `::1`, `*.localhost` or `*.test` starts only after you type `yes` and the target, again after a restart. Keeping to it and undoing test changes rest on the role skills.
 - It waits for you at a question, a `Needs owner:` line, 60 agent runs, too few answers, the round limit or when no model is available, and sends a macOS notification when the app is not in front.
 

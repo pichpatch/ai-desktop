@@ -6,13 +6,13 @@ declare const team: TeamApi;
 
 const MODEL_NAMES: Record<AgentCli, string[]> = {
   claude: ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
-  codex: ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"],
-  opencode: ["opencode-go/deepseek-v4.1-flash"],
+  codex: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"],
+  opencode: ["opencode-go/deepseek-v4.1-flash", "opencode-go/hy4-flash", "opencode-go/minimax-m3.1-flash"],
   // Asked from `agy models` when you first choose it.
   agy: [],
 };
 
-const REVIEW_ROLES = ["code-reviewer", "issue-reviewer"];
+const DIRECT_ROLES = ["po","tech-lead","design-lead","qa-lead","devops","cybersecurity","dev","qa","design"];
 
 let teamView: TeamView | undefined;
 let editing = "";
@@ -98,7 +98,7 @@ function drawBar(view: TeamView): void {
   if (running) {
     const model = `${running.model.cli} · ${running.model.model}${running.api ? " [api]" : ""}`;
     const more = queued ? `, ${queued} queued` : "";
-    parts.push(element("span", "", `${running.role} is working · ${model}${more}`), act("Switch model", "switch"), act("Stop", "stop"));
+    parts.push(element("span", "", `${running.role} is working · ${model}${more}`), button("Models", () => edit(running.role)), act("Stop", "stop"));
     const cut = view.open?.interrupt;
     if (cut) parts.push(element("span", "", `${cut.waiting} waiting for ${cut.role}`), act("Interrupt", "interrupt"));
   } else if (waiting) {
@@ -113,6 +113,10 @@ function drawBar(view: TeamView): void {
     // One agent runs at a time per project folder.
     parts.push(element("span", "", `${queued} waiting for this project folder`), act("Stop", "stop"));
   }
+  const target = command?.replyRole ?? view.open?.direct;
+  message.placeholder = target ? "Reply to " + target : "Message pm, start with @role, or type / for commands";
+  if (command?.replyRole) parts.push(element("span", "", "Reply to " + command.replyRole));
+  else if (view.open?.direct) parts.push(element("span", "", "Talking to " + view.open.direct), act("Back to PM", "talk"));
   barBox.replaceChildren(...parts);
   barBox.hidden = !parts.length;
 }
@@ -140,13 +144,13 @@ function drawSteps(view: TeamView): void {
   if (command.why) line.append(element("span", "", command.why));
   if (command.status === "running") line.append(act("Pause", "pause"));
   if (command.status === "paused") line.append(act("Resume", "resume"));
-  if (command.status === "waiting" && (command.waits === "ceiling" || command.waits === "owner")) line.append(act("Continue", "continue"));
+  if (command.status === "waiting" && (command.waits === "ceiling" || (command.waits === "owner" && !command.replyRole))) line.append(act("Continue", "continue"));
   command.options.forEach((label, i) => line.append(act(label, `option:${i}`)));
   if (command.status === "too-few-answers") {
     const change = command.role ? button("Change models", () => edit(command.role!)) : act("Change models", "choose-again");
     line.append(act("Try again", "try-again"), change);
   }
-  if (command.status === "round-limit") line.append(act("Pass it", "pass"));
+  if (command.status === "round-limit" && !["issue", "review-issue", "implement", "review-pr"].includes(command.name)) line.append(act("Pass it", "pass"));
   line.append(ENDED.includes(command.status) ? act("Close", "close") : act("Stop", "stop"));
   box.replaceChildren(head, line);
 }
@@ -197,7 +201,13 @@ function drawRoles(view: TeamView): void {
     // Members of the chat first; sorting keeps the usual order within each group.
     ...[...(view.open?.roles ?? [])].sort((a, b) => Number(!!b.member) - Number(!!a.member)).map((role) => {
       const row = element("li", "");
-      const open = button("", () => edit(role.name));
+      const direct = DIRECT_ROLES.includes(role.name);
+      const open = button("", () => {
+        if (!direct) return edit(role.name);
+        if (view.open?.command?.replyRole) return message.focus();
+        void request(() => team.act("talk", role.name));
+        message.focus();
+      });
       const { cls, title } = dotOf(role);
       const dot = element("span", `dot ${cls}`);
       dot.title = title;
@@ -211,8 +221,9 @@ function drawRoles(view: TeamView): void {
         left.title = "time until this session is compacted for being idle";
         open.append(left);
       } else if (session?.percent !== undefined) open.append(element("span", "countdown", `${session.percent}%`));
-      open.setAttribute("aria-current", String(editing === role.name));
+      open.setAttribute("aria-current", String((view.open?.command?.replyRole ?? view.open?.direct ?? editing) === role.name));
       row.append(open);
+      if (direct) row.append(button("Models", () => edit(role.name)));
       return row;
     }),
   );
@@ -236,8 +247,7 @@ function drawEditor(view: TeamView): void {
   byId("editor-role").textContent = `${role.name}: models, in order`;
   drawSession(role);
   const warning = byId("editor-warning");
-  warning.hidden = !(REVIEW_ROLES.includes(role.name) && role.models.length < 2);
-  warning.textContent = "A review needs at least 2 models.";
+  warning.hidden = true;
   const focused = [...document.querySelectorAll("#models li")].indexOf(document.activeElement as Element);
   byId("models").replaceChildren(
     ...role.models.map((model, n) => {
@@ -245,12 +255,13 @@ function drawEditor(view: TeamView): void {
       row.tabIndex = 0;
       row.draggable = true;
       row.append(element("div", "", `${model.cli} · ${model.model}${model.account ? ` · ${model.accountName}` : ""}`));
-      const facts = [model.effort || "default effort", n === 0 ? "used first" : "fallback"];
+      const facts = [model.effort || "default effort", n === 0 ? "active" : "saved"];
       if (model.api) facts.push("[api]");
       if (model.problem) facts.push(`not available (${model.problem})`);
       if (model.until) facts.push(`not available until ${new Date(model.until).toLocaleTimeString()} (${model.why})`);
       row.append(element("div", "small", facts.join(" · ")));
       const actions = element("div", "row");
+      if (n) actions.append(button("Use", () => move(role, n, 0)));
       const remove = button("Remove", () => {
         const rest = role.models.filter((_, i) => i !== n).map(keep);
         void request(() => team.setModels(role.name, rest));
@@ -450,6 +461,8 @@ byId("model-form").addEventListener("submit", (event) => {
   const role = teamView?.open?.roles.find((r) => r.name === editing);
   const added = role && typedModel("model");
   if (!role || !added) return;
+  if (!MODEL_NAMES[added.cli].includes(added.model) && !teamView?.open?.roles.some(r => r.models.some(m => m.cli === added.cli && m.model === added.model)) &&
+      !confirm("New model. Confirm this provider is cleared to receive project content before adding it.")) return;
   void request(async () => {
     await team.setModels(role.name, [...role.models.map(keep), added]);
     byId<HTMLInputElement>("model-name").value = "";

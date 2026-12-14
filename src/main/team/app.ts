@@ -373,6 +373,7 @@ export class TeamApp {
       return this.current().discuss(discussion[1] ?? "");
     }
     const command = /^\/([a-z0-9-]+)(?:\s+([\s\S]*))?$/.exec(message);
+    if (command) this.current().endTalk();
     if (command) return this.runner().start(command[1], command[2]?.trim() ?? "");
     if (!this.runner().message(message)) this.current().send(message);
   }
@@ -380,6 +381,7 @@ export class TeamApp {
   /** A button of the status bar or the roles panel. Checked by: pnpm smoke:team. */
   act(action: unknown, role?: unknown): void | Promise<void> {
     const engine = this.current();
+    if (action === "talk") return engine.talk(typeof role === "string" ? role : undefined);
     if (action === "compact-all") return engine.compactAll();
     if (action === "compact" || action === "new") {
       if (typeof role !== "string") throw new Error("Which role?");
@@ -396,8 +398,8 @@ export class TeamApp {
   }
 
   /** Saves a role's model list. Side effect: writes config.yaml. Checked by: pnpm smoke:team. */
-  setModels(role: unknown, models: unknown): void {
-    this.current().setModels(String(role), models);
+  setModels(role: unknown, models: unknown): Promise<void> {
+    return this.current().changeModels(String(role), models);
   }
 
   /** Uses another skills folder. Side effect: writes settings and role files. Checked by: pnpm smoke:team. */

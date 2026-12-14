@@ -282,10 +282,10 @@ describe("compaction", () => {
     expect(h.calls).toHaveLength(count);
   });
 
-  it("compacts after a turn that fills 80% of the window, and alerts when it is still at 60%", async () => {
+  it("compacts after a turn that fills 60% of the window, and alerts when it is still at 60%", async () => {
     const h = await harness(async (spec) => {
       if (spec.prompt.startsWith("/compact")) return { reply: "", sessionId: "dev-1", compacted: { pre: 170_000, post: 130_000 } };
-      return { ...ok("done", "dev-1"), context: 170_000 };
+      return { ...ok("done", "dev-1"), context: 120_000 };
     }, { dev: claude() });
     h.engine.send("@dev work");
     await h.engine.settled();
@@ -321,7 +321,7 @@ describe("compaction", () => {
 
   it("Codex has no /compact in exec: the role writes its memory and a new session starts from it", async () => {
     const h = await harness(async (spec) => {
-      if (spec.prompt.includes("Write your memory")) return ok("MEMORY: decision A", "cx-1");
+      if (spec.prompt.includes("Keep: every confirmed")) return ok("MEMORY: decision A", "cx-1");
       if (spec.prompt.includes("Your memory from before")) return { ...ok("ok", "cx-2"), updates: [{ tokens: 12_000, total: true }] };
       return ok("done", "cx-1");
     }, { dev: codex() });
@@ -423,7 +423,7 @@ describe("review fixes", () => {
   it("keeps a Codex compaction and a call that arrives during it in order", async () => {
     const order: string[] = [];
     const h = await harness(async (spec) => {
-      if (spec.prompt.includes("Write your memory")) {
+      if (spec.prompt.includes("Keep: every confirmed")) {
         await flush(5);
         order.push("memory");
         return ok("MEMORY", "cx-1");
@@ -551,7 +551,7 @@ describe("agy asks in its reply (Issue #8)", () => {
 
   it("AC-03 compacts into a new conversation seeded with its own summary", async () => {
     const h = await harness(async (spec) => {
-      if (spec.prompt.startsWith("Write your memory")) return ok("MEMORY OF DEV", "old");
+      if (spec.prompt.startsWith("Write your memory") && spec.prompt.endsWith("Reply with the memory only.")) return ok("MEMORY OF DEV", "old");
       if (spec.prompt.includes("Your memory from before")) return ok("ok", "new");
       return ok("done", "old");
     }, { dev: agy() });

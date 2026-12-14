@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { RunSpec } from "../src/main/team/adapters";
 import { type Behave, harness, press, say, type } from "./command-harness";
 
-const READY = { labels: ["ready to implement"] };
+const READY = { labels: ["ready-to-implement"], body: "Purpose: demo\nAC-1 works" };
 const verdictRoles = ["code-reviewer", "issue-reviewer", "tech-lead", "qa-lead", "design-lead", "design-tester", "cybersecurity"];
 
 /** A team that builds, opens PR #11, answers `answers` to pm and accepts every review. */
@@ -17,83 +17,77 @@ const team =
       return say(answers[key as "ui"] ?? "no");
     }
     if (spec.role === "po") return say("Created.\nIssue: #7");
-    if (spec.role === "qa") return say("Opened.\nPR: #11");
+    if (spec.role === "qa" || spec.role === "qa-lead") return say("Opened.\nPR: #11\nVerdict: accept");
     return say(verdictRoles.includes(spec.role) ? "Fine.\nVerdict: accept" : "Done.");
   };
-const reviewTask = (spec: RunSpec) => spec.prompt.includes("check the PR against what you specified");
-
 describe("/implement (AC-18, AC-19, AC-20)", () => {
-  it("IT-13 runs /issue first for a draft and creates no branch, worktree or PR", async () => {
+  it("stops on a draft before creating any branch", async () => {
     const h = harness(team());
     await type(h, "implement", "#7");
-    expect(h.chat()).toContain('Issue #7 is not "ready to implement", so /issue runs first.');
-    expect(h.roles()).not.toContain("dev");
-    expect(h.view().options).toEqual(["Review", "Keep draft"]);
-    await press(h, "option:1");
-    expect(h.view().status).toBe("done");
+    expect(h.view().status).toBe("stopped");
+    expect(h.calls).toEqual([]);
     expect(h.events).toEqual([]);
-    expect(h.roles()).not.toContain("dev");
   });
 
-  it("asks before building once /issue made it ready", async () => {
-    const h = harness(team());
+  it("has QA Lead create the draft when there is no Issue", async () => {
+    const h = harness(team(), {pr: {closes: []}});
+    await type(h, "implement", "Add export");
+    expect(h.roles().slice(0, 2)).toEqual(["pm", "qa-lead"]);
+    expect(h.calls[1].prompt).toContain("Create the draft PR");
+    expect(h.calls[1].prompt).not.toContain("Closes #undefined");
+    expect(h.view().options).toEqual(["Run full test", "Skip full test"]);
+    expect(h.events).toContain("pr ready 11");
+    await press(h, "option:1");
+    expect(h.view().status).toBe("done");
+    expect(h.calls.some(c => c.prompt.includes("Run the full suite once"))).toBe(false);
+  });
+
+  it("orders UI, QA preparation, build, change test and draft before one review", async () => {
+    const h = harness(team({ ui: "yes" }), READY);
     await type(h, "implement", "#7");
+    expect(h.roles()).toEqual(["pm","design","design-lead","tech-lead","qa","dev","qa","qa","pm","code-reviewer"]);
+    expect(h.events[0]).toBe("in-progress");
+    expect(h.calls[5].prompt).toContain("Never push or open");
+    expect(h.calls[5].cwd).toBe(join(h.sessionDir,"worktrees","run-1-work"));
+    expect(h.view().waits).toBe("ask");
     await press(h, "option:0");
-    expect(h.view()).toMatchObject({ status: "waiting", options: ["Continue", "Stop here"] });
-    expect(h.events).toContain("ready 7");
-    expect(h.events).not.toContain("branch");
-    await press(h, "option:0");
-    expect(h.roles()).toContain("dev");
+    expect(h.calls.at(-1)?.prompt).toContain("Run the full suite once");
+    expect(h.view().status).toBe("done");
+  });
+
+  it("fixes change failures before opening a PR", async () => {
+    let failed = false;
+    const h = harness((spec,n) => {
+      if (spec.role === "qa" && spec.prompt.includes("Test only the change") && !failed) {
+        failed = true;
+        return say("Case 2 failed\nVerdict: concerns");
+      }
+      return team()(spec,n);
+    }, READY);
+    await type(h,"implement","#7");
+    expect(h.roles().slice(1,7)).toEqual(["qa","dev","qa","dev","qa","qa"]);
     expect(h.events).toContain("pr ready 11");
   });
 
-  it("IT-14 has dev fix a lead's concern, rechecks the new head and marks the PR ready", async () => {
-    let concern = true;
-    let h!: ReturnType<typeof harness>;
-    h = harness((spec, nth) => {
-      if (spec.role === "tech-lead" && reviewTask(spec) && concern) {
-        concern = false;
-        return say("src/main.ts misses the limit.\nVerdict: concerns");
-      }
-      if (spec.role === "dev" && spec.prompt.includes("found these concerns")) h.pr.head = "bbbbbbb2";
-      return team()(spec, nth);
-    }, READY);
-    await type(h, "implement", "#7");
-    expect(h.roles()).toEqual([
-      "pm", "dev", "qa", "code-reviewer", "code-reviewer",
-      "tech-lead", "qa-lead", "design-lead", "dev", "tech-lead", "qa-lead", "design-lead",
-      "pm", "pm", "code-reviewer", "code-reviewer",
-    ]);
-    expect(h.view()).toMatchObject({ status: "done", pr: 11 });
-    expect(h.events.filter((e) => e === "pr ready 11")).toHaveLength(1);
-    const dev = h.calls.find((c) => c.role === "dev")!;
-    // The builders run in the branch checkout; the leads stay in the project folder and are not told to push.
-    expect(dev.cwd).toBe(join(h.sessionDir, "worktrees", "run-1-work"));
-    const lead = h.calls.find((c) => c.role === "tech-lead")!;
-    expect(lead.cwd).toBe(h.root);
-    expect(lead.prompt).not.toContain("git push");
-    expect(dev.prompt).toContain(`git push origin HEAD:${h.pr.branch}`);
-    expect(dev.prompt).toContain("Closes #7");
-    // The recheck resumes each code reviewer's own session with what changed.
-    const recheck = h.calls.at(-1)!;
-    expect(recheck.sessionId).toBe("s1");
-    expect(recheck.prompt).toContain("changed after the leads' review");
-    expect(h.chat()).toContain("Merging it is yours.");
-  });
-
-  it("adds design only with UI, and skips the recheck when the leads changed nothing", async () => {
-    const h = harness(team({ ui: "yes" }), READY);
-    await type(h, "implement", "#7");
-    expect(h.roles().slice(0, 4)).toEqual(["pm", "design", "dev", "qa"]);
-    expect(h.roles().filter((r) => r === "code-reviewer")).toHaveLength(2);
-    expect(h.view().status).toBe("done");
-  });
-
-  it("takes sensitive as yes from the Issue's security requirements", async () => {
-    const h = harness(team(), { ...READY, body: "## Security\n\n- **SEC-1** only the owner.\n" });
-    await type(h, "implement", "#7");
-    expect(h.roles()).toContain("cybersecurity");
-    expect(h.calls.filter((c) => c.role === "pm" && c.prompt.includes("secrets"))).toEqual([]);
+  it("waits for every parallel reviewer and asks design-lead about findings only", async () => {
+    const h = harness((spec,n) => spec.role === "design-tester" ? say("Spacing\nVerdict: concerns") : team({frontend:"yes"})(spec,n),
+      {...READY, body: READY.body + "\nSEC-1"});
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => release = resolve);
+    const run = h.deps.run;
+    h.deps.run = (spec, update) => {
+      const handle = run(spec, update);
+      return spec.role === "code-reviewer" ? {...handle, result: gate.then(() => handle.result)} : handle;
+    };
+    await type(h,"implement","#7");
+    const reviewers = h.calls.slice(-3);
+    expect(reviewers.map(c => c.role).sort()).toEqual(["code-reviewer","cybersecurity","design-tester"]);
+    expect(new Set(reviewers.map(c => c.cwd)).size).toBe(3);
+    expect(h.events).not.toContain("pr ready 11");
+    release();
+    await h.idle();
+    expect(h.roles().at(-1)).toBe("design-lead");
+    expect(h.events).toContain("pr ready 11");
   });
 
   it("waits when the PR does not close the Issue, and when commits are not pushed", async () => {
@@ -104,7 +98,7 @@ describe("/implement (AC-18, AC-19, AC-20)", () => {
     expect(h.roles()).not.toContain("code-reviewer");
     h.pr.closes = [7];
     await press(h, "continue");
-    expect(h.view().status).toBe("done");
+    expect(h.view().waits).toBe("ask");
 
     let held = true;
     const other = harness(team(), { ...READY, unpushed: () => held });
@@ -112,7 +106,7 @@ describe("/implement (AC-18, AC-19, AC-20)", () => {
     expect(other.view().why).toContain("are not pushed");
     held = false;
     await press(other, "continue");
-    expect(other.view().status).toBe("done");
+    expect(other.view().waits).toBe("ask");
   });
 
   it("leaves the PR a draft while a review is open, and after Stop keeps the checkout", async () => {
@@ -125,31 +119,23 @@ describe("/implement (AC-18, AC-19, AC-20)", () => {
     expect(h.chat()).toContain("is kept at");
   });
 
-  it("sends a commit a lead pushed back to code-reviewer before marking ready", async () => {
-    let h!: ReturnType<typeof harness>;
-    let pushed = false;
-    h = harness((spec, nth) => {
-      if (spec.role === "qa-lead" && reviewTask(spec) && !pushed) {
-        pushed = true;
-        h.pr.head = "ccccccc3";
-      }
-      return team()(spec, nth);
+  it("rechecks a moved head with fresh reviewers before marking ready", async () => {
+    const h = harness((spec,n) => {
+      if (spec.role === "code-reviewer") h.pr.head = "ccccccc3";
+      return team()(spec,n);
     }, READY);
     await type(h, "implement", "#7");
-    expect(h.roles().filter((r) => r === "code-reviewer")).toHaveLength(4);
-    expect(h.view().status).toBe("done");
+    expect(h.calls.filter(c => c.role === "code-reviewer").map(c=>c.sessionId)).toEqual([undefined,undefined]);
     expect(h.events).toContain("pr ready 11");
   });
 
-  it("leaves the PR a draft when it changed after the last review", async () => {
-    let h!: ReturnType<typeof harness>;
-    h = harness((spec, nth) => {
-      if (spec.role === "pm" && spec.prompt.includes("Changed files")) h.pr.head = "ddddddd4";
-      return team()(spec, nth);
-    }, READY);
+  it("does not run a full test on a different commit", async () => {
+    const h = harness(team(), READY);
     await type(h, "implement", "#7");
-    expect(h.events).not.toContain("pr ready 11");
-    expect(h.chat()).toContain("so it stays a draft");
+    h.pr.head = "ddddddd4";
+    await press(h,"option:0");
+    expect(h.view().status).toBe("stopped");
+    expect(h.calls.some(c => c.prompt.includes("Run the full suite once"))).toBe(false);
   });
 
   it("waits when the PR was not opened as a draft", async () => {
@@ -188,24 +174,51 @@ describe("/review-pr (AC-21, AC-22)", () => {
   ])("IT-15 without a linked Issue skips the leads; frontend %s", async (frontend, runs) => {
     const h = harness(team({ frontend }), { pr: { closes: [], branch: "topic", files: ["src/renderer/team.ts"] } });
     await type(h, "review-pr", "#11");
-    expect(h.chat()).toContain("the leads are skipped");
+
     expect(h.roles()).not.toContain("tech-lead");
     expect(h.roles().includes("design-tester")).toBe(runs);
     expect(h.calls.find((c) => c.role === "pm" && c.prompt.includes("Changed files"))!.prompt).toContain("src/renderer/team.ts");
-    expect(h.view().status).toBe("done");
+    expect(h.view().waits).toBe("ask");
+    expect(h.events).toContain("pr ready 11");
+  });
+
+  it("runs security on request and reruns only failed cases after one confirmation", async () => {
+    const h = harness((spec,n) => spec.role === "qa" && spec.prompt.includes("Run the full suite once")
+      ? say("Failure A\nVerdict: concerns") : team()(spec,n), {pr: {branch:"topic"}});
+    await type(h,"review-pr","#11 security");
+    expect(h.roles()).toEqual(["pm","code-reviewer","cybersecurity"]);
+    await press(h,"option:0");
+    await press(h,"option:0");
+    expect(h.roles().slice(3)).toEqual(["qa","dev"]);
+    expect(h.calls.at(-1)?.prompt).toContain("Note: the full test was not run again after the fix. Fixed and rerun: {cases}.");
+  });
+
+  it("never retries a dispatched full test automatically after a CLI failure", async () => {
+    const h = harness((spec,n) => spec.role === "qa" ? {error:"lost connection"} : team()(spec,n), {pr:{branch:"topic"}});
+    await type(h,"review-pr","#11");
+    await press(h,"option:0");
+    expect(h.roles().filter(role => role === "qa")).toHaveLength(1);
+    expect(h.view().status).toBe("stopped");
+  });
+
+  it("runs fresh reviews after a fix and stops after three total rounds", async () => {
+    let count = 0;
+    const h = harness((spec,n) => spec.role === "code-reviewer" ? say("Finding " + ++count + "\nVerdict: concerns") : team()(spec,n), {pr:{branch:"topic"}});
+    await type(h,"review-pr","#11");
+    expect(h.view().status).toBe("round-limit");
+    expect(h.calls.filter(c => c.role === "code-reviewer").map(c => c.sessionId)).toEqual([undefined,undefined,undefined]);
+    expect(h.roles().filter(r => r === "dev")).toHaveLength(2);
     expect(h.events).not.toContain("pr ready 11");
   });
 
-  it("runs the three leads and security from the Issue and the PR, and never marks it ready", async () => {
-    const h = harness(team({ sensitive: "yes" }), { pr: { branch: "topic" } });
-    await type(h, "review-pr", "#11");
-    expect(h.roles()).toEqual(["tech-lead", "qa-lead", "design-lead", "pm", "cybersecurity", "pm"]);
-    const lead = h.calls[0].prompt;
-    expect(lead).toContain("ROLE FILE OF tech-lead");
-    expect(lead).toContain("The Issue is #7");
-    expect(lead).toContain("The pull request is #11");
-    // The checkout is ensured before each step and removed at the end.
-    expect([...new Set(h.events)]).toEqual(["open branch", "remove work"]);
+  it("only transitions linked Issues after verifying a merge", async () => {
+    const h = harness(team(), {labels:["in-progress"], pr:{merged:false}});
+    await type(h,"implement","merged #11");
+    expect(h.events).toEqual([]);
+    h.pr.merged = true;
+    await type(h,"implement","merged #11");
+    expect(h.events).toEqual(["waiting-to-deploy"]);
+    expect(h.roles()).toEqual(["dev"]);
   });
 
   it("refuses a PR from the default branch, so nothing is pushed there", async () => {

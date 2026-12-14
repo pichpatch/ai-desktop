@@ -157,59 +157,51 @@ describe("sessions and prompts", () => {
     h.engine.send("@code-reviewer review it");
     h.engine.send("@code-reviewer review again");
     await h.engine.settled();
-    expect(h.calls[1].prompt).not.toContain("the secret conversation");
-    expect(h.calls[2].sessionId).toBeUndefined();
+    expect(h.roles()).toEqual(["dev"]);
+    expect(h.notices().at(-1)).toContain("fresh reviewer");
   });
 });
 
-describe("fallback (AC-04, AC-05, AC-06)", () => {
-  const limitOnClaude = (_spec: RunSpec, nth: number): Answer =>
-    nth === 1
-      ? { updates: [{ session: "claude-1" }, { command: "yarn test" }, { file: "src/a.ts" }], limit: {} }
-      : { reply: "finished", sessionId: "x" };
-
-  it("IT-02 AC-04 the next model gets the role file, conversation and progress, and the chat says so", async () => {
-    const h = harness(limitOnClaude);
-    h.engine.send("@dev stop halfway please");
+describe("user-selected models", () => {
+  it("keeps the role session for same AI model changes and direct turns", async () => {
+    const h = harness((spec,n) => ({reply: n === 2 ? "ready" : "ok", sessionId:"s1"}));
+    h.engine.talk("dev");
+    h.engine.send("first");
     await h.engine.settled();
-    expect(h.calls.map((c) => c.choice.cli)).toEqual(["claude", "codex"]);
-    const handoff = h.calls[1].prompt;
-    for (const part of ["ROLE FILE OF dev", "stop halfway please", "yarn test", "src/a.ts", "GIT STATE"]) {
-      expect(handoff).toContain(part);
-    }
-    expect(h.notices().join("\n")).toMatch(/limit[\s\S]*codex/);
-    expect(h.engine.view().chat.at(-1)!.model).toContain("codex");
+    await h.engine.changeModels("dev", [{cli:"claude",model:"other",effort:"high"}]);
+    h.engine.send("second");
+    await h.engine.settled();
+    expect(h.calls[2]).toMatchObject({sessionId:"s1", choice:{model:"other",effort:"high"}});
+    expect(h.roles()).toEqual(["dev","dev","dev"]);
   });
 
-  it("IT-02 AC-05 uses the first model again after 15 minutes, in a new session", async () => {
-    const h = harness(limitOnClaude);
-    h.engine.send("@dev stop halfway please");
+  it("moves only a role summary across AI providers", async () => {
+    const h = harness((spec,n) => ({reply:["hello","ready","compact context","ready","ok"][n-1], sessionId:"s"+n}));
+    h.engine.send("@dev hello");
     await h.engine.settled();
+    await h.engine.changeModels("dev", [{cli:"codex",model:"other",effort:"high"}]);
+    expect(h.calls[2].sessionId).toBe("s1");
+    expect(h.calls[3].prompt).toContain("compact context");
+    expect(h.calls[3].sessionId).toBeUndefined();
     h.engine.send("@dev next");
     await h.engine.settled();
-    expect(h.calls.at(-1)!.choice.cli).toBe("codex");
-    h.advance(15 * 60_000 + 1);
-    h.engine.send("@dev later");
-    await h.engine.settled();
-    expect(h.calls.at(-1)!.choice.cli).toBe("claude");
-    expect(h.calls.at(-1)!.sessionId).toBeUndefined();
+    expect(h.calls[4].sessionId).toBe("s4");
   });
 
-  it("AC-05 waits for the reset time when the CLI gives one", async () => {
-    const h = harness((spec, nth) => (nth === 1 ? { limit: { resetsAt: (1_000_000 + 3_600_000) / 1000 } } : say("ok")));
+  it("does not switch to another saved model on limit", async () => {
+    const h = harness(() => ({limit:{}}));
+    h.engine.setModels("dev", [{cli:"claude",model:"a",effort:""},{cli:"codex",model:"b",effort:""}]);
     h.engine.send("@dev go");
     await h.engine.settled();
-    h.advance(20 * 60_000);
-    h.engine.send("@dev go");
-    await h.engine.settled();
-    expect(h.calls.at(-1)!.choice.cli).toBe("codex");
+    expect(h.calls).toHaveLength(1);
+    expect(h.engine.view().waiting?.kind).toBe("no-model");
   });
 
-  it("AC-04 moves on after the CLI fails twice without a reply", async () => {
-    const h = harness((spec) => (spec.choice.cli === "claude" ? { error: "exit 1" } : say("ok")));
+  it("stops after two errors on the selected model", async () => {
+    const h = harness(() => ({error:"exit 1"}));
     h.engine.send("@dev go");
     await h.engine.settled();
-    expect(h.calls.map((c) => c.choice.cli)).toEqual(["claude", "claude", "codex"]);
+    expect(h.calls.map(c => c.choice.cli)).toEqual(["claude","claude"]);
   });
 
   it("keeps the model when the reply itself says the task failed", async () => {
@@ -219,13 +211,36 @@ describe("fallback (AC-04, AC-05, AC-06)", () => {
     expect(h.calls).toHaveLength(1);
   });
 
-  it("AC-04 Switch model stops the run and continues on the next model", async () => {
-    const h = harness((spec) => (spec.choice.cli === "claude" ? "hang" : say("ok")));
-    h.engine.send("@dev go");
-    await expect.poll(() => h.engine.view().running?.model.cli).toBe("claude");
-    h.engine.switchModel();
+  it("switches from a session another model left, without asking it for a summary", async () => {
+    const h = harness((_spec, n) => ({ reply: n === 2 ? "ready" : "ok", sessionId: "s" + n }));
+    h.engine.send("@dev hello");
     await h.engine.settled();
-    expect(h.calls.map((c) => c.choice.cli)).toEqual(["claude", "codex"]);
+    h.engine.setModels("dev", [{ cli: "codex", model: "a", effort: "" }]);
+    await h.engine.changeModels("dev", [{ cli: "claude", model: "b", effort: "" }]);
+    expect(h.calls).toHaveLength(2);
+    expect(h.engine.models("dev")[0].model).toBe("b");
+  });
+
+  it("keeps an OpenCode session to the folder it was made in", async () => {
+    const h = harness((_spec, n) => ({ reply: "ok", sessionId: "s" + n }));
+    h.engine.setModels("dev", [{ cli: "opencode", model: "opencode-go/a", effort: "" }]);
+    h.engine.send("@dev hello");
+    await h.engine.settled();
+    for (let i = 0; i < 2; i++) {
+      h.engine.request("dev", "build", tmpdir());
+      h.engine.wake();
+      await h.engine.settled();
+    }
+    h.engine.send("@dev again");
+    await h.engine.settled();
+    expect(h.calls.map((c) => c.sessionId)).toEqual([undefined, undefined, "s2", "s1"]);
+  });
+
+  it("keeps the previous model after a failed probe", async () => {
+    const h = harness(() => say("bad"));
+    const old = h.engine.models("dev");
+    await expect(h.engine.changeModels("dev", [{cli:"codex",model:"other",effort:""}])).rejects.toThrow();
+    expect(h.engine.models("dev")).toEqual(old);
   });
 
   it("IT-03 AC-06 names the role when no model is left, and Try again continues", async () => {
@@ -235,10 +250,10 @@ describe("fallback (AC-04, AC-05, AC-06)", () => {
     await h.engine.settled();
     expect(h.engine.view().waiting).toMatchObject({ kind: "no-model", role: "tech-lead" });
     expect(h.calls).toHaveLength(0);
-    h.signedOut.delete("codex");
+    h.signedOut.delete("claude");
     h.engine.tryAgain();
     await h.engine.settled();
-    expect(h.calls.map((c) => c.choice.cli)).toEqual(["codex"]);
+    expect(h.calls.map((c) => c.choice.cli)).toEqual(["claude"]);
     expect(h.engine.view().waiting).toBeUndefined();
   });
 });
@@ -547,21 +562,39 @@ describe("interrupt and juniors (Issue #7)", () => {
     expect(parse(readFileSync(join(h.deps.sessionDir, "queue.yaml"), "utf8")).jobs).toEqual([]);
   });
 
-  it("AC-04 also cuts in between two models of the interrupted run", async () => {
-    const h = harness((_spec, nth) => (nth === 1 ? { limit: {} } : say("did B")));
-    let open!: () => void;
-    let git = 0;
-    // The second model's attempt reads git first; the interrupt arrives while it does.
-    h.deps.gitState = () => (git++ ? Promise.resolve("") : new Promise((resolve) => (open = () => resolve(""))));
-    h.engine.send("@dev do A");
-    await tick();
-    h.engine.send("@dev do B");
-    h.engine.interrupt();
-    open();
+  it("holds the parent while a helper talks to the user", async () => {
+    const h = harness((_spec,n) => ({ reply: ["@po: check it", "Which?\nResult: waiting for user", "done", "complete"][n-1], sessionId: "s" + n }));
+    h.engine.send("plan");
     await h.engine.settled();
-    expect(h.notices().join("\n")).toContain("Interrupted dev.");
-    expect(h.calls).toHaveLength(2);
-    expect(h.calls[1].prompt).toContain("The earlier task: @dev do A");
+    expect(h.roles()).toEqual(["pm","po"]);
+    h.engine.send("the first");
+    await h.engine.settled();
+    expect(h.roles()).toEqual(["pm","po","po","pm"]);
+    expect(h.calls[2].sessionId).toBe("s2");
+  });
+
+  it("sends a message naming another role to it, not as the answer to a helper's question", async () => {
+    const h = harness((_spec, n) => ({ reply: ["@po: check it", "Which?\nResult: waiting for user", "noted", "done", "complete"][n - 1], sessionId: "s" + n }));
+    h.engine.send("plan");
+    await h.engine.settled();
+    h.engine.send("@dev what is the date?");
+    await h.engine.settled();
+    expect(h.roles()).toEqual(["pm", "po", "dev"]);
+    expect(h.engine.view().direct).toBe("po");
+    expect(() => h.engine.endTalk()).not.toThrow();
+    h.engine.send("the first");
+    await h.engine.settled();
+    expect(h.roles()).toEqual(["pm", "po", "dev", "po", "pm"]);
+  });
+
+  it("brings a role asking a question into direct talk", async () => {
+    const h = harness((_spec,n) => ({reply:n === 1 ? "Which field?\nResult: waiting for user" : "done",sessionId:"same"}));
+    h.engine.send("@po plan");
+    await h.engine.settled();
+    expect(h.engine.view().direct).toBe("po");
+    h.engine.send("name");
+    await h.engine.settled();
+    expect(h.calls[1]).toMatchObject({role:"po",sessionId:"same"});
   });
 
   it("AC-05 offers no interrupt for another role's message or during a discussion", async () => {
