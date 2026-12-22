@@ -72,15 +72,24 @@
           <p id="account-error" class="warning" role="alert"></p>
         </section>
         <section>
-          <h1>Your roles</h1>
-          <p class="small">Roles of your own, beside dev, design, qa and cybersecurity. Each shows in the Roles panel; message it with @name. After editing a skill, press Refresh skill under that role's Agents.</p>
+          <h1>Roles</h1>
+          <p class="small">The app keeps its own copy of each role: its skill, and how it keeps documents. Editing one changes only that role. Message a role with @name. After a change, press Refresh skill under that role's Agents.</p>
           <ul id="own-roles"></ul>
           <form id="role-form">
             <input id="role-name" placeholder="role name, for example data-analyst" aria-label="Role name" maxlength="30" pattern="[a-z][a-z\-]*" title="Small letters and dashes" required />
-            <textarea id="role-skill" rows="10" aria-label="Role skill" placeholder="Skill: what this role does, how it works and what it reports" maxlength="60000" required></textarea>
+            <label for="role-skill">Skill</label>
+            <textarea id="role-skill" rows="10" placeholder="What this role does, how it works and what it reports" maxlength="60000" required></textarea>
+            <label for="role-docs">Documents</label>
+            <textarea id="role-docs" rows="6" placeholder="Which documents this role keeps in its folder, and what each holds (optional)" maxlength="60000"></textarea>
             <div class="line"><button id="role-save" type="submit">Create role</button><button id="role-cancel" type="button" hidden>Cancel</button></div>
           </form>
           <p id="role-error" class="warning" role="alert"></p>
+          <button id="sync" type="button" title="Compares the built-in roles with the skills folder; nothing changes until you confirm">Sync from the skills folder…</button>
+          <div id="sync-panel" hidden>
+            <p id="sync-note" class="small"></p>
+            <ul id="sync-list"></ul>
+            <div class="line"><button id="sync-apply" type="button">Replace the ticked roles</button><button id="sync-cancel" type="button">Cancel</button></div>
+          </div>
         </section>
         <section>
           <h1>Default models</h1>
@@ -110,7 +119,7 @@
         </section>
         <section id="settings-skills">
           <h1>Skills folder</h1>
-          <p class="small">One folder per role (dev, design, qa, cybersecurity), each with its skill. The roles cannot run without it.</p>
+          <p class="small">One folder per role (dev, design, qa, cybersecurity), each with its skill. The app copies them once; Sync takes later changes.</p>
           <p id="settings-folder" class="label"></p>
           <p id="settings-skills-error" class="warning" role="alert"></p>
           <button id="settings-change" type="button">Change…</button>
@@ -163,11 +172,13 @@
         </div>
       </main>
       <aside id="panel-roles" class="right">
-        <header><button id="toggle-roles" type="button" class="panel-toggle" aria-controls="panel-roles" title="Hide roles" aria-label="Hide roles">›</button><h1>Roles</h1><button id="compact-all" type="button" title="Every idle role rewrites its context files and starts a new session from them">Compact all</button><button id="setup-docs" type="button" title="Adds the document folders, their indexes and git-ignore lines to this project; nothing is overwritten">Set up docs</button></header>
+        <header><button id="toggle-roles" type="button" class="panel-toggle" aria-controls="panel-roles" title="Hide roles" aria-label="Hide roles">›</button><h1>Roles</h1><button id="compact-all" type="button" title="Every idle role rewrites its context files and starts a new session from them">Compact all</button></header>
         <ul id="roles"></ul>
         <ul id="topics" class="small"></ul>
         <section id="editor" hidden>
           <strong id="editor-role"></strong>
+          <div class="line"><span id="docs-folder" class="small"></span><button id="docs-browse" type="button" title="The folder in this project where this role keeps its documents">Browse…</button></div>
+          <p id="docs-error" class="warning" role="alert"></p>
           <div id="session-box"></div>
           <p id="editor-warning" class="warning" hidden></p>
           <ol id="models"></ol>

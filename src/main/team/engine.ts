@@ -3,7 +3,7 @@
 import { appendFileSync, mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { docProblems, LAYOUT, setupDocs } from "./docs";
+import { docProblems } from "./docs";
 import type { RunSpec, Update } from "./adapters";
 import type { TeamBridge } from "./bridge";
 import { Compactor, type Reading } from "./compaction";
@@ -65,6 +65,12 @@ export interface Deps {
   sessionDir: string;
   project: { name: string; brief: string; directory: string };
   skills: { dir: string; roleFile(role: string): string };
+  /** What a role is told about the project's documents folders; a resumed session is told again. */
+  documentsNote?(role: string): string;
+  /** The roles' documents folders in this project. */
+  documentFolders?(): Record<string, string>;
+  /** Asks for a role's documents folder when it has none; why it still cannot run, else "". */
+  needDocuments?(role: string): Promise<string>;
   /** Whether a model can run: its CLI is installed, and signed in or given a usable account. */
   ready(cli: AgentCli, choice: ModelChoice): Promise<{ ok: boolean; why: string }>;
   /** The name of a model's account, and why it cannot be used. */
@@ -172,23 +178,6 @@ export class Engine {
     this.direct = role;
     if (role) this.audit("talk.start", role);
     this.deps.changed();
-  }
-
-  /** The skills folder's document layout, or "" when it has none. */
-  private layout(): string {
-    try {
-      return readFileSync(join(this.deps.skills.dir, LAYOUT), "utf8");
-    } catch {
-      return "";
-    }
-  }
-
-  /** The Set up docs button: the layout's empty folders and indexes in this project. Side effect: writes into it. Test: test/team-docs.test.ts */
-  setupDocs(): void {
-    const layout = this.layout();
-    if (!layout) return this.notice(`No ${LAYOUT} in the skills folder, so no documents were set up.`);
-    const added = setupDocs(this.deps.project.directory, layout);
-    this.notice(added.length ? `Set up documents: ${added.join(", ")}.` : "The documents are already set up.");
   }
 
   /** Back to the lead role, unless a role still waits for your answer. */
@@ -1015,6 +1004,9 @@ export class Engine {
     this.active = active;
     let outcome: Outcome;
     try {
+      // Asked before the project is taken, so another feature is not kept waiting by a dialog.
+      const why = await this.deps.needDocuments?.(job.role);
+      if (why) return this.block(job, "problem", why);
       outcome = await this.deps.lock(this.deps.project.directory, () => this.call(job, active));
     } finally {
       this.active = undefined;
@@ -1174,7 +1166,7 @@ export class Engine {
         chat: resume ? chat.slice(resume.seen).filter((e) => e.from !== role) : chat,
         from: job.from,
         // A compacted session is told what is still open for it.
-        request: [resume?.compacted ? this.turns.openLine(role) : "", job.request].filter(Boolean).join("\n\n"),
+        request: [resume?.compacted ? this.turns.openLine(role) : "", resume ? (deps.documentsNote?.(role) ?? "") : "", job.request].filter(Boolean).join("\n\n"),
         handoff: job.handoff ? { record: before, git } : undefined,
         record: resume || job.handoff || job.cut ? undefined : deps.store.read<Progress | undefined>(file, undefined),
         interrupted: job.cut,
@@ -1246,7 +1238,7 @@ export class Engine {
       progress.response = result.reply ?? "";
       deps.store.write(file, progress);
       if (result.reply) {
-        const problems = docProblems(deps.project.directory, role, progress.files, this.layout());
+        const problems = docProblems(deps.project.directory, role, progress.files, deps.documentFolders?.() ?? {});
         if (problems.length) this.notice(`${role}'s documents: ${problems.join("; ")}.`);
         return { reply: result.reply, choice, sessionId: result.sessionId ?? session, seen: chat.length, total: tokens.total ? tokens.count : undefined, refused, usage: result.usage };
       }

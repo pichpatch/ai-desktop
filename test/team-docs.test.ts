@@ -1,21 +1,14 @@
-// The project's documents: who writes where, what is reported after a turn, and the empty folders.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// The project's documents: each role's folder, and what is reported after a turn.
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { docProblems, setupDocs, writeAreas } from "../src/main/team/docs";
+import { docProblems, documentsFolder } from "../src/main/team/docs";
 
 const root = mkdtempSync(join(tmpdir(), "ai-desktop-docs-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-const LAYOUT = [
-  "| Role | Reads first | Writes |",
-  "| --- | --- | --- |",
-  "| `dev` | `docs/index.md` | `docs/tech/**`, `docs/infra/**` |",
-  "| `qa` | the feature | `docs/qa/**` |",
-  "### `docs/tech/`",
-  "### `docs/qa/`",
-].join("\n");
+const FOLDERS = { dev: "docs/tech", qa: "docs/qa" };
 
 /** A project folder holding the given files. */
 function project(files: Record<string, string>): string {
@@ -28,37 +21,40 @@ function project(files: Record<string, string>): string {
 }
 
 describe("documents", () => {
-  it("reads each role's folders from the table", () => {
-    expect(writeAreas(LAYOUT)).toEqual({ dev: ["docs/tech/", "docs/infra/"], qa: ["docs/qa/"] });
-  });
-
-  it("says nothing of a listed document in the role's own folder, or of code", () => {
+  it("says nothing of a listed document in the role's own folder, or of files outside every folder", () => {
     const dir = project({
-      "docs/index.md": "- [tech/](tech/README.md)",
       "docs/tech/README.md": "- [login](login.md)\n- apis/post-login.md",
       "docs/tech/login.md": "See [the API](apis/post-login.md), [site](https://example.test) and [top](#top).",
       "docs/tech/apis/post-login.md": "x",
-      "src/a.ts": "x",
+      "README.md": "[gone](gone.md)",
     });
-    const files = ["docs/tech/README.md", join(dir, "docs/tech/login.md"), "docs/tech/apis/post-login.md", "src/a.ts", "docs/gone.md"];
-    expect(docProblems(dir, "dev", files, LAYOUT)).toEqual([]);
+    const files = ["docs/tech/README.md", join(dir, "docs/tech/login.md"), "docs/tech/apis/post-login.md", "README.md", "docs/gone.md"];
+    expect(docProblems(dir, "dev", files, FOLDERS)).toEqual([]);
   });
 
   it("reports another role's folder, an unlisted file and a broken link", () => {
-    const dir = project({ "docs/qa/README.md": "# qa\n", "docs/qa/login.md": "[t](../tech/login.md)", "docs/index.md": "qa/" });
-    expect(docProblems(dir, "dev", ["docs/qa/login.md"], LAYOUT)).toEqual([
-      "docs/qa/login.md is not dev's to write",
+    const dir = project({ "docs/qa/README.md": "# qa\n", "docs/qa/login.md": "[t](../tech/login.md)" });
+    expect(docProblems(dir, "dev", ["docs/qa/login.md"], FOLDERS)).toEqual([
+      "docs/qa/login.md is in qa's folder, not dev's",
       "docs/qa/login.md is not listed in an index",
       "docs/qa/login.md links to ../tech/login.md, which is not there",
     ]);
-    expect(docProblems(dir, "dev", ["docs/qa/login.md"], "")).toEqual([]);
+    expect(docProblems(dir, "dev", ["docs/qa/login.md"], {})).toEqual([]);
   });
 
-  it("adds only what is missing, and nothing the second time", () => {
-    const dir = project({ "docs/tech/README.md": "mine", ".gitignore": "dist" });
-    expect(setupDocs(dir, LAYOUT)).toEqual(["docs/index.md", "docs/qa/README.md", ".gitignore: .AI/, docs/security/log/"]);
-    expect(readFileSync(join(dir, "docs/tech/README.md"), "utf8")).toBe("mine");
-    expect(readFileSync(join(dir, ".gitignore"), "utf8")).toBe("dist\n.AI/\ndocs/security/log/\n");
-    expect(setupDocs(dir, LAYOUT)).toEqual([]);
+  it("gives a file to the deepest folder that holds it", () => {
+    const dir = project({ "docs/tech/README.md": "infra/", "docs/tech/infra/README.md": "- run.md", "docs/tech/infra/run.md": "x" });
+    const folders = { dev: "docs/tech", ops: "docs/tech/infra" };
+    expect(docProblems(dir, "ops", ["docs/tech/infra/run.md"], folders)).toEqual([]);
+    expect(docProblems(dir, "dev", ["docs/tech/infra/run.md"], folders)).toEqual(["docs/tech/infra/run.md is in ops's folder, not dev's"]);
+  });
+
+  it("takes only a folder inside the project that is not for working files", () => {
+    const dir = project({ "docs/qa/a.md": "x", ".AI/qa/a.md": "x", ".git/a": "x" });
+    symlinkSync(root, join(dir, "out"));
+    expect(documentsFolder(dir, join(dir, "docs/qa"))).toEqual({ folder: "docs/qa" });
+    for (const chosen of [dir, root, join(dir, "out"), join(dir, ".AI/qa"), join(dir, ".git"), join(dir, "nowhere")]) {
+      expect(documentsFolder(dir, chosen)).toHaveProperty("why");
+    }
   });
 });

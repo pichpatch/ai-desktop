@@ -494,6 +494,7 @@ function drawEditor(view: TeamView): void {
   const state = role.session?.state;
   byId<HTMLButtonElement>("refresh-skill").disabled = state === "working" || state === "compacting";
   drawSession(role);
+  byId("docs-folder").textContent = role.docs ? `Documents: ${role.docs}/` : "Documents: no folder yet";
   const warning = byId("editor-warning");
   warning.hidden = true;
   const focused = [...document.querySelectorAll("#models li")].indexOf(document.activeElement as Element);
@@ -570,6 +571,7 @@ function drawTopics(view: TeamView): void {
 /** Opens a role's model list, or with "" closes it. */
 function edit(role: string): void {
   editing = role;
+  byId("docs-error").textContent = "";
   if (teamView) {
     drawRoles(teamView);
     drawEditor(teamView);
@@ -609,7 +611,12 @@ team.onChanged(() => {
 });
 
 byId("compact-all").addEventListener("click", () => void request(() => team.act("compact-all")));
-byId("setup-docs").addEventListener("click", () => void request(() => team.act("setup-docs")));
+byId("docs-browse").addEventListener("click", () => {
+  const role = editing;
+  void request(async () => {
+    byId("docs-error").textContent = await team.browseDocs(role);
+  });
+});
 byId("tab-team").addEventListener("click", () => showView("team"));
 byId("tab-commands").addEventListener("click", () => showView("commands"));
 byId("tab-clis").addEventListener("click", () => showView("clis"));

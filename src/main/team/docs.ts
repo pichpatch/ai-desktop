@@ -1,14 +1,10 @@
-// The project's documents, as docs-layout.md of the skills folder lays them out: who writes
-// where, what a turn left unlisted or broken, and the empty folders of a new project.
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+// The project's documents: each role has a folder you chose. What a turn wrote outside its own,
+// left unlisted or broke is reported.
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-/** The file of the skills folder that says where documents live. */
-export const LAYOUT = "docs-layout.md";
-
-/** Never committed: working material, and exploit detail. */
-const IGNORED = [".AI/", "docs/security/log/"];
 const PROBLEMS_MAX = 5;
+const INDEXES = ["README.md", "index.md"];
 
 /** A file's text, or "" when it cannot be read. */
 function text(file: string): string {
@@ -19,32 +15,58 @@ function text(file: string): string {
   }
 }
 
-/** The folders each role writes, from the layout's `| role | reads | writes |` table. Test: test/team-docs.test.ts */
-export function writeAreas(layout: string): Record<string, string[]> {
-  const areas: Record<string, string[]> = {};
-  for (const [, role, writes] of layout.matchAll(/^\| `([a-z-]+)` \|[^|]*\|([^|]*)\|\s*$/gm)) {
-    areas[role] = [...writes.matchAll(/`(docs\/[a-z0-9/-]+\/)\*\*`/g)].map((m) => m[1]);
+const posix = (path: string) => path.split(sep).join("/");
+
+/**
+ * A chosen folder as a path inside the project, or why it cannot be a documents folder. Links are
+ * followed, so one that leads out of the project is refused. Test: test/team-docs.test.ts
+ */
+export function documentsFolder(project: string, chosen: string): { folder: string } | { why: string } {
+  let path: string;
+  try {
+    path = posix(relative(realpathSync(project), realpathSync(chosen)));
+  } catch {
+    return { why: "That folder cannot be read." };
   }
-  return areas;
+  const first = path.split("/")[0].toLowerCase();
+  if (!path || first === ".." || isAbsolute(path)) return { why: "Choose a folder inside the project folder." };
+  if (first === ".git" || first === ".ai") return { why: `${path} holds working files, not documents. Choose another folder.` };
+  return { folder: path };
+}
+
+/** Whether an index in the file's folder, or in one above it up to `top`, names it. */
+function listed(project: string, file: string, top: string): boolean {
+  // A folder's own README is listed by the folder above, as the folder.
+  const readme = file === `${dirname(file)}/README.md`;
+  for (let dir = dirname(file); dir === top || dir.startsWith(`${top}/`); dir = dirname(dir)) {
+    for (const name of INDEXES) {
+      const index = `${dir}/${name}`;
+      if (index === file) continue;
+      const body = text(join(project, index));
+      if (body.includes(posix(relative(dir, file)))) return true;
+      if (readme && dir !== dirname(file) && body.includes(`${posix(relative(dir, dirname(file)))}/`)) return true;
+    }
+  }
+  return false;
 }
 
 /**
- * What is wrong with the documents among `files`: written by a role that does not own them, not
- * listed in an index, or with a link to nothing. It only reports. Side effect: reads files.
- * Test: test/team-docs.test.ts
+ * What is wrong with the documents among `files`, given each role's folder: written into another
+ * role's folder, not listed in an index, or with a link to nothing. It only reports, and says
+ * nothing of files outside every role's folder. Side effect: reads files. Test: test/team-docs.test.ts
  */
-export function docProblems(project: string, role: string, files: string[], layout: string): string[] {
-  if (!layout) return [];
-  const areas = writeAreas(layout)[role];
+export function docProblems(project: string, role: string, files: string[], folders: Record<string, string>): string[] {
   const found: string[] = [];
-  for (const file of new Set(files.map((f) => relative(project, resolve(project, f)).split(sep).join("/")))) {
-    if (!file.startsWith("docs/") || !/\.(md|html)$/.test(file) || !existsSync(join(project, file))) continue;
-    if (areas && file !== "docs/index.md" && !areas.some((area) => file.startsWith(area))) {
-      found.push(`${file} is not ${role}'s to write`);
-    }
-    if (file !== "docs/index.md" && !file.includes("/log/") && !listed(project, file)) {
-      found.push(`${file} is not listed in an index`);
-    }
+  for (const file of new Set(files.map((f) => posix(relative(project, resolve(project, f)))))) {
+    if (!/\.(md|html)$/.test(file) || !existsSync(join(project, file))) continue;
+    // The deepest folder that holds the file; roles may share one.
+    const holding = Object.entries(folders).filter(([, folder]) => file.startsWith(`${folder}/`));
+    if (!holding.length) continue;
+    const top = holding.map(([, folder]) => folder).sort((a, b) => b.length - a.length)[0];
+    const owners = holding.filter(([, folder]) => folder === top).map(([name]) => name);
+    if (folders[role] && !owners.includes(role)) found.push(`${file} is in ${owners.join(" and ")}'s folder, not ${role}'s`);
+    const isTopIndex = dirname(file) === top && INDEXES.includes(file.slice(top.length + 1));
+    if (!isTopIndex && !file.includes("/log/") && !listed(project, file, top)) found.push(`${file} is not listed in an index`);
     if (file.endsWith(".md")) {
       for (const [, target] of text(join(project, file)).matchAll(/\]\(([^)\s#]+)[^)]*\)/g)) {
         if (!/^([a-z]+:|\/)/i.test(target) && !existsSync(resolve(project, dirname(file), target))) {
@@ -54,53 +76,4 @@ export function docProblems(project: string, role: string, files: string[], layo
     }
   }
   return found.length > PROBLEMS_MAX ? [...found.slice(0, PROBLEMS_MAX), `and ${found.length - PROBLEMS_MAX} more`] : found;
-}
-
-/** Whether an index in the file's folder, or in one above it, names it. */
-function listed(project: string, file: string): boolean {
-  for (let dir = dirname(file); dir !== "."; dir = dirname(dir)) {
-    const index = `${dir}/${dir === "docs" ? "index.md" : "README.md"}`;
-    // A folder's own README is listed by the folder above.
-    if (index !== file && text(join(project, index)).includes(relative(dir, file).split(sep).join("/"))) return true;
-    if (index !== file && file === `${dirname(file)}/README.md` && text(join(project, index)).includes(`${relative(dir, dirname(file))}/`)) return true;
-  }
-  return false;
-}
-
-/** Writes a file that is not there; one that is, or a link, is left alone. */
-function create(file: string, content: string): boolean {
-  try {
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, content, { flag: "wx" });
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
-    throw error;
-  }
-}
-
-/**
- * Makes the layout's folders with their indexes and the git-ignore lines, adding only what is
- * missing. Returns what it added. Side effect: writes into the project. Test: test/team-docs.test.ts
- */
-export function setupDocs(project: string, layout: string): string[] {
-  const folders = [...layout.matchAll(/^### `docs\/([a-z0-9-]+)\/`/gm)].map((m) => m[1]);
-  const added: string[] = [];
-  const index = ["# Documents", "", ...folders.map((f) => `- [${f}/](${f}/README.md)`), ""].join("\n");
-  if (create(join(project, "docs", "index.md"), index)) added.push("docs/index.md");
-  for (const folder of folders) {
-    if (create(join(project, "docs", folder, "README.md"), `# ${folder}\n`)) added.push(`docs/${folder}/README.md`);
-  }
-
-  const ignore = join(project, ".gitignore");
-  if (!existsSync(ignore) || lstatSync(ignore).isFile()) {
-    const before = text(ignore);
-    const lines = before.split("\n").map((line) => line.trim());
-    const missing = IGNORED.filter((line) => !lines.includes(line));
-    if (missing.length) {
-      appendFileSync(ignore, `${before && !before.endsWith("\n") ? "\n" : ""}${missing.join("\n")}\n`);
-      added.push(`.gitignore: ${missing.join(", ")}`);
-    }
-  }
-  return added;
 }

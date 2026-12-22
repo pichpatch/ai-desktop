@@ -67,12 +67,18 @@ interface AccountView {
   provider?: string;
 }
 
+/** A role whose app copy differs from the skills folder's. */
+interface SyncChange {
+  role: string;
+  parts: { part: "skill" | "docs"; before: string; after: string }[];
+}
+
 /** What the Settings screen shows. */
 interface SettingsView {
   accounts: AccountView[];
   roles: string[];
-  /** Your own roles with their skills. */
-  customRoles: { name: string; skill: string }[];
+  /** The app's copy of each role: its skill, and how it keeps documents. */
+  roleTexts: { name: string; skill: string; docs: string; builtIn: boolean }[];
   /** The models a new feature's roles get. */
   models: Record<string, ModelChoice[]>;
   skillsFolder: string;
@@ -117,6 +123,8 @@ interface RoleView {
   member?: boolean;
   /** Tokens used in this feature. */
   tokens?: TokenUse;
+  /** Its documents folder in this project, when you chose one. */
+  docs?: string;
 }
 
 /** Tokens read (the prompt, cached parts included) and written (the reply). */
@@ -242,7 +250,7 @@ interface TeamView {
   open?: SessionView & { project: string; session: string };
 }
 
-type TeamAction = "talk" | "stop" | "switch" | "continue" | "retry" | "try-again" | "compact" | "compact-all" | "new" | "interrupt" | "refresh-skill" | "setup-docs";
+type TeamAction = "talk" | "stop" | "switch" | "continue" | "retry" | "try-again" | "compact" | "compact-all" | "new" | "interrupt" | "refresh-skill";
 
 interface TeamApi {
   view(): Promise<TeamView>;
@@ -276,8 +284,14 @@ interface TeamApi {
   removeAccount(id: string): Promise<void>;
   setDefaultModels(role: string, models: ModelChoice[]): Promise<void>;
   setPluginShown(key: string, shown: boolean): Promise<void>;
-  /** A new role of yours, or with `editing` its new skill; returns why it was not saved, else "". */
-  saveRole(name: string, skill: string, editing: boolean): Promise<string>;
+  /** A new role (`editing` is ""), or the role `editing` changed; returns why it was not saved, else "". */
+  saveRole(name: string, skill: string, docs: string, editing: string): Promise<string>;
+  /** The built-in roles that differ from the skills folder's. */
+  syncChanges(): Promise<SyncChange[]>;
+  /** Replaces these built-in roles with the skills folder's. */
+  sync(roles: string[]): Promise<void>;
+  /** Asks for the role's documents folder in the open project; returns why not, else "". */
+  browseDocs(role: string): Promise<string>;
   /** Returns why the role was not removed, else "". */
   removeRole(name: string): Promise<string>;
   /** The models `agy models` lists for your plan; none when it cannot be asked. */

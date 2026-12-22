@@ -28,7 +28,12 @@ export function registerTeam(
   };
   const home = process.env.AI_DESKTOP_HOME || join(homedir(), ".ai-desktop");
   const live = () => window()?.webContents.send("team-live", team.live());
-  const team: TeamApp = new TeamApp(home, changed, notify, homedir(), safeStorage, ran, live);
+  /** The folder dialog; undefined when cancelled. */
+  const choose = async (title: string, start: string): Promise<string | undefined> => {
+    const picked = await dialog.showOpenDialog(window()!, { title, message: title, defaultPath: start, properties: ["openDirectory", "createDirectory"] });
+    return picked.canceled ? undefined : picked.filePaths[0];
+  };
+  const team: TeamApp = new TeamApp(home, changed, notify, homedir(), safeStorage, ran, live, choose);
   // After sleep the idle deadlines are worked out again from their timestamps.
   powerMonitor.on("resume", () => team.powerResumed());
   const handle = (channel: string, run: (...args: any[]) => unknown) => {
@@ -64,7 +69,10 @@ export function registerTeam(
   handle("team-add-account", (name, cli, key, provider) => team.addAccount(name, cli, key, provider));
   handle("team-remove-account", (id) => team.removeAccount(id));
   handle("team-default-models", (role, models) => team.setDefaultModels(role, models));
-  handle("team-save-role", (name, skill, editing) => team.saveRole(name, skill, editing));
+  handle("team-save-role", (name, skill, docs, editing) => team.saveRole(name, skill, docs, editing));
+  handle("team-sync-changes", () => team.syncChanges());
+  handle("team-sync", (roles) => team.sync(roles));
+  handle("team-browse-docs", (role) => team.browseDocs(role));
   handle("team-remove-role", (name) => team.removeRole(name));
   handle("team-plugin", (key, shown) => team.setPluginShown(key, shown));
   handle("team-agy-models", () => team.agyModels());

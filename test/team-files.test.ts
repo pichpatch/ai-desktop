@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { runCli, stopAllRuns } from "../src/main/team/runner";
 import { ROLES } from "../src/main/team/roles";
-import { buildSkills } from "../src/main/team/skills";
+import { buildSkills, readRole } from "../src/main/team/skills";
 import { Store } from "../src/main/team/store";
 
 const root = mkdtempSync(join(tmpdir(), "ai-desktop-files-"));
@@ -77,7 +77,10 @@ function fakeSkills(): string {
 
 describe("role files (AC-30)", () => {
   const out = join(root, "built");
-  buildSkills(fakeSkills(), out);
+  /** Builds the four roles from a skills folder, as the app does from its copies. */
+  const build = (source: string, to: string, own: { name: string; skill: string; docs: string }[] = []) =>
+    buildSkills(source, to, [...ROLES.map((name) => ({ name, ...readRole(source, name)! })), ...own]);
+  build(fakeSkills(), out);
   const role = (name: string) => readFileSync(join(out, `${name}.md`), "utf8");
 
   it("builds one file for each of the four roles and none for pentest or another folder", () => {
@@ -86,17 +89,16 @@ describe("role files (AC-30)", () => {
     expect(files()).toEqual(ROLES.map((r) => `${r}.md`).sort());
   });
 
-  it("gives every role the folder's document layout, and drops it when it is gone", () => {
+  it("gives each role its own document rules in place of the skill's pointer to them", () => {
     const source = fakeSkills();
-    writeFileSync(join(source, "docs-layout.md"), "# Document layout\nDocs live in docs/.\n");
-    const built = join(root, "built-layout");
-    buildSkills(source, built, [{ name: "analyst", skill: "Analyse." }]);
-    for (const name of [...ROLES, "analyst"]) {
-      expect(readFileSync(join(built, `${name}.md`), "utf8")).toContain("Docs live in docs/.");
-    }
-    rmSync(join(source, "docs-layout.md"));
-    buildSkills(source, built);
-    expect(readdirSync(built)).not.toContain("docs-layout.md");
+    writeFileSync(join(source, "qa", "SKILL.md"), "# QA\n\n## Documents\n\nSee [docs.md](docs.md).\n\n## Test\n\nRULES.\n");
+    writeFileSync(join(source, "qa", "docs.md"), "# Documents\n\nQA FILES.\n");
+    expect(readRole(source, "qa")).toEqual({ skill: "# QA\n\n## Test\n\nRULES.", docs: "# Documents\n\nQA FILES." });
+    const built = join(root, "built-docs");
+    build(source, built, [{ name: "analyst", skill: "Analyse.", docs: "REPORTS." }]);
+    expect(readFileSync(join(built, "qa.md"), "utf8")).toContain("QA FILES.");
+    expect(readFileSync(join(built, "dev.md"), "utf8")).not.toContain("QA FILES.");
+    expect(readFileSync(join(built, "analyst.md"), "utf8")).toContain("Analyse.\n\nREPORTS.");
   });
 
   it("keeps a compaction skill when the folder has one, and drops it when it is gone", () => {
@@ -104,10 +106,10 @@ describe("role files (AC-30)", () => {
     mkdirSync(join(source, "compact"));
     writeFileSync(join(source, "compact", "SKILL.md"), "# Compact\nKeep decisions.");
     const built = join(root, "built-compact");
-    buildSkills(source, built);
+    build(source, built);
     expect(readFileSync(join(built, "compact.md"), "utf8")).toContain("Keep decisions.");
     rmSync(join(source, "compact"), { recursive: true });
-    buildSkills(source, built);
+    build(source, built);
     expect(readdirSync(built)).not.toContain("compact.md");
   });
 
@@ -147,8 +149,8 @@ describe("role files (AC-30)", () => {
     }
   });
 
-  it("says which folder is wrong", () => {
-    expect(() => buildSkills(join(root, "nowhere"), out)).toThrow(/nowhere/);
+  it("has no role where the folder has none", () => {
+    expect(readRole(join(root, "nowhere"), "dev")).toBeUndefined();
   });
 });
 

@@ -1,9 +1,16 @@
-// Builds one complete file per role from the dev-team skills folder: the role's skill and the
-// app's own section at the end.
+// Builds one complete file per role from the app's own copy of it (its skill, how it keeps
+// documents) with the app's section at the end; reads that copy from a dev-team skills folder.
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { LAYOUT } from "./docs";
 import { allRoles, mayCall, ROLES } from "./roles";
+
+/** The file of a role's skills folder that says how it keeps its documents. */
+export const DOCS = "docs.md";
+
+export interface RoleText {
+  skill: string;
+  docs: string;
+}
 
 const LINK = /\[([^\]]*)\]\(([^)\s]+)\)/g;
 
@@ -43,6 +50,7 @@ function appSection(role: string, index: string): string {
     "  After calling it, end your turn and say you are waiting: the app brings each answer as your next message, tagged `Topic N`. When you have what you need, call `team_done` with that topic number.",
     "  When the app asks you for an answer on a topic, you are a consultant: answer from your role's domain, change nothing, and ask no one; when told the topic is finished, call `team_outcome`.",
     "- Report in your skill's own report format. The app shows your reply to the owner.",
+    "- Your task names your documents folder in this project and the other roles'. Folder paths written above are defaults only: use those. Read other roles' documents; write only in your own folder.",
     "- Follow the app assignment for push and PR ownership. Only qa pushes a new branch and opens its PR, ready for review; dev pushes only fixes to a PR that is open. End questions with Result: waiting for user. Never push to the default branch, merge or deploy.",
     "",
     "The app reads these endings, and only at the end of your final reply. Use each only when it applies:",
@@ -51,37 +59,39 @@ function appSection(role: string, index: string): string {
   ].join("\n");
 }
 
+/**
+ * A built-in role as the skills folder has it now: its skill and its document rules, or
+ * undefined when the folder lacks it. Test: test/team-files.test.ts
+ */
+export function readRole(sourceFolder: string, role: string): RoleText | undefined {
+  const source = resolve(sourceFolder);
+  const file = join(source, role, "SKILL.md");
+  if (!existsSync(file)) return undefined;
+  const docsFile = join(source, role, DOCS);
+  const docs = existsSync(docsFile) ? unlink(read(docsFile), docsFile, source) : "";
+  let skill = read(file);
+  // With its own document rules, the skill's pointer to them would only repeat them.
+  if (docs) skill = skill.replace(/^## Documents\n[\s\S]*?(?=^## |(?![\s\S]))/m, "");
+  return { skill: unlink(skill, file, source).trim(), docs };
+}
+
 /** Writes one role file whole. */
-function writeRole(out: string, role: string, skill: string, layout: string): void {
-  const text = [skill, layout, appSection(role, join(out, "index.md"))].filter(Boolean).join("\n\n");
+function writeRole(out: string, role: string, { skill, docs }: RoleText): void {
+  const text = [skill, docs, appSection(role, join(out, "index.md"))].filter(Boolean).join("\n\n");
   const temporary = join(out, `${role}.md.tmp`);
   writeFileSync(temporary, `${text}\n`, { mode: 0o600 });
   renameSync(temporary, join(out, `${role}.md`));
 }
 
 /**
- * Writes `{out}/{role}.md` for the four roles and for `own`, your roles. Side effect: writes into `out`. Throws, naming the
- * file, when the source folder is not a dev-team skills folder. Test: test/team-files.test.ts
+ * Writes `{out}/{role}.md` for `roles`, and `compact.md` when the skills folder has one.
+ * Side effect: writes into `out`. Test: test/team-files.test.ts
  */
-export function buildSkills(sourceFolder: string, out: string, own: { name: string; skill: string }[] = []): void {
-  const source = resolve(sourceFolder);
-  const skill = (folder: string) => join(source, folder, "SKILL.md");
-  const missing = ROLES.map((role) => skill(role)).find((file) => !existsSync(file));
-  if (missing) throw new Error(`Press "Skills folder…" and choose one with a folder per role; no ${missing}`);
+export function buildSkills(sourceFolder: string, out: string, roles: ({ name: string } & RoleText)[]): void {
   mkdirSync(out, { recursive: true, mode: 0o700 });
-
-  // Where documents live is written once, for every role; a folder without it has no layout.
-  const shared = join(source, LAYOUT);
-  const layout = existsSync(shared) ? readFileSync(shared, "utf8").trim() : "";
-  if (layout) writeFileSync(join(out, LAYOUT), `${layout}\n`, { mode: 0o600 });
-  else rmSync(join(out, LAYOUT), { force: true });
-  for (const role of ROLES) {
-    const file = skill(role);
-    writeRole(out, role, unlink(read(file), file, source), layout);
-  }
-  for (const { name, skill: text } of own) writeRole(out, name, text, layout);
+  for (const role of roles) writeRole(out, role.name, role);
   // What compaction keeps may be written in a skill of its own; without one the app has a default.
-  const compact = skill("compact");
+  const compact = join(resolve(sourceFolder), "compact", "SKILL.md");
   if (existsSync(compact)) writeFileSync(join(out, "compact.md"), `${read(compact)}\n`, { mode: 0o600 });
   else rmSync(join(out, "compact.md"), { force: true });
 }

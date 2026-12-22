@@ -71,7 +71,8 @@ function opencodeConsultant(folders: string[]): { name: string; config: string }
   const permission = {
     "*": "deny",
     read: { "*": "allow", "*.env": "deny", "*.env.*": "deny", "*.env.example": "allow" },
-    grep: "allow",
+    // Its rules match the pattern searched for, not the file, so it would print a `.env`.
+    grep: "deny",
     glob: "allow",
     list: "allow",
     external_directory: { "*": "deny", ...Object.fromEntries(folders.map((folder) => [`${folder}/*`, "allow"])) },
