@@ -4,15 +4,31 @@ declare const team: TeamApi;
 
 // Every function here is checked by `pnpm smoke:team` or by hand.
 
-const MODEL_NAMES: Record<AgentCli, string[]> = {
-  claude: ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
-  codex: ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"],
-  opencode: ["opencode-go/deepseek-v4.1-flash"],
-  // Asked from `agy models` when you first choose it.
-  agy: [],
+const CLAUDE_NAMES = ["claude-fable-5-2", "claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
+
+/**
+ * The four places a model comes from, as the AI select names them. `prefix` is what every model
+ * name of an OpenCode source starts with; the main process refuses any other (validChoice).
+ */
+const SOURCES: Record<string, { cli: AgentCli; prefix: string; names: string[] }> = {
+  claude: { cli: "claude", prefix: "", names: CLAUDE_NAMES },
+  codex: { cli: "codex", prefix: "", names: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"] },
+  "opencode-go": {
+    cli: "opencode",
+    prefix: "opencode-go/",
+    names: ["deepseek-v4.1-flash", "hy4-flash", "minimax-m3.1-flash", "mimo-v2.6-flash", "glm-5.3-flash"].map((name) => `opencode-go/${name}`),
+  },
+  "opencode-claude": { cli: "opencode", prefix: "anthropic/", names: CLAUDE_NAMES.map((name) => `anthropic/${name}`) },
 };
 
-const REVIEW_ROLES = ["code-reviewer", "issue-reviewer"];
+/** A primary agent and at most three fallbacks; the same as MAX_MODELS in src/main/team/roles.ts. */
+const MAX_AGENTS = 4;
+
+/** What a place in a role's list is called. */
+const place = (n: number): string => (n === 0 ? "Primary" : `Fallback ${n}`);
+
+// The role a message with no @role goes to; the same as LEAD in src/main/team/roles.ts.
+const LEAD_ROLE = "dev";
 
 let teamView: TeamView | undefined;
 let editing = "";
@@ -35,58 +51,221 @@ async function request(run: () => Promise<unknown>): Promise<void> {
   }
 }
 
-/** Shows one of the views; leaving unsaved command changes asks first. */
+/**
+ * Shows the chat or one page of Settings in the centre; the side panels stay. Leaving unsaved
+ * command changes asks first.
+ */
 function showView(name: "team" | "commands" | "clis" | "settings"): void {
-  const leaving = !byId("view-commands").hidden && name !== "commands";
+  const leaving = !byId("page-settings").hidden && !byId("view-commands").hidden && name !== "commands";
   if (leaving && !mayLeaveCommand()) return;
   // Changes you chose to leave are dropped.
   if (leaving) commandText.value = savedText;
   if (name === "commands") void loadCommandFiles();
   if (name === "settings") void drawSettings();
-  for (const view of ["team", "commands", "clis", "settings"]) {
+  byId("page-chat").hidden = name !== "team";
+  byId("page-settings").hidden = name === "team";
+  byId("tab-settings").setAttribute("aria-pressed", String(name !== "team"));
+  if (name === "team") return;
+  for (const [view, tab] of [["settings", "general"], ["commands", "commands"], ["clis", "clis"]]) {
     byId(`view-${view}`).hidden = view !== name;
-    byId(`tab-${view}`).setAttribute("aria-pressed", String(view === name));
+    byId(`tab-${tab}`).setAttribute("aria-pressed", String(view === name));
   }
 }
 
-/** The project list with a button per session. */
+/** What a feature shows as: your name for it, else its number. */
+const featureName = (project: ProjectView, session: string): string => project.titles[session] || session.replace("session-", "Feature ");
+
+/** Closes the right-click menu, if one is open. */
+function closeMenu(): void {
+  document.querySelector(".menu")?.remove();
+}
+
+/** The right-click menu of a feature, at the pointer and kept inside the window. */
+function featureMenu(event: MouseEvent, project: ProjectView, session: string, row: HTMLElement): void {
+  event.preventDefault();
+  closeMenu();
+  const name = featureName(project, session);
+  const menu = element("div", "menu");
+  menu.setAttribute("role", "menu");
+  const item = (label: string, run: () => void): void => {
+    const entry = button(label, () => {
+      closeMenu();
+      run();
+    });
+    entry.setAttribute("role", "menuitem");
+    menu.append(entry);
+  };
+  item("Rename", () => renameFeature(project, session, row));
+  item("Fork", () => void request(() => team.forkSession(project.id, session)));
+  item("Delete", () => {
+    const text = `Delete "${name}" of ${project.name}?\n\nIts conversation, models and the app's other files for it are removed and cannot be brought back. Your repository, its .AI files, GitHub and the CLIs' own transcripts are not touched.`;
+    if (confirm(text)) void request(() => team.deleteSession(project.id, session));
+  });
+  document.body.append(menu);
+  menu.style.left = `${Math.min(event.clientX, window.innerWidth - menu.offsetWidth - 4)}px`;
+  menu.style.top = `${Math.min(event.clientY, window.innerHeight - menu.offsetHeight - 4)}px`;
+  (menu.firstElementChild as HTMLElement).focus();
+}
+document.addEventListener("click", closeMenu);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeMenu();
+});
+window.addEventListener("blur", closeMenu);
+
+/** Puts a name box in place of a feature's row: Enter saves, Escape or leaving the box keeps the old name. */
+function renameFeature(project: ProjectView, session: string, row: HTMLElement): void {
+  const box = document.createElement("input");
+  box.className = "feature-rename";
+  box.maxLength = 60;
+  box.value = project.titles[session] ?? "";
+  box.placeholder = session.replace("session-", "Feature ");
+  box.setAttribute("aria-label", "Feature name");
+  let done = false;
+  const finish = (save: boolean): void => {
+    if (done) return;
+    done = true;
+    if (save) void request(() => team.renameSession(project.id, session, box.value));
+    box.replaceWith(row);
+    if (teamView) drawProjects(teamView);
+  };
+  box.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") finish(true);
+    if (event.key === "Escape") finish(false);
+  });
+  box.addEventListener("blur", () => finish(false));
+  row.replaceWith(box);
+  box.focus();
+}
+
+/** The project list: each project's name with "+" beside it, then its features one per row. */
 function drawProjects(view: TeamView): void {
+  // A name being typed must survive the redraws that runs cause.
+  if (document.querySelector(".feature-rename")) return;
   byId("projects").replaceChildren(
     ...view.projects.map((project) => {
       const row = element("li", "");
+      const head = element("div", "project-head");
       const name = element("div", "project-name", project.name);
       name.title = project.directory;
+      const add = button("+", () => void request(() => team.createSession(project.id)));
+      add.title = "New feature";
+      add.setAttribute("aria-label", `New feature in ${project.name}`);
+      head.append(name, add);
       const sessions = element("div", "sessions");
       for (const session of project.sessions) {
-        const open = button(session.replace("session-", "Feature "), () => void request(() => team.openSession(project.id, session)));
+        const open = button(featureName(project, session), () => void request(() => team.openSession(project.id, session)));
+        open.title = "Right-click to rename, fork or delete";
         open.setAttribute("aria-current", String(view.open?.project === project.id && view.open.session === session));
+        open.addEventListener("contextmenu", (event) => featureMenu(event, project, session, open));
         sessions.append(open);
       }
-      sessions.append(button("+", () => void request(() => team.createSession(project.id))));
-      row.append(name, sessions);
+      row.append(head, sessions);
       return row;
     }),
   );
 }
 
+/** A time of day, with the date when it is not today. */
+function timeText(at: string | number): string {
+  const when = new Date(at);
+  if (Number.isNaN(when.getTime())) return "";
+  const today = when.toDateString() === new Date().toDateString();
+  return when.toLocaleString([], { ...(today ? {} : { day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+}
+
+/** 950, 12.3k, 1.2M. */
+const count = (n: number): string => (n < 1000 ? String(n) : n < 999_950 ? `${(n / 1000).toFixed(1)}k` : `${(n / 1_000_000).toFixed(1)}M`);
+
+/** "R:12.3k / W:850": tokens read and written. */
+function tokenText(tokens: TokenUse): HTMLElement {
+  const node = element("span", "tokens", `R:${count(tokens.read)} / W:${count(tokens.write)}`);
+  node.title = `${tokens.read.toLocaleString("en-US")} tokens read (cached included), ${tokens.write.toLocaleString("en-US")} written`;
+  return node;
+}
+
+function chatEntry(entry: ChatEntry): HTMLElement {
+  const kind = entry.kind === "notice" ? "notice" : entry.from === "you" ? "you" : "agent";
+  const node = element("div", `entry ${kind}`);
+  const time = element("time", "time", timeText(entry.at));
+  if (kind === "notice") {
+    node.append(time, element("span", "text", entry.text));
+    return node;
+  }
+  const who = element("div", "who", entry.model ? `${entry.from} · ${entry.model}` : entry.from);
+  if (entry.api) who.append(element("span", "badge", " [api]"));
+  who.append(time);
+  const text = element("div", "text");
+  text.append(renderMarkdown(entry.text));
+  node.append(who, text);
+  if (entry.tokens) node.append(tokenText(entry.tokens));
+  return node;
+}
+
+// A message keeps its node between redraws, so its diagrams and open previews stay.
+let shownEntries = new Map<string, HTMLElement>();
+const liveNodes = new Map<number, { node: HTMLElement; text: string }>();
+
+/** A reply being written: its role, the dots, the seconds and the text so far. */
+function liveEntry(run: LiveRun): HTMLElement {
+  let shown = liveNodes.get(run.id);
+  if (!shown) {
+    const node = element("div", "entry agent live");
+    const who = element("div", "who", `${run.role} · ${run.model}`);
+    who.append(element("time", "time", timeText(run.startedAt)));
+    const dots = element("span", "dots");
+    dots.setAttribute("aria-hidden", "true");
+    dots.append(element("i", ""), element("i", ""), element("i", ""));
+    const seconds = element("span", "elapsed");
+    seconds.dataset.since = String(run.startedAt);
+    seconds.textContent = elapsed(run.startedAt);
+    const state = element("div", "state-line");
+    state.append(dots, element("span", "state-word"), seconds);
+    node.append(who, element("div", "text"), state);
+    liveNodes.set(run.id, (shown = { node, text: "" }));
+  }
+  if (shown.text !== run.text) {
+    shown.text = run.text;
+    shown.node.querySelector(".text")!.replaceChildren(renderMarkdown(run.text, true));
+  }
+  shown.node.querySelector(".state-word")!.textContent = run.text ? "writing" : "thinking";
+  return shown.node;
+}
+
+/** The seconds a run has taken. */
+const elapsed = (since: number): string => `${Math.max(0, Math.floor((Date.now() - since) / 1000))}s`;
+
+const atChatEnd = (): boolean => chatBox.scrollHeight - chatBox.scrollTop - chatBox.clientHeight < 40;
+
 /** The chat, keeping the reader's place unless they are at the end. */
 function drawChat(view: TeamView): void {
-  const atEnd = chatBox.scrollHeight - chatBox.scrollTop - chatBox.clientHeight < 40;
-  const entries = (view.open?.chat ?? []).map((entry) => {
-    const kind = entry.kind === "notice" ? "notice" : entry.from === "you" ? "you" : "agent";
-    const node = element("div", `entry ${kind}`);
-    if (kind !== "notice") {
-      const who = element("div", "who", entry.model ? `${entry.from} · ${entry.model}` : entry.from);
-      if (entry.api) who.append(element("span", "badge", " [api]"));
-      node.append(who);
-    }
-    node.append(element("div", "text", entry.text));
+  const atEnd = atChatEnd();
+  const kept = new Map<string, HTMLElement>();
+  const entries = (view.open?.chat ?? []).map((entry, i) => {
+    const key = JSON.stringify([view.open!.project, view.open!.session, i, entry, new Date().toDateString()]);
+    const node = shownEntries.get(key) ?? chatEntry(entry);
+    kept.set(key, node);
     return node;
   });
+  shownEntries = kept;
+  const runs = view.open?.live ?? [];
+  for (const id of liveNodes.keys()) if (!runs.some((run) => run.id === id)) liveNodes.delete(id);
+  entries.push(...runs.map(liveEntry));
   if (!view.open) entries.push(element("div", "entry notice", view.sessionError || "Create a project, or open a feature on the left."));
-  chatBox.replaceChildren(...entries);
+  // Nodes that stay are not moved: moving one reloads its preview frame.
+  const wanted = new Set<Element>(entries);
+  for (const old of [...chatBox.children]) if (!wanted.has(old)) old.remove();
+  entries.forEach((node, i) => {
+    if (chatBox.children[i] !== node) chatBox.insertBefore(node, chatBox.children[i] ?? null);
+  });
   if (atEnd) chatBox.scrollTop = chatBox.scrollHeight;
 }
+
+// Text arrives often: only the reply being written is drawn again.
+team.onLive((runs) => {
+  const atEnd = atChatEnd();
+  for (const run of runs) if (liveNodes.has(run.id)) liveEntry(run);
+  if (atEnd) chatBox.scrollTop = chatBox.scrollHeight;
+});
 
 /** The line above the message box: what is running, or what waits for you. */
 function drawBar(view: TeamView): void {
@@ -98,7 +277,7 @@ function drawBar(view: TeamView): void {
   if (running) {
     const model = `${running.model.cli} · ${running.model.model}${running.api ? " [api]" : ""}`;
     const more = queued ? `, ${queued} queued` : "";
-    parts.push(element("span", "", `${running.role} is working · ${model}${more}`), act("Switch model", "switch"), act("Stop", "stop"));
+    parts.push(element("span", "", `${running.role} is working · ${model}${more}`), button("Models", () => edit(running.role)), act("Stop", "stop"));
     const cut = view.open?.interrupt;
     if (cut) parts.push(element("span", "", `${cut.waiting} waiting for ${cut.role}`), act("Interrupt", "interrupt"));
   } else if (waiting) {
@@ -113,6 +292,10 @@ function drawBar(view: TeamView): void {
     // One agent runs at a time per project folder.
     parts.push(element("span", "", `${queued} waiting for this project folder`), act("Stop", "stop"));
   }
+  const target = command?.replyRole ?? view.open?.direct;
+  message.placeholder = target ? "Reply to " + target : `Message ${LEAD_ROLE}, start with @role, or type / for commands`;
+  if (command?.replyRole) parts.push(element("span", "", "Reply to " + command.replyRole));
+  else if (view.open?.direct) parts.push(element("span", "", "Talking to " + view.open.direct), act("Back to " + LEAD_ROLE, "talk"));
   barBox.replaceChildren(...parts);
   barBox.hidden = !parts.length;
 }
@@ -140,35 +323,92 @@ function drawSteps(view: TeamView): void {
   if (command.why) line.append(element("span", "", command.why));
   if (command.status === "running") line.append(act("Pause", "pause"));
   if (command.status === "paused") line.append(act("Resume", "resume"));
-  if (command.status === "waiting" && (command.waits === "ceiling" || command.waits === "owner")) line.append(act("Continue", "continue"));
+  if (command.status === "waiting" && (command.waits === "ceiling" || (command.waits === "owner" && !command.replyRole))) line.append(act("Continue", "continue"));
   command.options.forEach((label, i) => line.append(act(label, `option:${i}`)));
   if (command.status === "too-few-answers") {
     const change = command.role ? button("Change models", () => edit(command.role!)) : act("Change models", "choose-again");
     line.append(act("Try again", "try-again"), change);
   }
-  if (command.status === "round-limit") line.append(act("Pass it", "pass"));
+  if (command.status === "round-limit" && !["issue", "review-issue", "implement", "review-pr"].includes(command.name)) line.append(act("Pass it", "pass"));
   line.append(ENDED.includes(command.status) ? act("Close", "close") : act("Stop", "stop"));
   box.replaceChildren(head, line);
 }
 
-/** The commands that match what is typed after "/". */
-function drawCommandList(): void {
-  const typed = /^\/([a-z0-9-]*)$/.exec(message.value)?.[1];
-  const found = typed === undefined ? [] : (teamView?.commands ?? []).filter((c) => c.name.startsWith(typed));
+/** A line of the list above the message box, and what picking it does. */
+interface Suggestion {
+  label: string;
+  about: string;
+  warning?: boolean;
+  pick(): void;
+}
+
+// What is listed now, and the line Enter or Tab takes.
+let suggestions: Suggestion[] = [];
+let chosen = 0;
+let listed = "";
+
+/** Puts `text` in place of the message up to the cursor. */
+function complete(upTo: number, text: string): void {
+  message.setRangeText(text, 0, upTo, "end");
+  message.focus();
+  drawSuggestions();
+}
+
+/**
+ * What fits what is being typed: commands after "/", roles after an "@" at the start of the
+ * message, which is the only place one picks who the message is for.
+ */
+function suggest(): Suggestion[] {
+  const before = message.value.slice(0, message.selectionStart);
+  const command = /^\/([a-z0-9-]*)$/.exec(message.value)?.[1];
+  if (command !== undefined) {
+    return (teamView?.commands ?? [])
+      .filter((c) => c.name.startsWith(command))
+      .map((c) => ({ label: `/${c.name}`, about: c.refused ?? c.about, warning: !!c.refused, pick: () => complete(before.length, `/${c.name} `) }));
+  }
+  const mention = /^(\s*(?:@[a-z-]+[,:\s]+)*)@([a-z-]*)$/.exec(before);
+  if (!mention) return [];
+  const [, earlier, typed] = mention;
+  const named = [...earlier.matchAll(/@([a-z-]+)/g)].map((found) => found[1]);
+  return (teamView?.open?.roles ?? [])
+    .filter((role) => role.name.startsWith(typed) && !named.includes(role.name))
+    .map((role) => ({ label: `@${role.name}`, about: role.member ? "in chat" : "", pick: () => complete(before.length, `${earlier}@${role.name} `) }));
+}
+
+function drawSuggestions(): void {
+  suggestions = suggest();
+  const names = suggestions.map((s) => s.label).join();
+  if (names !== listed) chosen = 0;
+  listed = names;
   const list = byId("command-list");
-  list.hidden = !found.length;
+  list.hidden = !suggestions.length;
   list.replaceChildren(
-    ...found.map((command) => {
+    ...suggestions.map((suggestion, i) => {
       const row = element("li", "");
-      const pick = button(`/${command.name}`, () => {
-        message.value = `/${command.name} `;
-        message.focus();
-        drawCommandList();
-      });
-      row.append(pick, element("span", command.refused ? "warning" : "small", command.refused ?? command.about));
+      const pick = button(suggestion.label, suggestion.pick);
+      pick.setAttribute("aria-current", String(i === chosen));
+      row.append(pick, element("span", suggestion.warning ? "warning" : "small", suggestion.about));
       return row;
     }),
   );
+  list.children[chosen]?.scrollIntoView({ block: "nearest" });
+}
+
+/** The keys of the list: up and down move, Tab takes, Escape closes. Says whether it used the key. */
+function suggestionKey(event: KeyboardEvent): boolean {
+  if (!suggestions.length || event.isComposing) return false;
+  // Enter completes a role half typed; a command is sent as before.
+  const role = suggestions[chosen].label.startsWith("@");
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    chosen = (chosen + (event.key === "ArrowDown" ? 1 : suggestions.length - 1)) % suggestions.length;
+    drawSuggestions();
+  } else if ((event.key === "Tab" && !event.shiftKey) || (event.key === "Enter" && !event.shiftKey && role)) suggestions[chosen].pick();
+  else if (event.key === "Escape") {
+    suggestions = [];
+    byId("command-list").hidden = true;
+  } else return false;
+  event.preventDefault();
+  return true;
 }
 
 /** The dot of a role: its session decides when it has one (yellow once compacted). */
@@ -189,6 +429,7 @@ function countdown(deadlineAt: number): string {
 // The countdowns tick on their own; nothing is asked of the main process each second.
 setInterval(() => {
   for (const el of document.querySelectorAll<HTMLElement>(".countdown[data-deadline]")) el.textContent = countdown(Number(el.dataset.deadline));
+  for (const el of document.querySelectorAll<HTMLElement>(".elapsed[data-since]")) el.textContent = elapsed(Number(el.dataset.since));
 }, 1000);
 
 /** The role list with its dots. */
@@ -197,13 +438,18 @@ function drawRoles(view: TeamView): void {
     // Members of the chat first; sorting keeps the usual order within each group.
     ...[...(view.open?.roles ?? [])].sort((a, b) => Number(!!b.member) - Number(!!a.member)).map((role) => {
       const row = element("li", "");
-      const open = button("", () => edit(role.name));
+      const open = button("", () => {
+        if (view.open?.command?.replyRole) return message.focus();
+        void request(() => team.act("talk", role.name));
+        message.focus();
+      });
       const { cls, title } = dotOf(role);
       const dot = element("span", `dot ${cls}`);
       dot.title = title;
       open.append(dot, element("span", "", role.name));
       if (role.member) open.append(element("span", "badge", "in chat"));
-      if (role.models[0].api) open.append(element("span", "badge", "[api]"));
+      if (role.using) open.append(element("span", "badge", `fallback ${role.using}`));
+      if (role.models[role.using].api) open.append(element("span", "badge", "[api]"));
       const { session } = role;
       if (session?.deadlineAt !== undefined) {
         const left = element("span", "countdown", countdown(session.deadlineAt));
@@ -211,8 +457,19 @@ function drawRoles(view: TeamView): void {
         left.title = "time until this session is compacted for being idle";
         open.append(left);
       } else if (session?.percent !== undefined) open.append(element("span", "countdown", `${session.percent}%`));
-      open.setAttribute("aria-current", String(editing === role.name));
+      open.setAttribute("aria-current", String((view.open?.command?.replyRole ?? view.open?.direct ?? editing) === role.name));
       row.append(open);
+      const compact = button("Compact", () => void request(() => team.act("compact", role.name)));
+      compact.title = `${role.name} rewrites its context files and starts a new session from them`;
+      compact.disabled = !session || session.state === "working" || session.state === "compacting" || !!session.forked;
+      const agents = button("Agents", () => (editing === role.name ? edit("") : edit(role.name)));
+      agents.setAttribute("aria-expanded", String(editing === role.name));
+      row.append(compact, agents);
+      if (role.tokens) {
+        const used = element("div", "role-tokens", "this feature ");
+        used.append(tokenText(role.tokens));
+        row.append(used);
+      }
       return row;
     }),
   );
@@ -233,24 +490,27 @@ function drawEditor(view: TeamView): void {
   const role = view.open?.roles.find((r) => r.name === editing);
   byId("editor").hidden = !role;
   if (!role) return;
-  byId("editor-role").textContent = `${role.name}: models, in order`;
+  byId("editor-role").textContent = `${role.name}: primary agent, then its fallbacks`;
+  const state = role.session?.state;
+  byId<HTMLButtonElement>("refresh-skill").disabled = state === "working" || state === "compacting";
   drawSession(role);
   const warning = byId("editor-warning");
-  warning.hidden = !(REVIEW_ROLES.includes(role.name) && role.models.length < 2);
-  warning.textContent = "A review needs at least 2 models.";
+  warning.hidden = true;
   const focused = [...document.querySelectorAll("#models li")].indexOf(document.activeElement as Element);
   byId("models").replaceChildren(
     ...role.models.map((model, n) => {
       const row = element("li", "");
       row.tabIndex = 0;
       row.draggable = true;
-      row.append(element("div", "", `${model.cli} · ${model.model}${model.account ? ` · ${model.accountName}` : ""}`));
-      const facts = [model.effort || "default effort", n === 0 ? "used first" : "fallback"];
+      row.append(element("div", "", `${place(n)}: ${model.cli} · ${model.model}${model.account ? ` · ${model.accountName}` : ""}`));
+      const facts = [model.effort || "default effort"];
+      if (n === role.using) facts.push("in use");
       if (model.api) facts.push("[api]");
       if (model.problem) facts.push(`not available (${model.problem})`);
       if (model.until) facts.push(`not available until ${new Date(model.until).toLocaleTimeString()} (${model.why})`);
       row.append(element("div", "small", facts.join(" · ")));
       const actions = element("div", "row");
+      if (n) actions.append(button("Make primary", () => move(role, n, 0)));
       const remove = button("Remove", () => {
         const rest = role.models.filter((_, i) => i !== n).map(keep);
         void request(() => team.setModels(role.name, rest));
@@ -277,7 +537,7 @@ function drawEditor(view: TeamView): void {
   if (focused >= 0) document.querySelector<HTMLElement>(`#models li:nth-child(${focused + 1})`)?.focus();
 }
 
-/** The role's session: how full it is, what needs attention, and the two buttons. */
+/** The role's session: how full it is, what needs attention, and the New button. */
 function drawSession(role: RoleView): void {
   const { session } = role;
   const facts = [session ? session.state : "no session yet"];
@@ -287,9 +547,6 @@ function drawSession(role: RoleView): void {
   if (session?.alert) box.append(element("div", "warning", session.alert));
   const row = element("div", "row");
   row.append(
-    Object.assign(button("Compact", () => void request(() => team.act("compact", role.name))), {
-      disabled: role.session?.state === "working" || role.session?.state === "compacting" || !!role.session?.forked,
-    }),
     button("New", () => {
       const lost = role.loses ? `\n\n${role.loses}` : "";
       if (confirm(`Start ${role.name} with a new session? Everything it remembers is lost; its next call starts from its role file and the project files.${lost}`)) {
@@ -310,7 +567,7 @@ function drawTopics(view: TeamView): void {
   );
 }
 
-/** Opens a role's model list. */
+/** Opens a role's model list, or with "" closes it. */
 function edit(role: string): void {
   editing = role;
   if (teamView) {
@@ -323,7 +580,10 @@ function edit(role: string): void {
 async function drawTeam(): Promise<void> {
   await request(async () => {
     teamView = await team.view();
-    byId("skills-error").textContent = teamView.skillsError;
+    const problem = byId("skills-error");
+    problem.title = teamView.skillsError;
+    problem.hidden = !teamView.skillsError;
+    byId("settings-skills-error").textContent = teamView.skillsError;
     headerAccounts = teamView.accounts;
     drawHeader();
     drawAccountChoices("model", teamView.accounts);
@@ -331,7 +591,7 @@ async function drawTeam(): Promise<void> {
     drawChat(teamView);
     drawSteps(teamView);
     drawBar(teamView);
-    drawCommandList();
+    drawSuggestions();
     drawRoles(teamView);
     drawTopics(teamView);
     drawEditor(teamView);
@@ -349,6 +609,7 @@ team.onChanged(() => {
 });
 
 byId("compact-all").addEventListener("click", () => void request(() => team.act("compact-all")));
+byId("setup-docs").addEventListener("click", () => void request(() => team.act("setup-docs")));
 byId("tab-team").addEventListener("click", () => showView("team"));
 byId("tab-commands").addEventListener("click", () => showView("commands"));
 byId("tab-clis").addEventListener("click", () => showView("clis"));
@@ -375,7 +636,7 @@ function sendMessage(): void {
   void request(async () => {
     await team.send(text);
     message.value = "";
-    drawCommandList();
+    drawSuggestions();
     chatBox.scrollTop = chatBox.scrollHeight;
   });
 }
@@ -384,8 +645,10 @@ byId("composer").addEventListener("submit", (event) => {
   event.preventDefault();
   sendMessage();
 });
-message.addEventListener("input", drawCommandList);
+message.addEventListener("input", drawSuggestions);
+message.addEventListener("click", drawSuggestions);
 message.addEventListener("keydown", (event) => {
+  if (suggestionKey(event)) return;
   // While a Thai or other input method is composing, Enter belongs to it.
   if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
   event.preventDefault();
@@ -395,12 +658,13 @@ message.addEventListener("keydown", (event) => {
 // The Team view and Settings each have a form that adds a model; `form` is its prefix of ids.
 type ModelForm = "model" | "defaults";
 
-let agyModels: string[] = [];
+/** The place the form's models come from. */
+const sourceOf = (form: ModelForm) => SOURCES[byId<HTMLSelectElement>(`${form}-cli`).value] ?? SOURCES.claude;
 
 /** The accounts that can run what the form holds now, after "your sign-in". */
 function drawAccountChoices(form: ModelForm, accounts: AccountView[]): void {
-  const cli = byId<HTMLSelectElement>(`${form}-cli`).value;
-  const provider = byId<HTMLInputElement>(`${form}-name`).value.trim().split("/")[0];
+  const { cli, prefix } = sourceOf(form);
+  const provider = prefix.slice(0, -1);
   const select = byId<HTMLSelectElement>(`${form}-account`);
   const chosen = select.value;
   const fitting = accounts.filter((a) => a.cli === cli && (cli !== "opencode" || a.provider === provider));
@@ -408,41 +672,37 @@ function drawAccountChoices(form: ModelForm, accounts: AccountView[]): void {
   select.value = fitting.some((a) => a.id === chosen) ? chosen : "";
 }
 
-/** Suggests model names for the chosen AI; agy's come from your plan. */
-async function suggestModels(form: ModelForm): Promise<void> {
-  const cli = byId<HTMLSelectElement>(`${form}-cli`).value as AgentCli;
-  if (cli === "agy" && !agyModels.length) agyModels = await team.agyModels();
-  const names = cli === "agy" ? agyModels : MODEL_NAMES[cli];
-  // The choice may have changed while agy answered.
-  if (byId<HTMLSelectElement>(`${form}-cli`).value !== cli) return;
-  byId(`${form}-names`).replaceChildren(...names.map((name) => Object.assign(document.createElement("option"), { value: name })));
+/** Suggests the model names of the chosen place. */
+function suggestModels(form: ModelForm): void {
+  byId(`${form}-names`).replaceChildren(...sourceOf(form).names.map((name) => Object.assign(document.createElement("option"), { value: name })));
 }
 
 /** The model the form holds, or nothing after saying what is wrong with it. */
 function typedModel(form: ModelForm): ModelChoice | undefined {
+  const { cli, prefix } = sourceOf(form);
+  const typed = byId<HTMLInputElement>(`${form}-name`).value.trim();
   const added = keep({
-    cli: byId<HTMLSelectElement>(`${form}-cli`).value as AgentCli,
-    model: byId<HTMLInputElement>(`${form}-name`).value.trim(),
+    cli,
+    // A name typed without its provider gets it; one with another provider is refused below.
+    model: prefix && !typed.includes("/") ? prefix + typed : typed,
     effort: byId<HTMLSelectElement>(`${form}-effort`).value,
     account: byId<HTMLSelectElement>(`${form}-account`).value,
   });
-  if (/^[A-Za-z0-9][A-Za-z0-9._/:-]{0,99}$/.test(added.model)) return added;
-  alert("A model name has letters, digits and . _ / : - only.");
-  return undefined;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/:-]{0,99}$/.test(added.model)) return void alert("A model name has letters, digits and . _ / : - only.");
+  if (prefix && !added.model.startsWith(prefix)) return void alert(`A model from here starts with ${prefix}`);
+  return added;
 }
 
 /** Keeps a form's suggestions and accounts matching its AI and model. */
 function wireModelForm(form: ModelForm): void {
   const accounts = () => drawAccountChoices(form, headerAccounts);
   byId(`${form}-cli`).addEventListener("change", () => {
-    // agy's model names carry their own effort.
-    if (byId<HTMLSelectElement>(`${form}-cli`).value === "agy") byId<HTMLSelectElement>(`${form}-effort`).value = "";
+    byId<HTMLInputElement>(`${form}-name`).value = "";
     accounts();
-    void request(() => suggestModels(form));
+    suggestModels(form);
   });
-  byId(`${form}-name`).addEventListener("input", accounts);
   accounts();
-  void request(() => suggestModels(form));
+  suggestModels(form);
 }
 
 byId("model-form").addEventListener("submit", (event) => {
@@ -450,6 +710,10 @@ byId("model-form").addEventListener("submit", (event) => {
   const role = teamView?.open?.roles.find((r) => r.name === editing);
   const added = role && typedModel("model");
   if (!role || !added) return;
+  if (role.models.length >= MAX_AGENTS) return alert(`${role.name} already has a primary agent and ${MAX_AGENTS - 1} fallbacks. Remove one first.`);
+  if (role.models.some((m) => m.cli === added.cli && m.model === added.model && (m.account ?? "") === (added.account ?? ""))) return alert("That agent is already in the list.");
+  if (!sourceOf("model").names.includes(added.model) && !teamView?.open?.roles.some(r => r.models.some(m => m.cli === added.cli && m.model === added.model)) &&
+      !confirm("New model. Confirm this provider is cleared to receive project content before adding it.")) return;
   void request(async () => {
     await team.setModels(role.name, [...role.models.map(keep), added]);
     byId<HTMLInputElement>("model-name").value = "";
@@ -458,5 +722,68 @@ byId("model-form").addEventListener("submit", (event) => {
   });
 });
 
+byId("refresh-skill").addEventListener("click", () => {
+  const role = teamView?.open?.roles.find((r) => r.name === editing);
+  if (!role) return;
+  const lost = role.loses ? `\n\n${role.loses}` : "";
+  const text = `Refresh ${role.name}? Its session is cleared and a new one loads its skill, its context files and this conversation. What it has not written to its context files is lost.${lost}`;
+  if (confirm(text)) void request(() => team.act("refresh-skill", role.name));
+});
+
 wireModelForm("model");
 void drawTeam();
+
+// The roles cannot run without their skills: the warning opens Settings at the skills folder.
+byId("skills-error").addEventListener("click", () => {
+  showView("settings");
+  byId("settings-skills").scrollIntoView({ block: "start" });
+});
+byId("tab-general").addEventListener("click", () => showView("settings"));
+
+/** Shows or hides a side panel of the Team view and remembers it. */
+function setPanel(panel: "projects" | "roles", shown: boolean): void {
+  byId("view-team").classList.toggle(`no-${panel}`, !shown);
+  // A hidden panel takes no focus and is not read out.
+  byId(`panel-${panel}`).inert = !shown;
+  // The button that brings it back is in the top bar only while the panel is away.
+  byId(`show-${panel}`).hidden = shown;
+  localStorage.setItem(`panel-${panel}`, shown ? "shown" : "hidden");
+}
+for (const panel of ["projects", "roles"] as const) {
+  setPanel(panel, localStorage.getItem(`panel-${panel}`) !== "hidden");
+  byId(`toggle-${panel}`).addEventListener("click", () => setPanel(panel, false));
+  byId(`show-${panel}`).addEventListener("click", () => setPanel(panel, true));
+}
+
+// Files dropped on the chat: their paths go into the message, one per line. The roles run with
+// full access to this Mac, so a path is all they need to read the file; nothing is copied.
+const dropZone = byId("page-chat");
+const hasFiles = (event: DragEvent): boolean => [...(event.dataTransfer?.types ?? [])].includes("Files");
+dropZone.addEventListener("dragover", (event) => {
+  if (!hasFiles(event)) return;
+  event.preventDefault();
+  event.dataTransfer!.dropEffect = "copy";
+  dropZone.classList.add("dropping");
+});
+dropZone.addEventListener("dragleave", (event) => {
+  if (!dropZone.contains(event.relatedTarget as Node | null)) dropZone.classList.remove("dropping");
+});
+dropZone.addEventListener("drop", (event) => {
+  if (!hasFiles(event)) return;
+  event.preventDefault();
+  dropZone.classList.remove("dropping");
+  const paths = [...(event.dataTransfer?.files ?? [])].map((file) => team.pathForFile(file)).filter(Boolean);
+  if (!paths.length) return;
+  const { selectionStart: start, selectionEnd: end, value } = message;
+  const before = value.slice(0, start);
+  const text = `${before && !before.endsWith("\n") ? "\n" : ""}${paths.join("\n")}\n`;
+  message.setRangeText(text, start, end, "end");
+  message.dispatchEvent(new Event("input", { bubbles: true }));
+  message.focus();
+});
+// A file dropped anywhere else must not replace the window with that file.
+for (const type of ["dragover", "drop"]) {
+  window.addEventListener(type, (event) => {
+    if (!dropZone.contains(event.target as Node)) event.preventDefault();
+  });
+}

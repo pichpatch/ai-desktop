@@ -1,16 +1,17 @@
 // The lines the app reads at the end of a reply (Issue #2): verdict, parts, owner, Issue, PR,
-// and the yes or no of pm's judgement questions.
+// and the yes or no of the app's judgement questions.
 
-export const PARTS = ["Business Requirement", "Design", "Technical", "Security", "QA Preparation"] as const;
+export const PARTS = ["Why", "What", "Acceptance criteria", "Approach", "Design", "Security"] as const;
 export type Part = (typeof PARTS)[number];
 
 /** Who fixes a concern about each part, in the order fixers run. */
 export const PART_OWNER: Record<Part, string> = {
-  "Business Requirement": "po",
-  Design: "design-lead",
-  Technical: "tech-lead",
+  Why: "dev",
+  What: "dev",
+  "Acceptance criteria": "qa",
+  Approach: "dev",
+  Design: "design",
   Security: "cybersecurity",
-  "QA Preparation": "qa-lead",
 };
 
 /** The reply's lines outside code blocks, so quoted examples count for nothing. Test: test/team-parse.test.ts */
@@ -34,7 +35,10 @@ function last(reply: string, key: string): string | undefined {
 /** `Verdict: accept` or `Verdict: concerns`; undefined when there is none or it says something else. Test: test/team-parse.test.ts */
 export function verdictOf(reply: string): "accept" | "concerns" | undefined {
   const value = last(reply, "Verdict")?.toLowerCase().replace(/[.\s]+$/, "");
-  return value === "accept" || value === "concerns" ? value : undefined;
+  const status = value ?? plain(reply).map(line => line.trim().toLowerCase()).filter(Boolean).at(-1);
+  if (["accept", "ready", "no blocking finding", "no security impact", "approved", "passed", "full test passed"].includes(status ?? "")) return "accept";
+  if (["concerns", "not ready", "failed", "full test failed", "blocking finding"].includes(status ?? "")) return "concerns";
+  return undefined;
 }
 
 /** The parts the concerns are about, in fixing order. Test: test/team-parse.test.ts */
@@ -47,7 +51,13 @@ export function partsOf(reply: string): Part[] {
 
 /** Why the owner is needed, if the reply says so. Test: test/team-parse.test.ts */
 export function needsOwner(reply: string): string | undefined {
-  return last(reply, "Needs owner") || undefined;
+  if (plain(reply).filter(line => line.trim()).at(-1)?.trim().toLowerCase() === "blocked") return reply;
+  return last(reply, "Needs owner") || (/^(?:Result:\s*(?:waiting for user|blocked|partly done)|Verdict:\s*(?:blocked|disagree))\b/im.test(reply) ? reply : undefined);
+}
+
+/** Whether a placeholder line such as `Pending: design` is left, not the word in a sentence. Test: test/team-parse.test.ts */
+export function isPending(text: string): boolean {
+  return /^[\s>*_-]*Pending(?:[ \t]*:|[ \t.*_]*$)/im.test(text);
 }
 
 /** The number on an `Issue: #N` or `PR: #N` line. Test: test/team-parse.test.ts */

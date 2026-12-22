@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import type { RunSpec, TeamTools, Update } from "./adapters";
 import type { TeamBridge } from "./bridge";
 import type { CompactResult } from "./compaction";
+import { contextDir, linkedContext, readContext, savePrompt } from "./context";
 import { teamLines } from "./mentions";
 import { buildPrompt, TEAM_LINES } from "./prompt";
 import { choiceKey, choiceLabel } from "./roles";
@@ -199,8 +200,6 @@ export class Turns {
     const prompt = written ? `${body}\n\n${TEAM_LINES}` : body;
     let session = sessionId;
     let total: number | undefined;
-    let last = 0;
-    const before = job.kind === "main" ? ctx.session(job.role)?.total ?? 0 : 0;
     try {
       const result = await (async () => {
         const handle = ctx.run(
@@ -218,7 +217,7 @@ export class Turns {
           },
           (update) => {
             if ("session" in update) session = update.session;
-            if ("tokens" in update && update.total) total = last = update.tokens;
+            if ("tokens" in update && update.total) total = update.tokens;
           },
         );
         return handle.result;
@@ -229,11 +228,7 @@ export class Turns {
         out.reply = read.reply;
         for (const why of read.refused) ctx.notice(`${job.role}, ${why}`);
       }
-      if (total !== undefined) {
-        out.total = total;
-        // Codex's count grows by the whole context each turn, so the growth is the context's size.
-        out.contextTokens = Math.max(0, last - (fresh ? 0 : before));
-      }
+      if (total !== undefined) out.total = total;
       if (result.context !== undefined) out.contextTokens = result.context;
       if (result.limit) {
         ctx.markUnavailable(choice, "limit reached", result.limit.resetsAt);
@@ -339,38 +334,67 @@ export class Turns {
     this.onForkClose?.(role);
   }
 
-  /** Compacts a role's main session. Claude does it itself; Codex has no `/compact` in `exec`, so the role writes its own summary and a new session starts from it. Test: test/team-sessions.test.ts */
+  /**
+   * Your own `/compact` to a role's session, as typed, with the CLI's slash commands on. Claude
+   * compacts the session itself; another CLI reads it as a message. Test: test/team-sessions.test.ts
+   */
+  typed(role: string, text: string): Promise<CompactResult & { reply?: string; usage?: TokenUse }> {
+    return this.ctx.lock(async () => {
+      const { ctx } = this;
+      const record = ctx.session(role);
+      const choice = ctx.choice(role);
+      if (!record || !choice || record.key !== choiceKey(choice)) return { ok: false, error: "it has no session yet" };
+      const out = await this.once({ role, kind: "compact", sessionId: record.id, slash: true, prompt: text });
+      if (out.error || (!out.compacted && !out.reply)) return { ok: false, error: out.error ?? "it did not answer" };
+      ctx.setSession(role, { ...record, id: out.sessionId ?? record.id, compacted: out.compacted ? true : record.compacted, total: out.total ?? record.total });
+      return { ok: true, tokensAfter: out.compacted?.post ?? out.contextTokens, reply: out.reply, usage: out.usage };
+    });
+  }
+
+  /** A new main session for a role that has none, from its skill, its context files and the conversation. Test: test/team-roles.test.ts */
+  refresh(role: string): Promise<CompactResult> {
+    return this.ctx.lock(async () => {
+      const { ctx } = this;
+      const choice = ctx.choice(role);
+      if (!choice) return { ok: false, error: "it has no model" };
+      const seen = ctx.chat().length;
+      const out = await this.once({
+        role,
+        kind: "compact",
+        prompt: this.fresh(role, "Your session is new. Read your skill and your context above. Reply with the single word: ok"),
+      });
+      if (out.error || !out.sessionId) return { ok: false, error: out.error ?? "the new session did not start" };
+      ctx.setSession(role, { key: choiceKey(choice), id: out.sessionId, seen, compacted: true, total: out.total });
+      return { ok: true, tokensAfter: out.contextTokens };
+    });
+  }
+
+  /** Compacts a role's main session, the same way on every AI: the role rewrites its context files, and a new session starts from its skill and those files. Test: test/team-sessions.test.ts */
   compact(role: string): Promise<CompactResult> {
     return this.ctx.lock(() => this.compactLocked(role));
   }
 
-  /** The compaction itself: Codex needs two runs, with nothing in between. Test: test/team-sessions.test.ts */
+  /** The compaction itself: two runs, with nothing in between. The old session is kept until the new one has started. Test: test/team-sessions.test.ts */
   private async compactLocked(role: string): Promise<CompactResult> {
     const { ctx } = this;
     const record = ctx.session(role);
     const choice = ctx.choice(role);
     if (!record || !choice || record.key !== choiceKey(choice)) return { ok: false, error: "it has no session to compact" };
-    const instruction = ctx.compactInstruction();
-    if (choice.cli === "claude") {
-      const out = await this.once({ role, kind: "compact", sessionId: record.id, slash: true, prompt: `/compact ${instruction}` });
-      if (!out.compacted) return { ok: false, error: out.error ?? "Claude did not compact the session" };
-      ctx.setSession(role, { ...record, id: out.sessionId ?? record.id, compacted: true });
-      return { ok: true, tokensAfter: out.compacted.post };
-    }
-    const summary = await this.once({
-      role,
-      kind: "compact",
-      sessionId: record.id,
-      prompt: `Write your memory of this project for a new session that starts from nothing but this text. ${instruction}\nReply with the memory only.`,
-    });
-    if (summary.error || !summary.reply) return { ok: false, error: summary.error ?? "it wrote no summary" };
+    const directory = ctx.project.directory;
+    if (linkedContext(directory, role)) return { ok: false, error: `${contextDir(directory, role)} is reached through a link` };
+    const saved = await this.once({ role, kind: "compact", sessionId: record.id, prompt: savePrompt(directory, role, ctx.compactInstruction()) });
+    if (saved.error || !saved.reply) return { ok: false, error: saved.error ?? "it did not answer" };
+    if (!readContext(directory, role)) return { ok: false, error: `it wrote no file in ${contextDir(directory, role)}` };
+    // The chat is not sent again: what the role keeps of it is in its files, and what is new since
+    // its last turn comes with its next call.
+    const request = "You start again from your skill and your context files above. Reply with the single word: ok";
     const seeded = await this.once({
       role,
       kind: "compact",
-      prompt: this.fresh(role, `## Your memory from before\n\n${summary.reply}\n\nReply with the single word: ok`),
+      prompt: buildPrompt({ role, project: ctx.project, sessionDir: ctx.sessionDir, roleFile: ctx.roleFile(role), chat: [], from: "app", request }),
     });
     if (seeded.error || !seeded.sessionId) return { ok: false, error: seeded.error ?? "the new session did not start" };
-    ctx.setSession(role, { key: record.key, id: seeded.sessionId, seen: ctx.chat().length, compacted: true, total: seeded.total });
+    ctx.setSession(role, { key: record.key, id: seeded.sessionId, seen: record.seen, compacted: true, total: seeded.total });
     return { ok: true, tokensAfter: seeded.contextTokens };
   }
 }

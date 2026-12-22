@@ -39,8 +39,11 @@ function send(channel: string, ...args: unknown[]): void {
  */
 function createWindow(): void {
   window = new BrowserWindow({
-    width: 1100,
-    height: 720,
+    // Wide enough for both side panels with room for the chat between them.
+    width: 1360,
+    height: 840,
+    minWidth: 900,
+    minHeight: 560,
     title: "AI Desktop",
     backgroundColor: "#14161a",
     webPreferences: {

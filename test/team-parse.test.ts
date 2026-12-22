@@ -150,7 +150,7 @@ describe("pay-as-you-go (AC-27)", () => {
   it("tells a subscription from an API key for each CLI", () => {
     const opencode = (model: string) => isPayAsYouGo({ cli: "opencode", model, effort: "" }, oauth);
     expect(opencode("opencode-go/deepseek-v4.1-flash")).toBe(false);
-    expect(opencode("openai/gpt-6.2-astra")).toBe(false);
+    expect(opencode("openai/gpt-6.3-astra")).toBe(false);
     expect(opencode("anthropic/claude-sonnet-5-5")).toBe(true);
     expect(opencode("opencode/deepseek-v4.1-flash-free")).toBe(false);
     expect(opencode("opencode/gpt-6")).toBe(true);
@@ -161,4 +161,16 @@ describe("pay-as-you-go (AC-27)", () => {
     expect(isPayAsYouGo(codex, { state: "logged-in", detail: "API key" })).toBe(true);
     expect(isPayAsYouGo(codex, undefined)).toBe(false);
   });
+});
+
+it("refuses a consulted OpenCode writing and running", () => {
+  const spec = { role: "qa", choice: { cli: "opencode" as const, model: "m", effort: "" }, cwd: "/p", extraDirs: [], prompt: "hi" };
+  const asked = commandFor({ ...spec, readOnly: true });
+  const name = asked.args[asked.args.indexOf("--agent") + 1];
+  expect(name).toMatch(/^ai-desktop-consultant-/);
+  expect(commandFor({ ...spec, readOnly: true }).args).not.toContain(name);
+  const agent = JSON.parse(asked.env!.OPENCODE_CONFIG_CONTENT).agent[name];
+  expect(Object.keys(agent.permission)[0]).toBe("*");
+  expect(agent.permission["*"]).toBe("deny");
+  expect(commandFor(spec).env).toBeUndefined();
 });

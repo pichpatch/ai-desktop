@@ -1,6 +1,7 @@
 // One adapter per CLI: the arguments of a role run, and what its JSON event lines mean. The
 // event shapes are from each CLI's documented output; limit messages have not been seen yet,
 // so limit detection is best effort.
+import { randomUUID } from "node:crypto";
 import type { Verdict } from "../clis";
 
 export interface RunSpec {
@@ -36,10 +37,16 @@ export type Update =
   | { file: string }
   | { command: string }
   | { text: string; replace?: boolean }
-  /** Tokens of this run, or with `total` of the whole session so far. */
-  | { tokens: number; total?: boolean }
+  /** A piece of a reply while it is written; `start` begins a new one. */
+  | { delta: string; start?: boolean }
+  /** The reply in progress, whole; the runner makes it from the pieces. */
+  | { live: string }
+  /** Tokens of this run, or with `total` of the whole session so far; `read` in, `write` out. */
+  | { tokens: number; read?: number; write?: number; total?: boolean }
   /** The size of the context at the last request, in tokens. */
   | { context: number }
+  /** The context window of each model the run used, as the CLI says. */
+  | { windows: Record<string, number> }
   /** The CLI compacted the session: tokens before and after. */
   | { compacted: { pre: number; post: number } }
   /** The CLI says the turn ended well; the text is the reply, or "" for the text seen so far. */
@@ -55,14 +62,32 @@ const AGY_CONSULTANT = JSON.stringify({
 });
 
 /**
+ * A consulted OpenCode's own agent, which may read and nothing else: whatever is not named is
+ * refused, MCP and custom tools with it. Its name is new each run, so no project config can have
+ * set rules for it. Test: test/team-parse.test.ts
+ */
+function opencodeConsultant(folders: string[]): { name: string; config: string } {
+  const name = `ai-desktop-consultant-${randomUUID()}`;
+  const permission = {
+    "*": "deny",
+    read: { "*": "allow", "*.env": "deny", "*.env.*": "deny", "*.env.example": "allow" },
+    grep: "allow",
+    glob: "allow",
+    list: "allow",
+    external_directory: { "*": "deny", ...Object.fromEntries(folders.map((folder) => [`${folder}/*`, "allow"])) },
+  };
+  return { name, config: JSON.stringify({ agent: { [name]: { mode: "primary", permission } } }) };
+}
+
+/**
  * The arguments and input of one role run, with all permissions (the owner's decision). Skills
  * and MCP servers are off for Claude; global instructions and hooks stay. Test: test/team-parse.test.ts
  */
-export function commandFor(spec: RunSpec): { args: string[]; stdin: string } {
+export function commandFor(spec: RunSpec): { args: string[]; stdin: string; env?: Record<string, string> } {
   const { cli, model, effort } = spec.choice;
   const addDirs = spec.extraDirs.flatMap((dir) => ["--add-dir", dir]);
   if (cli === "claude") {
-    const args = ["-p", "--output-format", "stream-json", "--verbose", "--model", model];
+    const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", model];
     if (effort) args.push("--effort", effort);
     if (!spec.slash) args.push("--disable-slash-commands");
     args.push("--strict-mcp-config");
@@ -98,8 +123,10 @@ export function commandFor(spec: RunSpec): { args: string[]; stdin: string } {
   const args = ["run", "--format", "json", "--dir", spec.cwd, "-m", model, "--auto"];
   if (effort) args.push("--variant", effort);
   if (spec.sessionId) args.push("--session", spec.sessionId);
+  const consultant = spec.readOnly ? opencodeConsultant(spec.extraDirs) : undefined;
+  if (consultant) args.push("--agent", consultant.name);
   // The prompt starts with words, never with "-".
-  return { args: [...args, spec.prompt], stdin: "" };
+  return { args: [...args, spec.prompt], stdin: "", env: consultant && { OPENCODE_CONFIG_CONTENT: consultant.config } };
 }
 
 /** The MCP server entry of the team tools for Claude's `--mcp-config`. Test: test/team-parse.test.ts */
@@ -143,9 +170,11 @@ function tool(name: string, input: any): Update[] {
 }
 
 /** The sum of the token counts a CLI reports, as one update; nothing when it reports none. Test: test/team-parse.test.ts */
-function spent(counts: unknown[], total?: boolean): Update[] {
-  const numbers = counts.filter((n): n is number => typeof n === "number");
-  return numbers.length ? [{ tokens: numbers.reduce((a, b) => a + b, 0), ...(total ? { total } : {}) }] : [];
+function spent(into: unknown[], out: unknown[], total?: boolean): Update[] {
+  const numbers = (counts: unknown[]) => counts.filter((n): n is number => typeof n === "number");
+  const sum = (counts: unknown[]) => numbers(counts).reduce((a, b) => a + b, 0);
+  if (!numbers([...into, ...out]).length) return [];
+  return [{ tokens: sum(into) + sum(out), read: sum(into), write: sum(out), ...(total ? { total } : {}) }];
 }
 
 /** Test: test/team-parse.test.ts */
@@ -162,10 +191,18 @@ function claudeEvent(event: any): Update[] {
     if (!rejected) return [];
     return [{ limit: typeof rejected.resetsAt === "number" ? { resetsAt: rejected.resetsAt } : {} }];
   }
+  if (event.type === "stream_event") {
+    // A helper agent's own words are not the role's reply.
+    if (event.parent_tool_use_id) return [];
+    const piece = event.event;
+    if (piece?.type === "content_block_start" && piece.content_block?.type === "text") return [{ delta: "", start: true }];
+    return piece?.type === "content_block_delta" && piece.delta?.type === "text_delta" ? [{ delta: String(piece.delta.text) }] : [];
+  }
   if (event.type === "assistant") {
     if (event.error === "rate_limit") return [{ limit: {} }];
     const u = event.message?.usage;
-    const context = spent([u?.input_tokens, u?.cache_creation_input_tokens, u?.cache_read_input_tokens]).map((x) => ({ context: (x as { tokens: number }).tokens }));
+    // A helper agent's context is not the role's.
+    const context = spent(event.parent_tool_use_id ? [] : [u?.input_tokens, u?.cache_creation_input_tokens, u?.cache_read_input_tokens], []).map((x) => ({ context: (x as { tokens: number }).tokens }));
     const parts = (event.message?.content ?? []).flatMap((part: any): Update[] => {
       if (part?.type === "tool_use") return tool(part.name, part.input);
       return part?.type === "text" ? [{ text: part.text, replace: true }] : [];
@@ -174,7 +211,9 @@ function claudeEvent(event: any): Update[] {
   }
   if (event.type !== "result") return [];
   const u = event.usage;
-  const used = spent([u?.input_tokens, u?.cache_creation_input_tokens, u?.cache_read_input_tokens, u?.output_tokens]);
+  const used = spent([u?.input_tokens, u?.cache_creation_input_tokens, u?.cache_read_input_tokens], [u?.output_tokens]);
+  const sizes = Object.entries(event.modelUsage ?? {}).flatMap(([model, m]: [string, any]) => (m?.contextWindow > 0 ? [[model, Number(m.contextWindow)]] : []));
+  if (sizes.length) used.push({ windows: Object.fromEntries(sizes) });
   if (event.is_error || event.subtype !== "success") return [...used, failure(event.result ?? event.errors ?? event.subtype)];
   return [...used, { done: String(event.result ?? "") }];
 }
@@ -189,7 +228,7 @@ function codexEvent(event: any): Update[] {
   }
   if (event.type === "item.completed" && item?.type === "agent_message") return [{ text: String(item.text), replace: true }];
   // Codex counts a resumed session from its start.
-  if (event.type === "turn.completed") return [...spent([event.usage?.input_tokens, event.usage?.output_tokens], true), { done: "" }];
+  if (event.type === "turn.completed") return [...spent([event.usage?.input_tokens], [event.usage?.output_tokens], true), { done: "" }];
   if (event.type === "turn.failed") return [failure(event.error?.message)];
   return event.type === "error" ? [failure(event.message)] : [];
 }
@@ -200,7 +239,7 @@ function opencodeEvent(event: any): Update[] {
   const part = event.part;
   if (event.type === "step_finish") {
     const t = part?.tokens;
-    return [...session, ...spent([t?.input, t?.output, t?.reasoning, t?.cache?.read, t?.cache?.write])];
+    return [...session, ...spent([t?.input, t?.cache?.read, t?.cache?.write], [t?.output, t?.reasoning])];
   }
   if (event.type === "text") return [...session, { text: String(part?.text ?? "") }];
   // The reply is what is said after the last tool.
@@ -220,7 +259,7 @@ function agyEvent(event: any): Update[] {
     if (step?.step_type === "agent_response") {
       const u = step.usage;
       // What the last request read is the size of the context.
-      const context = spent([u?.input_tokens, u?.cache_read_tokens]).map((x) => ({ context: (x as { tokens: number }).tokens }));
+      const context = spent([u?.input_tokens, u?.cache_read_tokens], []).map((x) => ({ context: (x as { tokens: number }).tokens }));
       return [...(typeof step.text_delta === "string" ? [{ text: step.text_delta }] : []), ...context];
     }
     // Recorded when it starts, as for Codex, so a cut-off run still names it.
@@ -234,7 +273,7 @@ function agyEvent(event: any): Update[] {
   const result = event.result;
   const u = result?.usage;
   // The counts are of the whole conversation so far.
-  const used = spent([u?.input_tokens, u?.cache_read_tokens, u?.output_tokens], true);
+  const used = spent([u?.input_tokens, u?.cache_read_tokens], [u?.output_tokens], true);
   if (result?.status !== "SUCCESS") return [...used, failure(result?.error?.message ?? result?.error ?? result?.status)];
   const reply = String(result.response ?? "");
   // A refused tool can end the turn with nothing said; say which one instead of "no reply".

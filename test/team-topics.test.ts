@@ -56,28 +56,28 @@ describe("topics", () => {
   it("relays a question to the fork, then to the requester, until the requester says done", async () => {
     const { host, calls, ended } = setup({ main: (_r, _m, n) => (n === 1 ? { reply: "and the state?" } : n === 2 ? { reply: "thanks", done: true } : undefined) });
     const topics = new Topics(host);
-    const topic = topics.ask("dev", "design-lead", "Which button?", ["docs/ui.md#buttons"]);
+    const topic = topics.ask("dev", "design", "Which button?", ["docs/ui.md#buttons"]);
     await topics.settled();
     expect(calls).toEqual([
-      "fork design-lead: [dev] Which button?",
-      "main dev: [design-lead] answer 1",
-      "fork design-lead: [dev] and the state?",
-      "main dev: [design-lead] answer 2",
-      "fork design-lead: [dev] This topic is finished. Call team_outcome now with the decision.",
-      "main design-lead: [app] Outcome of topic 1 between dev and design-lead: decided",
-      "main dev: [design-lead] Outcome of topic 1 between dev and design-lead: decided",
+      "fork design: [dev] Which button?",
+      "main dev: [design] answer 1",
+      "fork design: [dev] and the state?",
+      "main dev: [design] answer 2",
+      "fork design: [dev] This topic is finished. Call team_outcome now with the decision.",
+      "main design: [app] Outcome of topic 1 between dev and design: decided",
+      "main dev: [design] Outcome of topic 1 between dev and design: decided",
     ]);
     expect(topic.status).toBe("decided");
     expect(topic.exchanges).toBe(2);
     expect(ended()).toBe(1);
-    expect(topic.log.map((l) => l.from)).toEqual(["dev", "design-lead", "dev", "design-lead", "dev", "design-lead", "dev", "app"]);
+    expect(topic.log.map((l) => l.from)).toEqual(["dev", "design", "dev", "design", "dev", "design", "dev", "app"]);
   });
 
   it("sends the refs with the question", async () => {
     const seen: string[] = [];
     const { host } = setup({ fork: (_n, m) => (seen.push(m), undefined) });
     const topics = new Topics(host);
-    topics.ask("dev", "design-lead", "Which?", ["a.md#x", "b.md#y"]);
+    topics.ask("dev", "design", "Which?", ["a.md#x", "b.md#y"]);
     await topics.settled();
     expect(seen[0]).toContain("Refs: a.md#x, b.md#y");
   });
@@ -85,7 +85,7 @@ describe("topics", () => {
   it("stops after five exchanges, alerts you, and sends your decision to both roles", async () => {
     const { host, calls, alerts, ended } = setup({ main: () => ({ reply: "still unsure" }) });
     const topics = new Topics(host);
-    const topic = topics.ask("dev", "tech-lead", "Which approach?");
+    const topic = topics.ask("dev", "qa", "Which approach?");
     await topics.settled();
     expect(topic.status).toBe("needs-user");
     expect(topic.exchanges).toBe(MAX_EXCHANGES);
@@ -95,7 +95,7 @@ describe("topics", () => {
     expect(ended()).toBe(1);
     calls.length = 0;
     await topics.decide(topic.id, "use the queue");
-    expect(calls).toEqual(["main tech-lead: [user] Decision on topic 1: use the queue", "main dev: [user] Decision on topic 1: use the queue"]);
+    expect(calls).toEqual(["main qa: [user] Decision on topic 1: use the queue", "main dev: [user] Decision on topic 1: use the queue"]);
     expect(topic.status).toBe("decided");
     expect(topic.outcome?.decision).toBe("use the queue");
     expect(ended()).toBe(1);
@@ -104,7 +104,7 @@ describe("topics", () => {
   it("refuses to decide a topic that is not waiting", async () => {
     const { host } = setup();
     const topics = new Topics(host);
-    const topic = topics.ask("dev", "design-lead", "q");
+    const topic = topics.ask("dev", "design", "q");
     await topics.settled();
     await expect(topics.decide(topic.id, "x")).rejects.toThrow("not waiting");
   });
@@ -112,7 +112,7 @@ describe("topics", () => {
   it("fails and alerts when the fork errors, and deletes the fork", async () => {
     const { host, alerts, ended } = setup({ fork: () => ({ error: "limit reached" }) });
     const topics = new Topics(host);
-    const topic = topics.ask("dev", "design-lead", "q");
+    const topic = topics.ask("dev", "design", "q");
     await topics.settled();
     expect(topic.status).toBe("failed");
     expect(topic.why).toBe("limit reached");
@@ -123,7 +123,7 @@ describe("topics", () => {
   it("asks you when the fork writes no outcome note", async () => {
     const { host, alerts } = setup({ fork: (_n, m) => (m.includes("team_outcome") ? { reply: "no tool call" } : undefined) });
     const topics = new Topics(host);
-    const topic = topics.ask("dev", "design-lead", "q");
+    const topic = topics.ask("dev", "design", "q");
     await topics.settled();
     expect(topic.status).toBe("needs-user");
     expect(alerts.some((a) => a.includes("needs you"))).toBe(true);
@@ -138,8 +138,8 @@ describe("topics", () => {
       },
     });
     const topics = new Topics(host);
-    topics.ask("dev", "design-lead", "first");
-    topics.ask("qa", "design-lead", "second");
+    topics.ask("dev", "design", "first");
+    topics.ask("qa", "design", "second");
     await topics.settled();
     expect(order.filter((o) => !o.includes("finished"))).toEqual(["[dev] first", "[qa] second"]);
   });
@@ -154,21 +154,21 @@ describe("topics", () => {
       },
     });
     const topics = new Topics(host);
-    topics.ask("dev", "design-lead", "first");
-    topics.ask("qa", "design-lead", "second");
+    topics.ask("dev", "design", "first");
+    topics.ask("qa", "design", "second");
     await topics.settled();
     expect(closes[0]).not.toContain("decided while");
     expect(closes[1]).toContain("topic 1: use Button / Primary");
-    expect(calls.some((c) => c.startsWith("main dev: [design-lead] An earlier decision changed."))).toBe(true);
+    expect(calls.some((c) => c.startsWith("main dev: [design] An earlier decision changed."))).toBe(true);
   });
 
   it("checks who may ask whom", () => {
     const topics = new Topics(setup().host);
-    expect(topics.mayAsk("dev", "design-lead")).toBe("");
+    expect(topics.mayAsk("dev", "design")).toBe("");
     expect(topics.mayAsk("dev", "dev")).toContain("itself");
-    expect(topics.mayAsk("dev", "devops")).toContain("owner");
     expect(topics.mayAsk("dev", "nobody")).toContain("no role");
-    expect(topics.mayAsk("dev", "pm")).not.toBe("");
+    // No role is kept for the owner alone: each of the four may ask the other three.
+    for (const to of ["dev", "design", "qa"]) expect(topics.mayAsk("cybersecurity", to)).toBe("");
   });
 
   it("closes a topic with no message for 55 minutes, never silently", () => {
@@ -176,7 +176,7 @@ describe("topics", () => {
     const alerts: string[] = [];
     const host: TopicHost = { fork: () => new Promise(() => {}), main: async () => ({}), endFork: () => {}, alert: (t) => void alerts.push(t), now: () => now, save: () => {} };
     const topics = new Topics(host);
-    const topic = topics.ask("dev", "design-lead", "q");
+    const topic = topics.ask("dev", "design", "q");
     now = 54 * 60_000;
     topics.sweep();
     expect(topic.status).toBe("open");
@@ -194,13 +194,13 @@ describe("topics", () => {
   });
 
   it("lists open topics of a role and unconfirmed assumptions", async () => {
-    const { host } = setup({ fork: (_n, m) => (m.includes("team_outcome") ? { outcome: decided({ assumptions: "tech-lead confirms the cache" }) } : undefined) });
+    const { host } = setup({ fork: (_n, m) => (m.includes("team_outcome") ? { outcome: decided({ assumptions: "qa confirms the cache" }) } : undefined) });
     const topics = new Topics(host);
-    topics.ask("dev", "design-lead", "q");
+    topics.ask("dev", "design", "q");
     expect(topics.openFor("dev")).toHaveLength(1);
     await topics.settled();
     expect(topics.openFor("dev")).toHaveLength(0);
-    expect(topics.assumptions()).toEqual([{ topic: 1, text: "tech-lead confirms the cache" }]);
+    expect(topics.assumptions()).toEqual([{ topic: 1, text: "qa confirms the cache" }]);
   });
 
   it("writes the note in a fixed shape", () => {

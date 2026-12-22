@@ -1,5 +1,6 @@
-// What a role is sent. A new session gets the role file and the whole conversation; a resumed
-// one only what is new. After a model change it also gets the record of the unfinished work.
+// What a role is sent. A new session gets the role file, then the role's own context files, then
+// the conversation; a resumed one only what is new. After a model change it also gets the record of the unfinished work.
+import { contextSection } from "./context";
 
 export interface Progress {
   request: string;
@@ -18,7 +19,7 @@ export interface PromptInput {
   sessionDir: string;
   /** Only for a new session. */
   roleFile?: string;
-  /** The conversation to include: all of it, what is new, or nothing for a reviewer. */
+  /** The conversation to include: all of it, or what is new. */
   chat: ChatEntry[];
   from: string;
   request: string;
@@ -35,7 +36,7 @@ const CHAT_MAX = 60_000;
 export const TEAM_LINES = [
   "## The team tools on this AI",
   "You have no team_ask, team_done or team_outcome tool here. To use one, write it as the very last lines of your reply, outside any code block, one line each:",
-  'Team: {"tool":"team_ask","to":"design-lead","question":"..."}',
+  'Team: {"tool":"team_ask","to":"qa","question":"..."}',
   'Team: {"tool":"team_done","topic":1}',
   'Team: {"tool":"team_outcome","topic":1,"status":"decided","decision":"...","reason":"..."}',
   'team_ask may add "refs" (a list of file#section). team_outcome\'s status is decided, rejected or needs-user, and it may add "changes", "follow_up", "assumptions" and "overturns" (topic numbers). Each line is one JSON object. Write one only when you mean it.',
@@ -86,6 +87,7 @@ export function buildPrompt(input: PromptInput): string {
   if (fresh) {
     parts.push(
       input.roleFile!,
+      contextSection(input.project.directory, input.role),
       `## Project\n${input.project.name}, in ${input.project.directory}\n${input.project.brief}`.trim(),
       `The team's files for this session are in ${input.sessionDir}.`,
     );

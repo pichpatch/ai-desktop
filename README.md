@@ -1,14 +1,17 @@
 # AI Desktop
 
-A macOS app that drives the official `claude`, `codex`, `opencode` and `agy` CLIs as a team of roles. See [docs/plan.md](docs/plan.md).
+A macOS app that drives the official `claude`, `codex`, `opencode` and `agy` CLIs as a team of four roles: `dev`, `design`, `qa` and `cybersecurity`. See [docs/plan.md](docs/plan.md).
 
 ## What exists today
 
-- **Team:** projects and sessions, a chat where a message with no `@` goes to `pm`, `@role` messages, agents asking each other, and automatic fallback to a role's next model. Runs use `claude`, `codex`, `opencode` or `agy` with all permissions, one agent at a time per project folder.
+- **Team:** projects and sessions, direct role chat, questions between agents and per-role model selection. A message with no `@role` goes to `dev`. Each role keeps its memory in `.AI/{role}/*.md` in the project folder: a new session reads its skill, then those files, and compaction or a change of AI has the role rewrite them first. Select **Agents** to give a role a primary agent and up to three fallbacks, from `claude`, `codex`, `opencode-go` or Claude through OpenCode: a call starts with the primary and moves to the next one when it is not available or fails; with none left it waits for you. **Compact** on a role, or **Compact all**, has the roles rewrite those files and start again from them; a `/compact` you type goes to the role's CLI as it is. Runs use the CLIs with all permissions, one agent at a time per project folder. A `docs-layout.md` in the skills folder says where a project's documents live: every role is sent it, **Set up docs** adds its folders and git-ignore lines to a project, and after a turn the app reports a document written outside the role's folders, missing from an index or with a broken link (it blocks nothing, and sees only the files the CLI reports).
 - **Pushing:** your own CLI permission rules still apply to the agents. With a Claude Code rule such as `ask: git push` there is no one to ask, so a Claude role cannot push; `/implement` then waits for you to push the branch.
-- **Commands:** `/issue`, `/review-issue`, `/implement`, `/review-pr`, `/brainstorm` and `/pentest`, with a step bar, review by every `issue-reviewer` model, and your own command files in `~/.ai-desktop/commands/`. `/implement` builds on its own branch in a separate checkout, opens a draft PR and marks it ready after the reviews; it never merges. `/pentest` starts at once only on this machine's own names; for any other target you type a yes naming it. The **Commands** screen edits, copies, adds, resets and deletes command files. The GitHub commands need a git project with a GitHub remote and a signed-in `gh`.
+- **Who gets a message:** `@role` words at the start pick the roles, with suggestions as you type. Without one it goes to the role you are talking to directly, else to `dev`; it never goes to every role (`/discuss` asks each role in the chat).
+- **Your own roles:** under **Settings**, give a role a name and write its skill. It joins the Roles panel and works like the built-in ones; your roles are kept in `~/.ai-desktop/roles/`. **Refresh skill**, under a role's **Agents**, clears its session and starts a new one from its skill, its `.AI` files and the conversation.
+- **Chat:** messages show as markdown with mermaid diagrams, YAML, JSON and HTML (preview on request, in a frame that runs no script), each with its time. While a role works you see loading dots and, on Claude and agy, the reply as it is written; Codex and OpenCode show each message when it is finished. `R:` / `W:` are the tokens read (cached included) and written, per reply and per role in the feature.
+- **Commands:** `/issue`, `/review-issue`, `/implement`, `/review-pr`, `/brainstorm` and `/pentest`, with a step bar, one selected model per reviewer, and your own command files in `~/.ai-desktop/commands/`. `/implement` builds on its own branch in a separate checkout: `dev` builds, `qa` tests and reviews, `cybersecurity` reviews sensitive work, then `qa` opens the PR ready for review. `/review-pr` is a second, fresh review of any PR, and offers one optional full test. Nothing merges. `/pentest` starts at once only on this machine's own names; for any other target you type a yes naming it. The **Commands** screen edits, copies, adds, resets and deletes command files. The GitHub commands need a git project with a GitHub remote and a signed-in `gh`.
 - **CLIs:** login status, remaining usage and one terminal, to sign in or use a CLI by hand. For OpenCode Go's 5 hour, weekly and monthly usage, press **Add usage key** and enter your key: it is kept encrypted with your macOS Keychain, sent only to OpenCode's usage address, and removed with **Forget key**. Agents run with all permissions, so treat that encryption as protection from casual reading, not from an agent.
-- **Settings:** named API keys (kept encrypted by your macOS Keychain; a model on one is paid per use and shows `[api]`; none has been tried with a real key), the models new features start with, the skills folder, and which plugins the skill index lists. The header shows what is left of each AI.
+- **Settings:** named API keys (kept encrypted by your macOS Keychain; a model on one is paid per use and shows `[api]`; none has been tried with a real key), the models new features start with, the skills folder, and which plugins the skill index lists. The bottom of the Roles panel shows what is left of each AI.
 
 The app keeps its files in `~/.ai-desktop/`. Role files are built from your dev-team skills folder (`~/Documents/code/dev-team/skills` unless you choose another in Settings).
 
@@ -44,7 +47,7 @@ pnpm smoke:team
 
 ## Real handoff check
 
-This one uses your subscriptions (OpenCode Go, Claude, Codex) and runs agents with all permissions in a temporary folder, which is not a sandbox. It sends one message to `pm`, fakes a limit while `dev` is on Claude, and checks that Codex finishes the task.
+This one uses your subscriptions (OpenCode Go, Claude, Codex) and runs agents with all permissions in a temporary folder, which is not a sandbox. It sends one message to `dev`, fakes a limit while it is on Claude, and checks that Codex finishes the task.
 
 ```bash
 pnpm build && pnpm exec electron scripts/real-handoff.cjs <your dev-team skills folder>
@@ -56,12 +59,15 @@ pnpm build && pnpm exec electron scripts/real-handoff.cjs <your dev-team skills 
 | --- | --- |
 | `src/main/main.ts` | Window, CLI status and terminal requests |
 | `src/main/clis.ts`, `env.ts`, `status.ts`, `usage.ts`, `terminal.ts`, `page.ts` | The four CLIs: finding them, login status, usage, the terminal |
-| `src/main/team/engine.ts` | Who runs next, the `@` chain and its limits, fallback and handoff |
+| `src/main/team/engine.ts` | Who runs next, the `@` chain and its limits, direct chat and model handoff |
 | `src/main/team/adapters.ts`, `runner.ts` | Each CLI's run arguments and events; the child process |
-| `src/main/team/prompt.ts`, `mentions.ts`, `roles.ts` | What a role is sent, who a message is for, the 16 roles and their default models |
+| `src/main/team/meter.ts` | Replies in progress, and each role's token count |
+| `src/main/team/context.ts` | A role's context files in `.AI/{role}/`: reading them and asking a role to rewrite them |
+| `src/main/team/prompt.ts`, `mentions.ts`, `roles.ts` | What a role is sent, who a message is for, the four roles and their default models |
 | `src/main/team/store.ts`, `skills.ts` | The app's YAML files; building one file per role |
 | `src/main/team/commands.ts`, `command-run.ts` | Command files and their load checks; running steps, review rounds and questions to you |
 | `src/main/team/discuss.ts` | Who takes part in a discussion, and whether a pentest target is local |
 | `src/main/team/consult.ts`, `endings.ts`, `github.ts` | One answer from one review model; the reply lines a command reads; `git` and `gh` |
 | `src/main/team/app.ts`, `ipc.ts` | Joining the engine to the real CLIs, git and the window |
 | `src/renderer/renderer.ts`, `team.ts`, `commands.ts` | The CLIs view, the Team view and the Commands screen |
+| `src/renderer/markdown.ts` | Showing a message: markdown, diagrams and code blocks |

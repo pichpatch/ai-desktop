@@ -20,7 +20,7 @@ export interface Question {
 }
 
 export type Answer =
-  | { reply: string; sessionId?: string; tokens: Tokens }
+  | { reply: string; sessionId?: string; tokens: Tokens; usage?: TokenUse }
   | { unavailable: string; tokens: Tokens }
   | { stopped: true; tokens: Tokens };
 
@@ -71,7 +71,7 @@ export async function consult(
     const result = await handle.result;
     running.delete(handle);
     if (result.stopped) return { stopped: true, tokens };
-    if (result.reply) return { reply: result.reply, sessionId: result.sessionId ?? session, tokens };
+    if (result.reply) return { reply: result.reply, sessionId: result.sessionId ?? session, tokens, usage: result.usage };
     if (result.limit) {
       const now = deps.availability.now();
       const until = result.limit.resetsAt ? Math.max(result.limit.resetsAt * 1000, now + 60_000) : now + RETRY_AFTER_MS;

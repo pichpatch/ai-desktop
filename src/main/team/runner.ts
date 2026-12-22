@@ -12,8 +12,12 @@ export interface RunResult {
   limit?: { resetsAt?: number };
   /** The context size at the last request, when the CLI says. */
   context?: number;
+  /** The model's context window in tokens, when the CLI says. */
+  window?: number;
   /** The CLI compacted the session. */
   compacted?: { pre: number; post: number };
+  /** Tokens this run read and wrote, when they are known. */
+  usage?: TokenUse;
   /** Why there is no reply. */
   error?: string;
   stopped?: StopWhy;
@@ -53,8 +57,8 @@ export function stopAllRuns(): void {
  * best effort; a reworded or split-up key is not caught. Test: test/team-files.test.ts
  */
 export function runCli(binary: string, spec: RunSpec, env: NodeJS.ProcessEnv, onUpdate: (update: Update) => void, secret?: string): Handle {
-  const { args, stdin } = commandFor(spec);
-  const child = spawn(binary, args, { cwd: spec.cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
+  const { args, stdin, env: extra } = commandFor(spec);
+  const child = spawn(binary, args, { cwd: spec.cwd, env: { ...env, ...extra }, stdio: ["pipe", "pipe", "pipe"], detached: true });
   const run: { child: ChildProcess; why?: StopWhy } = { child };
   running.add(run);
   let force: ReturnType<typeof setTimeout> | undefined;
@@ -63,12 +67,14 @@ export function runCli(binary: string, spec: RunSpec, env: NodeJS.ProcessEnv, on
     let rest = "";
     let errors = "";
     let text = "";
+    let live = "";
     let sessionId: string | undefined;
     let done: string | undefined;
     let failed: string | undefined;
     let limit: { resetsAt?: number } | undefined;
     let ended = false;
     let context: number | undefined;
+    let window: number | undefined;
     let compacted: { pre: number; post: number } | undefined;
 
     const hide = (value: string) => (secret ? value.split(secret).join("[key]") : value);
@@ -91,6 +97,15 @@ export function runCli(binary: string, spec: RunSpec, env: NodeJS.ProcessEnv, on
         return;
       }
       for (const update of updates) {
+        if ("delta" in update) {
+          live = update.start ? update.delta : live + update.delta;
+          try {
+            if (live) onUpdate({ live: arriving(live) });
+          } catch {
+            // as below
+          }
+          continue;
+        }
         if ("session" in update) {
           if (update.session === sessionId) continue;
           sessionId = update.session;
@@ -100,6 +115,11 @@ export function runCli(binary: string, spec: RunSpec, env: NodeJS.ProcessEnv, on
         else if ("limit" in update) limit = { ...limit, ...update.limit };
         else if ("context" in update) context = update.context;
         else if ("compacted" in update) compacted = update.compacted;
+        // The role's own model; a helper's can differ. A reply can name it with a date added.
+        else if ("windows" in update) {
+          const own = Object.entries(update.windows).find(([model]) => model.startsWith(spec.choice.model))?.[1];
+          window = own ?? Math.max(...Object.values(update.windows));
+        }
         try {
           // agy sends its reply in small pieces, and a key can span two: pass on the whole so far.
           onUpdate("text" in update && (secret || spec.choice.cli === "agy") ? { text: arriving(text), replace: true } : update);
@@ -120,7 +140,7 @@ export function runCli(binary: string, spec: RunSpec, env: NodeJS.ProcessEnv, on
       const clean = spec.choice.cli === "opencode" ? code === 0 && !failed && !limit : done !== undefined;
       const reply = clean ? hide((done || text).trim()) : "";
       const session = sessionId ? { sessionId } : {};
-      const extra = { ...(context === undefined ? {} : { context }) };
+      const extra = { ...(context === undefined ? {} : { context }), ...(window === undefined ? {} : { window }) };
       // A compaction has no reply of its own: it worked when the CLI said it compacted.
       if (compacted && !limit) return resolve({ reply: reply || "", compacted, ...extra, ...session });
       if (reply) return resolve({ reply, ...extra, ...session });

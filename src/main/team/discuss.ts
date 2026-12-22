@@ -19,7 +19,7 @@ export function distinctModels(lists: ModelChoice[][]): ModelChoice[] {
 export const letter = (index: number): string => String.fromCharCode(97 + index);
 
 /**
- * Your reply naming participants by letter, each with an optional role: "a c" or "a:po, c:tech-lead".
+ * Your reply naming participants by letter, each with an optional role: "a c" or "a:dev, c:qa".
  * Returns what is wrong as text. Test: test/team-discuss.test.ts
  */
 export function chosenModels(reply: string, models: ModelChoice[]): Participant[] | string {
@@ -35,7 +35,7 @@ export function chosenModels(reply: string, models: ModelChoice[]): Participant[
   return chosen.size < 2 ? "Choose at least 2 different models." : [...chosen.values()];
 }
 
-/** pm's lines `a: po`, for the participants of a brainstorm about an Issue. Test: test/team-discuss.test.ts */
+/** The lead role's lines `a: qa`, for the participants of a brainstorm about an Issue. Test: test/team-discuss.test.ts */
 export function assignedRoles(reply: string, participants: Participant[]): Participant[] {
   const roles = new Map<number, string>();
   for (const match of reply.matchAll(/^\W*([a-z])\s*[:)]\s*`?([a-z-]+)`?/gim)) {

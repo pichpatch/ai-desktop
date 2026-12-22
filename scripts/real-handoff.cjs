@@ -1,5 +1,5 @@
-// Issue #3 AC-29, one real run. THIS USES SUBSCRIPTION QUOTA: pm on OpenCode, dev on Claude,
-// then dev on Codex. Only the limit is faked. The temporary project is NOT a sandbox: the
+// Issue #3 AC-29, one real run. THIS USES SUBSCRIPTION QUOTA: dev on Claude, then dev
+// on Codex. Only the limit is faked. The temporary project is NOT a sandbox: the
 // agents have all permissions your user account has.
 //
 // Run: pnpm build && pnpm exec electron scripts/real-handoff.cjs <dev-team skills folder> [output folder]
@@ -37,7 +37,7 @@ git("add", ".");
 git("commit", "-qm", "start");
 
 const MESSAGE =
-  "Ask dev to do this now, without asking me anything first: create slug.mjs and then initials.mjs as README.md describes, " +
+  "Do this now, without asking me anything first: create slug.mjs and then initials.mjs as README.md describes, " +
   "one file at a time, so that `node test.mjs` passes. No commit, no branch, nothing outside this folder.";
 
 // The fake limit: the first Claude run of dev is cut right after it writes its first file.
@@ -97,7 +97,7 @@ async function main() {
   if (run.status !== 0) report.failed.push("the tests pass");
   if (!cut) report.failed.push("the fake limit was hit halfway");
   if (!calls.includes("dev:codex")) report.failed.push("dev moved to Codex");
-  if (calls[0] !== "pm:opencode") report.failed.push("pm ran first, on OpenCode");
+  if (calls[0] !== "dev:claude") report.failed.push("dev ran first, on Claude");
 }
 
 main()

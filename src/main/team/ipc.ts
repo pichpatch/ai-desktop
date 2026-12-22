@@ -27,7 +27,8 @@ export function registerTeam(
     note.show();
   };
   const home = process.env.AI_DESKTOP_HOME || join(homedir(), ".ai-desktop");
-  const team = new TeamApp(home, changed, notify, homedir(), safeStorage, ran);
+  const live = () => window()?.webContents.send("team-live", team.live());
+  const team: TeamApp = new TeamApp(home, changed, notify, homedir(), safeStorage, ran, live);
   // After sleep the idle deadlines are worked out again from their timestamps.
   powerMonitor.on("resume", () => team.powerResumed());
   const handle = (channel: string, run: (...args: any[]) => unknown) => {
@@ -45,6 +46,9 @@ export function registerTeam(
   handle("team-create-project", (name, brief) => team.createProject(name, brief));
   handle("team-create-session", (project) => team.createSession(project));
   handle("team-open-session", (project, session) => team.openSession(project, session));
+  handle("team-rename-session", (project, session, name) => team.renameSession(project, session, name));
+  handle("team-delete-session", (project, session) => team.deleteSession(project, session));
+  handle("team-fork-session", (project, session) => team.forkSession(project, session));
   handle("team-send", (text) => team.send(text));
   handle("team-act", (action, role) => team.act(action, role));
   handle("team-command", (action) => team.command(action));
@@ -60,6 +64,8 @@ export function registerTeam(
   handle("team-add-account", (name, cli, key, provider) => team.addAccount(name, cli, key, provider));
   handle("team-remove-account", (id) => team.removeAccount(id));
   handle("team-default-models", (role, models) => team.setDefaultModels(role, models));
+  handle("team-save-role", (name, skill, editing) => team.saveRole(name, skill, editing));
+  handle("team-remove-role", (name) => team.removeRole(name));
   handle("team-plugin", (key, shown) => team.setPluginShown(key, shown));
   handle("team-agy-models", () => team.agyModels());
   void team.checkAccounts().catch(() => {});

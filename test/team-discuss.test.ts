@@ -12,10 +12,10 @@ const MODELS: ModelChoice[] = [
   { cli: "codex", model: "b", effort: "" },
   { cli: "claude", model: "a", effort: "high" },
 ];
-const speaking = (spec: RunSpec) => spec.role !== "pm";
-/** Everyone disagrees in round 1 and agrees after it; pm sums up. */
+const speaking = (spec: RunSpec) => spec.role !== "dev";
+/** Everyone disagrees in round 1 and agrees after it; dev sums up. */
 const agreeInRound2: Behave = (spec) => {
-  if (spec.role === "pm") return say("Summary.");
+  if (spec.role === "dev") return say("Summary.");
   const first = spec.prompt.includes("This is round 1");
   return { reply: first ? "My view.\nVerdict: concerns" : "Agreed.\nVerdict: accept", sessionId: `${spec.choice.cli}-${spec.choice.model}` };
 };
@@ -28,13 +28,13 @@ describe("what you type", () => {
   it("reads chosen letters and roles, and names what is wrong", () => {
     const models = distinctModels([MODELS]);
     expect(models).toHaveLength(2);
-    expect(chosenModels("a:po, b", models)).toEqual([{ choice: models[0], role: "po" }, { choice: models[1], role: undefined }]);
+    expect(chosenModels("a:qa, b", models)).toEqual([{ choice: models[0], role: "qa" }, { choice: models[1], role: undefined }]);
     expect(chosenModels("a a", models)).toContain("at least 2");
     expect(chosenModels("a z", models)).toContain('"z"');
     expect(chosenModels("a:boss b", models)).toContain("no role named boss");
-    expect(assignedRoles("a: tech-lead\nb) `qa-lead`\nc: nobody", chosenModels("a b", models) as never)).toMatchObject([
-      { role: "tech-lead" },
-      { role: "qa-lead" },
+    expect(assignedRoles("a: design\nb) `qa`\nc: nobody", chosenModels("a b", models) as never)).toMatchObject([
+      { role: "design" },
+      { role: "qa" },
     ]);
   });
 
@@ -77,23 +77,23 @@ describe("/brainstorm (AC-23, AC-24)", () => {
     expect(h.calls).toEqual([]);
     await answer(h, "a");
     expect(h.chat()).toContain("at least 2 different models");
-    await answer(h, "a b c:po");
+    await answer(h, "a b c:qa");
     expect(h.view().status).toBe("done");
     const speakers = h.calls.filter(speaking);
     expect(speakers).toHaveLength(6);
-    expect(h.calls.filter((c) => c.role === "pm")).toHaveLength(2);
+    expect(h.calls.filter((c) => c.role === "dev")).toHaveLength(2);
     expect(speakers[0].prompt).toContain("running as the model");
     expect(speakers[0].prompt).toContain("The topic: a logo");
-    expect(speakers[2].prompt).toContain("ROLE FILE OF po");
-    // The second round resumes each session and sends the others' words with pm's summary.
+    expect(speakers[2].prompt).toContain("ROLE FILE OF qa");
+    // The second round resumes each session and sends the others' words with dev's summary.
     expect(speakers.slice(3).every((c) => c.sessionId)).toBe(true);
     expect(speakers[3].prompt).toContain("My view.");
-    expect(speakers[3].prompt).toContain("pm's summary");
+    expect(speakers[3].prompt).toContain("dev's summary");
     expect(speakers[3].prompt).not.toContain("The topic: a logo");
   });
 
   it("stops after 3 rounds without agreement; you close it", async () => {
-    const h = harness((spec) => say(spec.role === "pm" ? "Report." : "No.\nVerdict: concerns"));
+    const h = harness((spec) => say(spec.role === "dev" ? "Report." : "No.\nVerdict: concerns"));
     await type(h, "brainstorm", "a logo");
     await answer(h, "a b");
     expect(h.view()).toMatchObject({ status: "round-limit", round: "round 3 of 3" });
@@ -113,12 +113,12 @@ describe("/brainstorm (AC-23, AC-24)", () => {
 
   it("reads the Issue for #N and shows each model's role", async () => {
     const h = harness((spec, nth) =>
-      spec.role === "pm" && spec.prompt.includes("Give each participant a role") ? say("a: tech-lead\nb: qa-lead") : agreeInRound2(spec, nth),
+      spec.role === "dev" && spec.prompt.includes("Give each participant a role") ? say("a: design\nb: qa") : agreeInRound2(spec, nth),
     );
     await type(h, "brainstorm", "#7");
     await answer(h, "a b");
-    expect(h.chat()).toMatch(/Taking part: .* as tech-lead, .* as qa-lead\./);
-    expect(h.calls.find((c) => c.role === "tech-lead")!.prompt).toContain("The topic is Issue #7");
+    expect(h.chat()).toMatch(/Taking part: .* as design, .* as qa\./);
+    expect(h.calls.find((c) => c.role === "design")!.prompt).toContain("The topic is Issue #7");
   });
 });
 
@@ -149,13 +149,12 @@ describe("/pentest (AC-25)", () => {
     expect(h.calls).toEqual([]);
   });
 
-  it("starts on a local target and takes turns, each hearing the one before", async () => {
+  it("reports draft Issues without an embedded review", async () => {
     const h = harness(agreeInRound2);
-    await type(h, "pentest", "http://localhost:3000");
-    expect(h.view().status).toBe("done");
-    const speakers = h.calls.filter(speaking);
-    expect(speakers.map((c) => c.role)).toEqual(Array(4).fill("cybersecurity"));
-    expect(speakers[1].prompt).toContain("My view.");
+    await type(h, "pentest", "localhost");
+    expect(h.roles()).toEqual(["cybersecurity"]);
+    expect(h.calls[0].prompt).toContain("/review-issue");
+    expect(h.calls[0].prompt).toContain("draft Issues");
   });
 
   it("keeps the target confirmation however the pentest file is changed", async () => {
@@ -169,18 +168,10 @@ describe("/pentest (AC-25)", () => {
     expect(h.calls).toEqual([]);
   });
 
-  it("counts one model at two efforts once", async () => {
-    const h = harness(agreeInRound2);
-    h.engine.setModels("cybersecurity", [MODELS[0], MODELS[2]]);
-    await type(h, "pentest", "localhost");
-    expect(h.chat()).toContain("Register at least 2 models for cybersecurity: it has 1.");
-  });
-
-  it("needs 2 cybersecurity models", async () => {
+  it("needs only one security model", async () => {
     const h = harness(agreeInRound2);
     h.engine.setModels("cybersecurity", [MODELS[0]]);
     await type(h, "pentest", "localhost");
-    expect(h.chat()).toContain("Register at least 2 models for cybersecurity");
-    expect(h.calls).toEqual([]);
+    expect(h.calls).toHaveLength(1);
   });
 });

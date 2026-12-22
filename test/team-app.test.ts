@@ -114,24 +114,53 @@ describe("accounts and settings in the app (Issue #8)", () => {
     expect(existsSync(join(root, "keys"))).toBe(false);
   });
 
+  it("renames, forks and deletes a feature", () => {
+    const { root, team } = make();
+    team.pickFolder(root);
+    team.createProject("Demo", "");
+    const feature = (n: number) => join(root, "app", "demo", `session-${n}`);
+    const config = { roles: { dev: [{ cli: "codex", model: "gpt-6-luna", effort: "" }] }, sessions: { dev: { id: "abc", seen: 1 } }, members: ["qa"] };
+    writeFileSync(join(feature(1), "config.yaml"), stringify(config));
+    writeFileSync(join(feature(1), "conversation.yaml"), stringify([{ from: "you", text: "hello" }]));
+    team.renameSession("demo", "session-1", "Login");
+    expect(team.view().projects[0].titles).toEqual({ "session-1": "Login" });
+
+    team.forkSession("demo", "session-1");
+    expect(team.view().open).toMatchObject({ project: "demo", session: "session-2" });
+    expect(team.view().projects[0].titles["session-2"]).toBe("Login (fork)");
+    // The models, members and conversation come along; the AI sessions do not.
+    const forked = parse(readFileSync(join(feature(2), "config.yaml"), "utf8"));
+    expect(forked.roles.dev).toEqual(config.roles.dev);
+    expect(forked.members).toEqual(["qa"]);
+    expect(forked.sessions ?? {}).toEqual({});
+    expect(team.view().open!.chat.map((entry) => entry.text)).toEqual(["hello"]);
+
+    team.deleteSession("demo", "session-2");
+    expect(team.view().open).toBeUndefined();
+    expect(existsSync(feature(2))).toBe(false);
+    expect(team.view().projects[0].sessions).toEqual(["session-1"]);
+    expect(() => team.deleteSession("demo", "session-2")).toThrow("Unknown session");
+    team.shutdown();
+  });
+
   it("AC-06 starts a new feature with your default models and leaves the others", () => {
     const { root, team } = make();
     team.pickFolder(root);
     team.createProject("Demo", "");
     const models = () => team.view().open!.roles.find((r) => r.name === "dev")!.models.map((m) => m.model);
     const before = models();
-    team.setDefaultModels("dev", [{ cli: "agy", model: "gemini-4-hydrogen-low", effort: "" }]);
+    team.setDefaultModels("dev", [{ cli: "codex", model: "gpt-6-luna", effort: "" }]);
     expect(models()).toEqual(before);
     team.createSession("demo");
-    expect(models()).toEqual(["gemini-4-hydrogen-low"]);
-    expect(team.view().open!.roles.find((r) => r.name === "qa")!.models.map((m) => m.model)).toEqual(before);
+    expect(models()).toEqual(["gpt-6-luna"]);
+    expect(team.view().open!.roles.find((r) => r.name === "qa")!.models.map((m) => m.model)).toEqual(["opencode-go/hy4-flash"]);
     const saved = parse(readFileSync(join(root, "app", "demo", "session-2", "config.yaml"), "utf8"));
-    expect(saved.roles.dev).toEqual([{ cli: "agy", model: "gemini-4-hydrogen-low", effort: "" }]);
+    expect(saved.roles.dev).toEqual([{ cli: "codex", model: "gpt-6-luna", effort: "" }]);
     expect(() => team.setDefaultModels("dev", [{ cli: "sh", model: "x", effort: "" }])).toThrow("at least one model");
     // A new project's first feature gets them too.
     team.pickFolder(root);
     team.createProject("Second", "");
-    expect(models()).toEqual(["gemini-4-hydrogen-low"]);
+    expect(models()).toEqual(["gpt-6-luna"]);
   });
 
   it("IT-8.4 shows a hand-edited account id as unavailable", () => {

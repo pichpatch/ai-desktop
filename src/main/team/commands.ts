@@ -6,13 +6,16 @@ import { isMap, isScalar, isSeq, LineCounter, parseDocument } from "yaml";
 import { isRole } from "./roles";
 
 export type Takes = "none" | "topic" | "issue" | "pr" | "target";
-export type When = "ui" | "sensitive" | "new-layout" | "frontend" | "linked-issue";
+export type When = "ui" | "sensitive" | "new-layout" | "frontend" | "linked-issue" | "no-issue" | "security" | "screen";
 
 export interface RoleStep {
   kind: "role";
   roles: string[];
   do: string;
   all: boolean;
+  fresh?: boolean;
+  include?: Record<string, When>;
+  once?: boolean;
   review: boolean;
   fixer?: string;
   rounds: number;
@@ -51,18 +54,14 @@ export type FlatStep = Exclude<Step, RunStep> & {
   conditions: When[];
   /** Works on a branch or a PR: a step of a command that takes a PR or requires a label. */
   branch?: boolean;
-  /** Added by the app: runs only when the leads' concerns changed code. */
-  recheck?: boolean;
-  /** A step of the leads' review, whose code changes are rechecked. */
-  leads?: boolean;
 };
 
 export const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const MAX_DEPTH = 3;
 const TAKES: Takes[] = ["none", "topic", "issue", "pr", "target"];
-const WHEN: When[] = ["ui", "sensitive", "new-layout", "frontend", "linked-issue"];
+const WHEN: When[] = ["ui", "sensitive", "new-layout", "frontend", "linked-issue", "no-issue", "security", "screen"];
 const KEYS: Record<Step["kind"], string[]> = {
-  role: ["role", "do", "all", "review", "fixer", "rounds", "when"],
+  role: ["role", "do", "all", "fresh", "include", "once", "review", "fixer", "rounds", "when"],
   discuss: ["discuss", "do", "rounds"],
   ask: ["ask", "options"],
   run: ["run", "when"],
@@ -73,41 +72,43 @@ export const DEFAULTS: Record<string, string> = {
 about: Take an idea to a GitHub Issue
 takes: issue
 steps:
-  - {role: po, do: write the requirement}
-  - {role: design-lead, do: write the design}
-  - {role: design-tester, when: new-layout, review: true, fixer: design-lead, do: check the wireframe}
-  - {role: tech-lead, do: write the technical part}
-  - {role: cybersecurity, when: sensitive, do: write the security requirements}
-  - {role: qa-lead, do: write how it is verified}
+  - {role: dev, do: "Confirm the requirement with the user. Check for duplicates. Create a draft Issue from your template with AC- lines, or resume the named draft. Ask design for the wireframe and cybersecurity for SEC- requirements when your skill says so."}
   - ask: Review it now?
     options: [{label: Review, then: continue}, {label: Keep draft, then: stop}]
   - {run: review-issue}
 `,
   "review-issue": `name: review-issue
-about: Every issue reviewer checks an Issue
+about: Review the current Issue body with a fresh reviewer
 takes: issue
 steps:
-  - {role: issue-reviewer, all: true, review: true, fixer: owner-of-part, do: review the Issue}
+  - {role: qa, fresh: true, review: true, fixer: dev, do: "Read the whole Issue body without comments. Check that it can be built and that every AC- line can be tested. Post one comment with incorrect or missing AC- lines. Never edit the Issue."}
 `,
   implement: `name: implement
-about: Build an Issue that is ready to implement
+about: Build a ready Issue or a confirmed brief
 takes: issue
-requires_label: ready to implement
+requires_label: ready-to-implement
 otherwise: issue
 steps:
-  - {role: design, when: ui, do: draw the screens}
-  - {role: dev, do: build it}
-  - {role: qa, do: verify it and open a draft PR}
-  - {role: code-reviewer, all: true, review: true, fixer: dev, do: review the PR}
-  - {run: review-pr}
+  - {role: dev, when: no-issue, do: "Confirm the purpose, the requirement and the AC- lines with the user before building. Reply with the confirmed brief and its AC- lines. Never create an Issue."}
+  - {role: design, when: ui, do: "Build the components and stories this work needs first and commit them. Ask the user to approve a new layout. Never push."}
+  - {role: dev, do: "Build with tests and commit. Never push or open the PR. Ask design for any missing component."}
+  - {role: qa, review: true, fixer: dev, do: "Test and review only this change against its AC- lines. On recheck rerun the failed and affected cases only. Accept only when it passed."}
+  - {role: cybersecurity, when: sensitive, review: true, fixer: dev, do: "Review this change against its SEC- requirements. Accept only with no blocking finding."}
+  - {role: qa, do: "Run the push check, push the branch and open the PR ready for review, not as a draft, with the brief, the AC- lines with their results and your verdict. Report the PR number."}
 `,
   "review-pr": `name: review-pr
-about: The leads check a PR against what they specified
+about: Review together and offer one full test
 takes: pr
 steps:
-  - {role: [tech-lead, qa-lead, design-lead], when: linked-issue, review: true, fixer: dev, do: check the PR against what you specified}
-  - {role: cybersecurity, when: sensitive, review: true, fixer: dev, do: check security}
-  - {role: design-tester, when: frontend, review: true, fixer: dev, do: "check the screens, component consistency and cosmetics"}
+  - role: [qa, cybersecurity, design]
+    include: {cybersecurity: security, design: screen}
+    fresh: true
+    review: true
+    fixer: dev
+    do: "Review this PR in your own domain: qa tests the change and reviews the code, cybersecurity reviews its security, design reviews the changed screens. Post one comment. Never merge."
+  - ask: Run the full test once on this reviewed commit?
+    options: [{label: Run full test, then: continue}, {label: Skip full test, then: stop}]
+  - {role: qa, once: true, do: "Run the full suite once. Comment the result on the PR. List failed cases and end with Verdict: concerns on failures or Verdict: accept on success."}
 `,
   brainstorm: `name: brainstorm
 about: Several models discuss a topic until they agree
@@ -116,10 +117,10 @@ steps:
   - {discuss: chosen, do: discuss the topic}
 `,
   pentest: `name: pentest
-about: Every security model tests and discusses
+about: Record security findings in draft Issues
 takes: target
 steps:
-  - {discuss: cybersecurity, do: test the target and discuss the findings}
+  - {role: cybersecurity, do: "Report confirmed findings as draft Issues without secrets or personal data. Give the user the links and suggest /review-issue for each. Do not review or implement fixes."}
 `,
 };
 
@@ -231,17 +232,23 @@ export function parseCommand(text: string, expected?: string): Command {
       fixer = value;
     }
     if (review && !fixer) refuse(node, "a review step needs a fixer");
-    // Fixed in the app: a reviewer role's verdict always comes from every model, at least 2 of them.
-    const reviewer = roles.find((r: string) => r === "issue-reviewer" || r === "code-reviewer");
-    if (review && reviewer && !flag(step.get("all"), "all")) refuse(node, `a review by ${reviewer} needs "all: true"`);
+    const fresh = flag(step.get("fresh"), "fresh");
+    const once = flag(step.get("once"), "once");
+    const include: Record<string, When> = {};
+    if (step.has("include")) {
+      for (const [name, value] of entries(step.get("include"), roles, "include")) include[name] = oneOf(value, WHEN, "include");
+    }
+    if (step.has("include") && !fresh) refuse(node, "include needs fresh reviewers");
+    if ((fresh || step.has("include")) && !review) refuse(node, "fresh and include need a review");
+    if (once && (review || roles.length !== 1)) refuse(node, "once requires one non-review role");
     if (!review && (fixer || step.has("rounds"))) refuse(node, "fixer and rounds belong to a review step");
-    return { kind, roles, do: do_, all: flag(step.get("all"), "all"), review, fixer, rounds: rounds(step.get("rounds")), when };
+    return { kind, roles, ...(fresh ? { fresh } : {}), ...(once ? { once } : {}), ...(step.has("include") ? { include } : {}), do: do_, all: flag(step.get("all"), "all"), review, fixer, rounds: rounds(step.get("rounds")), when };
   });
 
   // Fixed in the app: /pentest always has a target to confirm before its security discussion.
-  const security = steps.some((s: Step) => s.kind === "discuss" && s.who === "cybersecurity");
+  const security = steps.some((s: Step) => (s.kind === "discuss" && s.who === "cybersecurity") || (s.kind === "role" && s.roles.includes("cybersecurity")));
   if (name === "pentest" && (takes !== "target" || !security)) {
-    refuse(top.get("name"), 'pentest keeps "takes: target" and a "discuss: cybersecurity" step');
+    refuse(top.get("name"), 'pentest keeps "takes: target" and a cybersecurity step');
   }
 
   const command: Command = { name, about, takes, steps };
@@ -373,23 +380,7 @@ export function flatten(name: string, commands: Map<string, Command>, conditions
   const steps = command.steps.flatMap((step): FlatStep[] => {
     const all = "when" in step && step.when ? [...conditions, step.when] : conditions;
     if (step.kind === "run") return flatten(step.command, commands, all);
-    return [{ ...step, command: name, conditions: all, branch, leads: command.takes === "pr" }];
+    return [{ ...step, command: name, conditions: all, branch }];
   });
-  // Fixed in the app: code the leads' concerns changed goes back to the code reviewers.
-  if (command.takes === "pr") {
-    steps.push({
-      kind: "role",
-      roles: ["code-reviewer"],
-      do: "review what was changed after the leads' review",
-      all: true,
-      review: true,
-      fixer: "dev",
-      rounds: 3,
-      command: name,
-      conditions,
-      branch: true,
-      recheck: true,
-    });
-  }
   return steps;
 }

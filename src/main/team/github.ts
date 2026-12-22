@@ -16,9 +16,11 @@ export interface Pr {
   head: string;
   /** The Issues it closes. */
   closes: number[];
+  body?: string;
   files: string[];
   /** From another repository, so the app's agents cannot push to it. */
   fork: boolean;
+  merged?: boolean;
   draft: boolean;
 }
 
@@ -30,6 +32,7 @@ export interface Hub {
   issue(directory: string, number: number): Promise<Issue>;
   /** The Issue whose body carries this run's line, if one was created. */
   findIssue(directory: string, runId: string): Promise<number | undefined>;
+  transition(directory: string, number: number, from: string, to: string): Promise<void>;
   setReady(directory: string, number: number): Promise<void>;
   /** A detached checkout of `ref`, else of the project's current commit, at `path`; moves it there when it exists. */
   worktree(directory: string, path: string, ref?: string): Promise<void>;
@@ -39,6 +42,8 @@ export interface Hub {
   openBranch(directory: string, path: string, branch: string): Promise<void>;
   /** Fetches the branch and says whether the checkout has commits the remote does not. */
   unpushed(path: string, branch: string): Promise<boolean>;
+  /** Fast-forward a clean checkout to a head already fetched from its remote branch. */
+  syncHead?(path: string, head: string): Promise<void>;
   /** Removes a checkout only when nothing in it is uncommitted. */
   removeIfClean(directory: string, path: string): Promise<boolean>;
   pr(directory: string, number: number): Promise<Pr>;
@@ -48,7 +53,7 @@ export interface Hub {
   removeWorktree(directory: string, path: string): Promise<void>;
 }
 
-export const READY = "ready to implement";
+export const READY = "ready-to-implement";
 
 /** Runs a program without a shell and resolves its output; rejects with its first error line. */
 export type Exec = (program: string, args: string[], cwd: string) => Promise<string>;
@@ -116,20 +121,29 @@ export function hub(run: Exec): Hub {
       return withLine(JSON.parse(await gh(directory, "pr", "list", "--state", "all", "--limit", "30", "--json", "number,body")), runId);
     },
     async pr(directory, number) {
-      const fields = "number,headRefName,headRefOid,closingIssuesReferences,files,isCrossRepository,isDraft";
+      const fields = "number,headRefName,headRefOid,closingIssuesReferences,files,isCrossRepository,isDraft,body,mergedAt";
       const data = JSON.parse(await gh(directory, "pr", "view", String(number), "--json", fields));
       return {
         number: data.number,
+        body: String(data.body ?? ""),
         branch: safe(String(data.headRefName)),
         head: String(data.headRefOid),
         closes: (data.closingIssuesReferences ?? []).map((i: { number: number }) => i.number),
         files: (data.files ?? []).map((f: { path: string }) => f.path),
         fork: !!data.isCrossRepository,
+        merged: !!data.mergedAt,
         draft: !!data.isDraft,
       };
     },
     async markReady(directory, number) {
       await gh(directory, "pr", "ready", String(number));
+    },
+    async transition(directory, number, from, to) {
+      const apply = () => gh(directory, "issue", "edit", String(number), "--add-label", to, "--remove-label", from);
+      await apply().catch(async () => {
+        await gh(directory, "label", "create", to, "--color", "0E8A16");
+        await apply();
+      });
     },
     async setReady(directory, number) {
       const add = () => gh(directory, "issue", "edit", String(number), "--add-label", READY);
@@ -164,6 +178,14 @@ export function hub(run: Exec): Hub {
       await fetch(path, branch).catch(() => {});
       const count = await git(path, "rev-list", "--count", `origin/${safe(branch)}..HEAD`).catch(() => "1");
       return count.trim() !== "0";
+    },
+    async syncHead(path, head) {
+      if (!/^[0-9a-f]{7,64}$/.test(head)) throw new Error("Invalid PR head.");
+      // Leftover test output is no reason to stop; git itself refuses to overwrite an untracked file.
+      if ((await git(path, "rev-parse", "HEAD")).trim() === head) return;
+      if ((await git(path, "status", "--porcelain", "--untracked-files=no")).trim()) throw new Error("Uncommitted work in PR checkout. Check it before continuing.");
+      await git(path, "merge", "--ff-only", head);
+      if ((await git(path, "rev-parse", "HEAD")).trim() !== head) throw new Error("Checkout differs from PR head.");
     },
     async removeIfClean(directory, path) {
       return !existsSync(path) || works(git(directory, "worktree", "remove", path));

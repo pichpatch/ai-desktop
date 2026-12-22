@@ -17,12 +17,15 @@ const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
 export const say = (reply: string): Answer => ({ reply, sessionId: "s1" });
-export const reviewing = (spec: RunSpec) => spec.role === "issue-reviewer";
-/** A team that writes the Issue, says no to pm's questions and accepts every review. */
+/** A run that is asked for a verdict: a review, by a role or by a fresh reviewer. */
+export const reviewing = (spec: RunSpec) => spec.prompt.includes("`Verdict: accept` or `Verdict: concerns`");
+/** A yes or no question of the app to the lead role. */
+export const judging = (spec: RunSpec) => spec.role === "dev" && /yes or no/.test(spec.prompt.split("## Your task now").at(-1)!);
+/** A team that writes the Issue, says no to the app's questions and accepts every review. */
 export const agreeable: Behave = (spec) => {
-  if (spec.role === "po") return say("Created.\nIssue: #7");
-  if (spec.role === "pm") return say("no");
-  return say(reviewing(spec) || spec.role === "design-tester" ? "Fine.\nVerdict: accept" : "Written.");
+  if (spec.role === "dev" && spec.prompt.includes("Confirm the requirement")) return say("Created.\nIssue: #7");
+  if (judging(spec)) return say("no");
+  return say(reviewing(spec) ? "Fine.\nVerdict: accept" : "Written.");
 };
 
 export function harness(
@@ -51,14 +54,16 @@ export function harness(
   const events: string[] = [];
   const notes: string[] = [];
   let labels = options.labels ?? ["draft"];
-  const pr: Pr = { number: 11, branch: "", head: "aaaaaaa1", closes: [7], files: ["src/main.ts"], fork: false, draft: true, ...options.pr };
+  const body = options.body ?? "";
+  const pr: Pr = { body: "Purpose: demo\nAC-1 works\nQA: passed", number: 11, branch: "", head: "aaaaaaa1", closes: [7], files: ["src/main.ts"], fork: false, draft: true, ...options.pr };
   const hub: Hub = {
     hasCommit: async () => !options.noCommit,
     missing: async () => options.missing ?? "",
-    issue: async (_d, number) => ({ number, labels, body: options.body ?? "" }),
+    issue: async (_d, number) => ({ number, labels, body }),
     findIssue: async () => (await options.find?.()) ?? options.found?.(),
+    transition: async (_d, _n, from, to) => { labels = labels.filter(l => l !== from).concat(to); events.push(to); },
     setReady: async (_d, number) => {
-      labels = ["ready to implement"];
+      labels = ["ready-to-implement"];
       events.push(`ready ${number}`);
     },
     worktree: async (_d, path) => void events.push(`add ${path.split("-").at(-1)}`),

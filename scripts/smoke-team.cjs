@@ -24,7 +24,7 @@ writeFileSync(join(process.env.AI_DESKTOP_HOME, "settings.yaml"), `skillsFolder:
 mkdirSync(join(process.env.AI_DESKTOP_HOME, "commands"), { recursive: true });
 writeFileSync(
   join(process.env.AI_DESKTOP_HOME, "commands", "note.yaml"),
-  "name: note\nabout: Write a note\nsteps:\n  - {role: po, do: write a note}\n  - ask: Keep it?\n    options: [{label: Keep, then: stop}]\n",
+  "name: note\nabout: Write a note\nsteps:\n  - {role: design, do: write a note}\n  - ask: Keep it?\n    options: [{label: Keep, then: stop}]\n",
 );
 
 // Stand-ins replace the Keychain, the usage reading, the login check and the runs before the app starts.
@@ -37,7 +37,7 @@ require("../dist/main/status.js").allStatuses = async () =>
     name,
     state: "logged-in",
     detail: "",
-    usage: { windows: id === "claude" ? [{ label: "5h", leftPercent: claudeLeft }] : [], note: "" },
+    usage: { windows: id === "claude" ? [{ label: "5h", leftPercent: claudeLeft }, { label: "weekly", leftPercent: 80 }] : [], note: "" },
     ...(id === "claude" ? { left: claudeLeft } : {}),
   }));
 require("../dist/main/team/app.js").TeamApp.prototype.agyModels = async () => ["gemini-4-hydrogen-low"];
@@ -50,9 +50,9 @@ require("../dist/main/team/app.js").TeamApp.prototype.run = function (spec, onUp
   calls.push(`${spec.role}:${spec.choice.cli}`);
   let end;
   const result = new Promise((done) => (end = done));
-  if (spec.role === "pm") setTimeout(() => end({ reply: calls.length === 1 ? "I will ask dev.\n\n@dev: <b>add</b> a button" : "Done: the button is there.", sessionId: "a" }), 200);
-  else if (spec.choice.cli === "claude") setTimeout(() => { onUpdate({ command: "pnpm test" }); end({ limit: {} }); }, 200);
-  else if (calls.length < 5) setTimeout(() => end({ reply: "Button added.", sessionId: "b" }), 200);
+  if (calls.length === 1) setTimeout(() => end({ reply: "I will ask qa.\n\n@qa: <b>add</b> a button", sessionId: "a" }), 200);
+  else if (calls.length === 2) setTimeout(() => end({ reply: "Button added.", sessionId: "b" }), 200);
+  else if (calls.length === 3) setTimeout(() => end({ reply: "Done: the button is there.", sessionId: "a" }), 200);
   // Any later call stays running until it is stopped.
   void result.then(() => app.ran());
   return { result, stop: (why) => end({ stopped: why }) };
@@ -87,21 +87,37 @@ async function main() {
   await page("document.getElementById('new-project').click(); document.getElementById('project-name').value = 'Demo'; document.getElementById('project-folder').click()");
   await sleep(300);
   await page("document.getElementById('project-form').requestSubmit()");
-  await until("document.querySelectorAll('#roles li').length === 16", "16 roles");
+  await until("document.querySelectorAll('#roles li').length === 4", "4 roles");
 
   const usage = "document.getElementById('usage')";
-  await until(`${usage}.innerText.includes('Claude 62%') && ${usage}.innerText.includes('agy ?')`, "the header shows what is left");
+  const lines = (ai) => `document.querySelector('#usage [data-ai=${ai}]').innerText.replace(/\\s+/g, ' ')`;
+  await until(`${lines("claude")} === 'Claude 5h 62% weekly 80%' && ${lines("codex")} === 'Codex 5h ? weekly ?' && ${lines("agy")} === 'agy weekly ?'`, "the header shows what is left");
   claudeLeft = 55;
 
+  const typed = (text) => page(`(() => { const box = document.getElementById('message'); box.value = ${JSON.stringify(text)}; box.setSelectionRange(box.value.length, box.value.length); box.dispatchEvent(new Event('input')); })()`);
+  const keyDown = (key) => page(`document.getElementById('message').dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', cancelable: true }))`);
+  const suggested = "[...document.querySelectorAll('#command-list button')].map((b) => b.textContent).join()";
+  await typed("@");
+  await until(`${suggested} === '@dev,@design,@qa,@cybersecurity'`, "@ suggests the roles");
+  await keyDown("ArrowDown");
+  await keyDown("Enter");
+  await until("document.getElementById('message').value === '@design ' && document.getElementById('command-list').hidden", "Enter completes the chosen role");
+  await typed("@design @q");
+  await keyDown("Tab");
+  await until("document.getElementById('message').value === '@design @qa '", "a second role is completed");
+  await typed("mail me @q");
+  await until("document.getElementById('command-list').hidden", "no suggestion in the middle of a message");
+  await typed("");
+
   await send("add a button");
-  await until(`${chat}.includes('Done: the button is there.')`, "pm, dev and pm again answer");
+  await until(`${chat}.includes('Done: the button is there.')`, "dev, qa and dev again answer");
   const text = await page(chat);
-  for (const part of ["reached its limit", "dev is now using codex", "codex · gpt-6.2-astra", "<b>add</b>"]) {
+  for (const part of ["Button added.", "claude · claude-sonnet-5-5", "<b>add</b>"]) {
     if (!text.includes(part)) failed.push(`chat shows ${part}`);
   }
   if (await page("document.querySelector('#chat b') !== null")) failed.push("agent text stays text");
   await shot("team-chat.png");
-  await until(`${usage}.innerText.includes('Claude 55%')`, "the header is read again after a run");
+  await until(`${lines("claude")}.includes('5h 55%')`, "the header is read again after a run");
   window.webContents.focus();
   await page("document.querySelector('#usage [data-ai=claude]').focus()");
   await until("getComputedStyle(document.getElementById('usage-claude')).display === 'block' && document.getElementById('usage-claude').innerText.includes('5h: 55% left')", "focus opens the detail");
@@ -114,29 +130,38 @@ async function main() {
   await page("[...document.querySelectorAll('#bar button')].find(b => b.textContent === 'Stop').click()");
   await until("document.getElementById('bar').hidden", "Stop ends it");
 
-  // Issue #7: a message to a busy role can cut in, and a lead you call joins the chat.
+  // Issue #7: a message to a busy role can cut in, and a role you call joins the chat.
   const bar = "document.getElementById('bar').innerText";
   const press = (label) => page(`[...document.querySelectorAll('#bar button')].find(b => b.textContent === '${label}').click()`);
-  await send("@tech-lead first");
-  await until(`${bar}.includes('tech-lead is working')`, "tech-lead runs");
-  await send("@tech-lead no, second");
-  await until(`${bar}.includes('1 waiting for tech-lead') && ${bar}.includes('Interrupt')`, "Interrupt is offered");
+  await send("@design first");
+  await until(`${bar}.includes('design is working')`, "design runs");
+  await send("@design no, second");
+  await until(`${bar}.includes('1 waiting for design') && ${bar}.includes('Interrupt')`, "Interrupt is offered");
   await shot("team-interrupt.png");
   await press("Interrupt");
-  await until(`${chat}.includes('Interrupted tech-lead.') && !${bar}.includes('waiting for tech-lead')`, "the waiting message cuts in");
+  await until(`${chat}.includes('Interrupted design.') && !${bar}.includes('waiting for design')`, "the waiting message cuts in");
   await press("Stop");
   await until("document.getElementById('bar').hidden", "Stop ends the second one");
-  await until("[...document.querySelectorAll('#roles li')][1].innerText.includes('tech-lead') && [...document.querySelectorAll('#roles li')][1].innerText.includes('in chat')", "tech-lead is listed as a member");
+  await until("[...document.querySelectorAll('#roles li')][1].innerText.includes('design') && [...document.querySelectorAll('#roles li')][1].innerText.includes('in chat')", "design is listed as a member");
 
-  await page("[...document.querySelectorAll('#roles button')].find(b => b.innerText.includes('code-reviewer')).click()");
-  await until("document.querySelectorAll('#models li').length === 2", "model list");
-  await page("document.querySelector('#models li').focus()");
-  window.webContents.focus();
-  window.webContents.sendInputEvent({ type: "keyDown", keyCode: "Down" });
-  window.webContents.sendInputEvent({ type: "keyUp", keyCode: "Down" });
-  await until("document.querySelector('#models li').innerText.includes('gpt-6.2-astra')", "down key reorders");
-  await page("document.querySelector('#models li button').click()");
-  await until("document.querySelectorAll('#models li').length === 1 && !document.getElementById('editor-warning').hidden", "warning under 2 models");
+  const agents = "[...[...document.querySelectorAll('#roles li')].find(li => li.innerText.includes('cybersecurity')).querySelectorAll('button')].find(b => b.textContent === 'Agents').click()";
+  await page(agents);
+  await until("!document.getElementById('editor').hidden", "Agents opens the details");
+  await page(agents);
+  await until("document.getElementById('editor').hidden", "Agents again closes them");
+  await page(agents);
+  await until("document.querySelectorAll('#models li').length === 1 && document.getElementById('editor-warning').hidden", "one model is sufficient");
+  await until("document.querySelector('#models li').innerText.startsWith('Primary: ') && document.querySelector('#models li').innerText.includes('in use')", "the first agent is the primary, in use");
+  await page("{ const e = document.getElementById('model-cli'); e.value = 'opencode-claude'; e.dispatchEvent(new Event('change')); } true");
+  await until("[...document.querySelectorAll('#model-names option')].map(o => o.value).join() === 'anthropic/claude-fable-5-2,anthropic/claude-sonnet-5-5,anthropic/claude-opus-5-5,anthropic/claude-haiku-5-5'", "opencode claude lists the four Claude models");
+  await page("{ const e = document.getElementById('model-cli'); e.value = 'opencode-go'; e.dispatchEvent(new Event('change')); } true");
+  await until("document.querySelectorAll('#model-names option').length === 5", "opencode-go lists its five models");
+  await page("document.getElementById('model-name').value = 'glm-5.3-flash'; document.getElementById('model-form').requestSubmit()");
+  await until("document.querySelectorAll('#models li')[1]?.innerText.startsWith('Fallback 1: opencode · opencode-go/glm-5.3-flash')", "a second agent is the first fallback");
+  await until("[...document.querySelectorAll('#roles li')].every(li => [...li.querySelectorAll('button')].some(b => b.textContent === 'Compact'))", "every role has a Compact button");
+  await page("[...document.querySelectorAll('#roles button')].find(b => b.innerText.trim() === 'cybersecurity').click()");
+  await until(bar + ".includes('Talking to cybersecurity')", "direct chat with a role");
+  await press("Back to dev");
   await shot("team-models.png");
 
   await page("const m = document.getElementById('message'); m.value = '/'; m.dispatchEvent(new Event('input'))");
@@ -146,7 +171,7 @@ async function main() {
   await until(`${chat}.includes('did not start')`, "a folder without git is named");
   await send("/note");
   const steps = "document.getElementById('steps').innerText";
-  await until(`${steps}.includes('Keep it?') && ${steps}.includes('✓ po')`, "step bar waits for you");
+  await until(`${steps}.includes('Keep it?') && ${steps}.includes('✓ design')`, "step bar waits for you");
   await shot("team-steps.png");
   await page("[...document.querySelectorAll('#steps button')].find(b => b.textContent === 'Keep').click()");
   await until(`${steps}.includes('done')`, "the option ends the command");
@@ -187,23 +212,69 @@ async function main() {
   // Issue #8: an account, its use by a model, and the default models of new features.
   const set = (id, value) => page(`{ const e = document.getElementById('${id}'); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); } true`);
   const submit = (id) => page(`document.getElementById('${id}').requestSubmit()`);
-  await click("tab-settings");
+  await click("tab-general");
   await until("document.getElementById('accounts').innerText.includes('No accounts')", "no accounts says so");
   await set("account-name", "work");
-  await set("account-cli", "agy");
+  await set("account-cli", "claude");
   await set("account-key", "sk-smoke-0123456789");
   await submit("account-form");
-  await until("document.getElementById('accounts').innerText.includes('work') && document.getElementById('accounts').innerText.includes('untested')", "the account is listed");
+  await until("document.getElementById('accounts').innerText.includes('work')", "the account is listed");
   if (await page("document.body.innerHTML.includes('sk-smoke') || document.getElementById('account-key').value !== ''")) failed.push("the key is gone from the window");
-  await set("defaults-cli", "agy");
-  await until("document.querySelector('#defaults-names option')?.value === 'gemini-4-hydrogen-low'", "agy models are suggested");
-  await set("defaults-name", "gemini-4-hydrogen-low");
+  await set("defaults-cli", "claude");
+  await until("document.querySelector('#defaults-names option')?.value === 'claude-fable-5-2'", "claude models are suggested");
+  await set("defaults-name", "claude-haiku-5-5");
   await page("{ const a = document.getElementById('defaults-account'); a.value = a.options[1].value; } true");
   await submit("defaults-form");
-  await until("document.getElementById('defaults').innerText.includes('gemini-4-hydrogen-low · work')", "a default model is added");
+  await until("document.getElementById('defaults').innerText.includes('Fallback 1: claude · claude-haiku-5-5 · work')", "a default fallback is added");
   await shot("team-settings.png");
   await click("tab-team");
-  await until("document.querySelector('#usage-agy').textContent.includes('API accounts: work')", "the header names the account");
+  await until("document.querySelector('#usage-claude').textContent.includes('API accounts: work')", "the header names the account");
+
+  // The feature list: one row each, "+" beside the project name, and a right-click menu.
+  const rows = "document.querySelectorAll('.sessions button')";
+  const menu = (row, label) =>
+    page(`${rows}[${row}].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 120 })); [...document.querySelectorAll('.menu button')].find((b) => b.textContent === '${label}').click(); true`);
+  if (!(await page("document.querySelector('.project-head button')?.textContent === '+'"))) failed.push("+ is beside the project name");
+  await menu(0, "Fork");
+  await until(`${rows}.length === 2 && ${rows}[1].textContent === 'Feature 1 (fork)' && ${rows}[1].getAttribute('aria-current') === 'true'`, "a fork is made and opened");
+  await until(`${chat}.includes('Button added.')`, "the fork has the conversation");
+  await menu(1, "Rename");
+  await page("{ const box = document.querySelector('.feature-rename'); box.value = 'Login page'; box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); } true");
+  await until(`${rows}.length === 2 && ${rows}[1].textContent === 'Login page'`, "a feature is renamed");
+  await page(`${rows}[1].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 120 })); true`);
+  await shot("team-features.png");
+  await page("window.confirm = () => true; [...document.querySelectorAll('.menu button')].find((b) => b.textContent === 'Delete').click(); true");
+  await until(`${rows}.length === 1 && ${rows}[0].textContent === 'Feature 1'`, "a feature is deleted");
+
+  // The side panels slide out of the window and back, and stay out of the tab order while hidden.
+  const edge = (id, side) => `document.getElementById('${id}').getBoundingClientRect().${side}`;
+  await click("toggle-projects");
+  await until(`${edge("panel-projects", "right")} <= 0 && document.getElementById('panel-projects').inert`, "the projects panel hides");
+  await click("toggle-roles");
+  await until(`${edge("panel-roles", "left")} >= window.innerWidth && !document.getElementById('show-roles').hidden`, "the roles panel hides");
+  if (!(await page("['show-projects', 'show-roles'].every((id) => { const e = document.getElementById(id); return !e.hidden && getComputedStyle(e).opacity < 1 && e.getBoundingClientRect().width > 0; })"))) failed.push("faint edge buttons bring the panels back");
+  await shot("team-panels-hidden.png");
+  await click("show-projects");
+  await click("show-roles");
+  await until(`${edge("panel-projects", "left")} === 0 && Math.round(${edge("panel-roles", "right")}) === window.innerWidth && !document.getElementById('panel-roles').inert`, "both panels come back");
+  if (!(await page("getComputedStyle(document.getElementById('view-team')).transitionDuration === '0.2s'"))) failed.push("the slide takes 200ms");
+  // One button in the top bar: Settings opens in the centre, between the two panels, and closes again.
+  await click("tab-settings");
+  await until("!document.querySelector('nav') && document.getElementById('tab-settings').getBoundingClientRect().bottom > window.innerHeight - 30 && !document.getElementById('page-settings').hidden && document.getElementById('page-chat').hidden && document.getElementById('settings-folder').getBoundingClientRect().width > 0", "Settings opens in the centre");
+  if (!(await page(`${edge("panel-projects", "left")} === 0 && ${edge("usage", "bottom")} <= window.innerHeight && ${edge("usage", "top")} > ${edge("roles", "bottom")}`))) failed.push("the panels stay, with the AI status at the bottom of Roles");
+  await shot("team-settings-centre.png");
+  await click("tab-clis");
+  await until("!document.getElementById('view-clis').hidden && document.getElementById('view-settings').hidden && document.getElementById('terminal').getBoundingClientRect().width > 200", "CLIs opens in the centre");
+  await sleep(200);
+  await shot("team-clis-centre.png");
+  await click("tab-settings");
+  await until("!document.getElementById('page-chat').hidden && document.getElementById('tab-settings').getAttribute('aria-pressed') === 'false'", "Settings closes back to the chat");
+  await page("document.querySelector('.sessions button').click(); true");
+  await until("document.querySelectorAll('#roles li').length === 4", "the feature opens again");
+  await page("document.querySelector('#roles button').click(); true");
+  await sleep(300);
+  await shot("team-roles-panel.png");
+  if (!(await page("document.getElementById('skills-error').hidden && typeof team.pathForFile === 'function'"))) failed.push("no skills error, and dropped files have a path");
 }
 
 main()

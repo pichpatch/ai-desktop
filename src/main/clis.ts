@@ -65,6 +65,8 @@ export function parseOpencode(output: string, exitCode: number): Verdict {
   return { state: "logged-in", detail: rows.map((m) => m[1]).join(", ") || `${total[1]} providers`, subscriptions };
 }
 
+const FIVE_HOURS = /^(5|five)[ _-]?h(ours?|rs?)?$|^session$/i;
+
 /** `agy usage --json` to a verdict; logged in only when it shows real usage. Test: test/main.test.ts */
 export function parseAgy(output: string): Verdict {
   const data = json(output);
@@ -74,7 +76,8 @@ export function parseAgy(output: string): Verdict {
   const windows = groups
     .flatMap((group) => group.buckets ?? [])
     .filter((bucket) => typeof bucket.remaining_fraction === "number" && typeof bucket.window === "string")
-    .map((bucket) => usageWindow(bucket.window, bucket.remaining_fraction * 100, Date.parse(bucket.reset_time) / 1000));
+    // Only a weekly window has been seen; a 5 hour one is taken under any of its likely names.
+    .map((bucket) => usageWindow(FIVE_HOURS.test(bucket.window) ? "5h" : bucket.window, bucket.remaining_fraction * 100, Date.parse(bucket.reset_time) / 1000));
   return windows.length ? { state: "logged-in", detail: "", usage: { windows, note: "" } } : UNKNOWN;
 }
 

@@ -16,13 +16,13 @@ describe("command files (AC-10, IT-06)", () => {
     expect([...refused]).toEqual([]);
     expect([...commands.keys()]).toEqual(["issue", "review-issue", "implement", "review-pr", "brainstorm", "pentest"]);
     expect(flatten("implement", commands).map((s) => (s.kind === "role" ? s.roles[0] : s.kind))).toEqual([
-      "design", "dev", "qa", "code-reviewer", "tech-lead", "cybersecurity", "design-tester", "code-reviewer",
+      "dev", "design", "dev", "qa", "cybersecurity", "qa",
     ]);
     const steps = flatten("issue", commands);
     expect(steps.map((s) => (s.kind === "role" ? s.roles[0] : s.kind))).toEqual([
-      "po", "design-lead", "design-tester", "tech-lead", "cybersecurity", "qa-lead", "ask", "issue-reviewer",
+      "dev", "ask", "qa",
     ]);
-    expect(steps.at(-1)).toMatchObject({ command: "review-issue", all: true, review: true, fixer: "owner-of-part", rounds: 3 });
+    expect(steps.at(-1)).toMatchObject({ command: "review-issue", all: false, fresh: true, review: true, fixer: "dev", rounds: 3 });
     expect(Object.keys(DEFAULTS)).toEqual(["issue", "review-issue", "implement", "review-pr", "brainstorm", "pentest"]);
   });
 
@@ -33,7 +33,7 @@ describe("command files (AC-10, IT-06)", () => {
     ["  - {role: dev, do: x, review: true}", "line 4: a review step needs a fixer"],
     ["  - {role: dev, do: x, rounds: 4, review: true, fixer: dev}", "line 4: rounds must be 1, 2 or 3"],
     ["  - {role: dev, run: issue}", "line 4: a step has exactly one of"],
-    ["  - {role: issue-reviewer, review: true, fixer: po, do: x}", 'a review by issue-reviewer needs "all: true"'],
+    ["  - {role: qa, fresh: true, do: x}", "fresh and include need a review"],
     ["  - {role: dev, do: x\n", "line "],
   ])("refuses %s with its line", (steps, message) => {
     expect(() => parseCommand(file(steps))).toThrow(message);
@@ -62,9 +62,9 @@ describe("command files (AC-10, IT-06)", () => {
 
   it("uses your file over a default, and drops a broken override instead of the default", () => {
     const folder = temp();
-    saveCommand(folder, "review-issue", file("  - {role: qa-lead, do: look}", "review-issue"));
-    expect(loadCommands(folder).commands.get("review-issue")!.steps).toMatchObject([{ roles: ["qa-lead"] }]);
-    expect(readFileSync(join(folder, "review-issue.yaml"), "utf8")).toContain("qa-lead");
+    saveCommand(folder, "review-issue", file("  - {role: design, do: look}", "review-issue"));
+    expect(loadCommands(folder).commands.get("review-issue")!.steps).toMatchObject([{ roles: ["design"] }]);
+    expect(readFileSync(join(folder, "review-issue.yaml"), "utf8")).toContain("design");
     writeFileSync(join(folder, "review-issue.yaml"), "name: review-issue\nsteps: 3");
     const { commands, refused } = loadCommands(folder);
     expect(commands.has("review-issue")).toBe(false);
@@ -93,9 +93,9 @@ describe("the Commands screen (AC-26)", () => {
 
 describe("reply endings", () => {
   it("reads the verdict, parts, owner and numbers, and nothing inside code", () => {
-    const reply = "Part: Technical\nx\nPart: QA Preparation §2\ny\nVerdict: concerns";
+    const reply = "Part: Approach\nx\nPart: Acceptance criteria §2\ny\nVerdict: concerns";
     expect(verdictOf(reply)).toBe("concerns");
-    expect(partsOf(reply)).toEqual(["Technical", "QA Preparation"]);
+    expect(partsOf(reply)).toEqual(["Acceptance criteria", "Approach"]);
     expect(verdictOf("Example:\n```\nVerdict: accept\n```")).toBeUndefined();
     expect(verdictOf("Verdict: mostly fine")).toBeUndefined();
     expect(needsOwner("Needs owner: the price is yours to set")).toBe("the price is yours to set");
@@ -143,7 +143,7 @@ describe("git and gh (AC-15)", () => {
     const f = fake({ "gh issue list": list, "gh issue view": view });
     expect(await f.hub.findIssue("/p", "abc")).toBe(3);
     await f.hub.setReady("/p", 3);
-    expect(f.calls).toContain("gh issue edit 3 --add-label ready to implement");
+    expect(f.calls).toContain("gh issue edit 3 --add-label ready-to-implement");
     expect(f.calls).toContain("gh issue edit 3 --remove-label draft");
   });
 });

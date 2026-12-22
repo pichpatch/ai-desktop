@@ -74,7 +74,7 @@ describe("agy stream (AC-01)", () => {
     expect(seen.filter((u) => u.command)).toEqual([{ command: "ls ." }]);
     // The pieces of the reply arrive as the whole so far.
     expect(seen.filter((u) => u.text).map((u) => u.text)).toEqual(["do", "done\n"]);
-    expect(seen).toContainEqual({ tokens: 44917, total: true });
+    expect(seen).toContainEqual({ tokens: 44917, read: 44666, write: 251, total: true });
   });
 
   it("is a failure on an error result, a limit when it says so, and names a refused tool", () => {
@@ -125,10 +125,10 @@ describe("Team lines (AC-02)", () => {
   const done = 'Team: {"tool":"team_done","topic":1}';
 
   it("reads the lines at the end and takes them out of the reply", () => {
-    const ask = 'Team: {"tool":"team_ask","to":"design-lead","question":"which?"}';
+    const ask = 'Team: {"tool":"team_ask","to":"design","question":"which?"}';
     expect(teamLines(`Waiting.\n\n${ask}\n${done}\n`)).toEqual({
       calls: [
-        { tool: "team_ask", args: { tool: "team_ask", to: "design-lead", question: "which?" } },
+        { tool: "team_ask", args: { tool: "team_ask", to: "design", question: "which?" } },
         { tool: "team_done", args: { tool: "team_done", topic: 1 } },
       ],
       text: "Waiting.",

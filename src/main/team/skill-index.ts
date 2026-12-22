@@ -2,14 +2,15 @@
 // plugins. Roles read it only when they need something their role file does not cover. The app
 // writes it itself, with no model. docs/plan.md section 5.
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { parse } from "yaml";
+import { isRole } from "./roles";
 
 const NAME_MAX = 80;
 const ENTRY_MAX = 300;
 const LINE_NAMES_MAX = 200;
 // Your delivery-team skills: the role files already hold what roles need of them.
-const LEFT_OUT = /^(my-|_shared$)/;
+const LEFT_OUT = /^(my-|_shared$|pm-cli$|issue-review$|pr-review$|workflows$)/;
 
 interface Skill {
   name: string;
@@ -42,7 +43,7 @@ function skillsIn(folder: string, inside?: string): Skill[] {
     if (LEFT_OUT.test(entry) || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(path)) return [];
     try {
       // statSync follows links: most personal skills are links.
-      if (!statSync(path).isFile() || (inside && !realpathSync(path).startsWith(inside))) return [];
+      if (realpathSync(path).includes("/skills/workflows/") || !statSync(path).isFile() || (inside && !realpathSync(path).startsWith(inside))) return [];
       const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(path, "utf8").slice(0, 8000))?.[1];
       let meta: { name?: unknown; description?: unknown } = {};
       try {
@@ -119,7 +120,9 @@ export function buildSkillIndex(home: string, out: string, hidden: string[] = []
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const taken = new Set<string>();
   const lines: string[] = [];
-  for (const { name, skills } of [{ name: "personal", skills: skillsIn(join(home, ".claude", "skills")) }, ...plugins(home).filter((p) => !hidden.includes(p.key))]) {
+  // A role's own skill, installed for your user, is already in its role file.
+  const personal = skillsIn(join(home, ".claude", "skills")).filter((s) => !isRole(basename(dirname(s.path))));
+  for (const { name, skills } of [{ name: "personal", skills: personal }, ...plugins(home).filter((p) => !hidden.includes(p.key))]) {
     const base = slug(name);
     if (!base || !skills.length) continue;
     let group = base;

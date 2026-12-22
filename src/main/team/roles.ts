@@ -1,56 +1,65 @@
-// The 16 roles, who may ask whom, and each role's default model list. `pentest` is a command,
-// not a role.
+// The roles (four built in, and your own), who may ask whom, and each role's default model.
+// `pentest` is a command, not a role.
 import { ACCOUNT_ID } from "./accounts";
 
-export const ROLES = [
-  "pm",
-  "po",
-  "tech-lead",
-  "design-lead",
-  "qa-lead",
-  "cybersecurity",
-  "devops",
-  "dev",
-  "qa",
-  "design",
-  "design-tester",
-  "junior-dev",
-  "junior-qa",
-  "junior-design",
-  "code-reviewer",
-  "issue-reviewer",
-] as const;
+export const ROLES = ["dev", "design", "qa", "cybersecurity"] as const;
 
-/** The roles that join a feature's chat when you or pm bring them in. pm is always in it. */
-export const MEMBERS: string[] = ["po", "tech-lead", "design-lead", "qa-lead", "devops", "cybersecurity"];
+/**
+ * The role a message with no `@role` goes to, and the one the app asks its own questions: a yes or
+ * no about the work, a summary of a discussion or of a review that did not agree.
+ */
+export const LEAD = "dev";
 
-/** Reviewers never get the conversation, and until commands exist they never resume a session. */
-export const REVIEWERS: string[] = ["code-reviewer", "issue-reviewer"];
+let custom = (): string[] => [];
 
-const JUNIOR_OF: Record<string, string> = { dev: "junior-dev", qa: "junior-qa", design: "junior-design" };
-
-/** Whether this is one of the 16 roles. Test: test/team-parse.test.ts */
-export function isRole(name: string): boolean {
-  return (ROLES as readonly string[]).includes(name);
+/** Where your own roles are read from; the app sets it once. Test: test/team-roles.test.ts */
+export function nameRoles(lookup: () => string[]): void {
+  custom = lookup;
 }
 
-/** Whether an agent's `@` may run that role. Only the owner calls devops. Test: test/team-engine.test.ts */
+/** The built-in roles, then yours. Test: test/team-roles.test.ts */
+export function allRoles(): string[] {
+  return [...ROLES, ...custom()];
+}
+
+/** Whether there is a role of this name. Test: test/team-parse.test.ts */
+export function isRole(name: string): boolean {
+  return allRoles().includes(name);
+}
+
+/** A name of your own role: it is typed after `@` and names files. */
+export const ROLE_NAME = /^[a-z][a-z-]{0,29}$/;
+
+// Names the app uses for something else: senders of a message, and files beside a role's own.
+const TAKEN = new Set<string>([
+  ...ROLES, "you", "app", "command", "participant", "chosen", "compact", "index",
+  "config", "queue", "sessions", "topics", "usage", "tokens", "conversation", "feature", "lifecycle",
+]);
+
+/** Whether a name may be a role of yours. Test: test/team-roles.test.ts */
+export function customName(name: string): boolean {
+  return ROLE_NAME.test(name) && !TAKEN.has(name);
+}
+
+/** Whether an agent's `@` may run that role: any role but itself. Test: test/team-engine.test.ts */
 export function mayCall(from: string, to: string): boolean {
-  if (from === "pm") return to !== "devops" && to !== "pm";
-  return JUNIOR_OF[from] === to;
+  return isRole(from) && isRole(to) && from !== to;
 }
 
 const claude = (model: string): ModelChoice => ({ cli: "claude", model, effort: "medium" });
 const codex = (model: string): ModelChoice => ({ cli: "codex", model, effort: "medium" });
 
-/** A new session's models for a role: the one in use first. Test: test/team-engine.test.ts */
+/** A role has a primary agent and at most three fallbacks. */
+export const MAX_MODELS = 4;
+
+/** A new session's agents for a role: the primary first, then its fallbacks. Test: test/team-engine.test.ts */
 export function defaultModels(role: string): ModelChoice[] {
-  const second = codex(role.startsWith("junior-") ? "gpt-6-luna" : "gpt-6.2-astra");
-  if (role === "pm") return [{ cli: "opencode", model: "opencode-go/deepseek-v4.1-flash", effort: "" }, second];
-  if (["po", "tech-lead", "design-lead", "qa-lead", "cybersecurity"].includes(role)) return [claude("claude-opus-5-5"), second];
-  if (REVIEWERS.includes(role)) return [claude("claude-fable-5-2"), second];
-  if (["dev", "qa", "design", "devops"].includes(role)) return [claude("claude-sonnet-5-5"), second];
-  return [claude("claude-haiku-5-5"), second];
+  switch (role) {
+    case "design": return [codex("gpt-6.3-astra")];
+    case "cybersecurity": return [codex("gpt-6.2-sol")];
+    case "qa": return [{ cli: "opencode", model: "opencode-go/hy4-flash", effort: "" }];
+    default: return [claude("claude-sonnet-5-5")];
+  }
 }
 
 /**
@@ -59,12 +68,27 @@ export function defaultModels(role: string): ModelChoice[] {
  */
 export function validChoice(value: unknown): ModelChoice | undefined {
   const { cli, model, effort, account } = (value ?? {}) as Partial<ModelChoice>;
-  if (cli !== "claude" && cli !== "codex" && cli !== "opencode" && cli !== "agy") return undefined;
+  // Models come from four places only: claude, codex, and OpenCode's `opencode-go/` and `anthropic/`.
+  if (cli !== "claude" && cli !== "codex" && cli !== "opencode") return undefined;
   if (typeof model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/:-]{0,99}$/.test(model)) return undefined;
+  if (cli === "opencode" && !/^(opencode-go|anthropic)\//.test(model)) return undefined;
   if (typeof effort !== "string" || !/^[a-z]{0,10}$/.test(effort)) return undefined;
   if (account === undefined || account === null || account === "") return { cli, model, effort };
   // A bad account id must not turn into your own sign-in: it stays, and matches no account.
   return { cli, model, effort, account: typeof account === "string" && ACCOUNT_ID.test(account) ? account : "invalid" };
+}
+
+/**
+ * A role's agents from saved or sent values: the valid ones, each once, the primary first, at most
+ * MAX_MODELS. Test: test/team-engine.test.ts
+ */
+export function modelList(values: unknown, max = MAX_MODELS): ModelChoice[] {
+  const list: ModelChoice[] = [];
+  for (const value of Array.isArray(values) ? values : []) {
+    const choice = validChoice(value);
+    if (choice && !list.some((c) => choiceKey(c) === choiceKey(choice))) list.push(choice);
+  }
+  return list.slice(0, max);
 }
 
 /** The name a model is remembered by. Test: test/team-engine.test.ts */
@@ -85,13 +109,13 @@ export function choiceLabel(choice: ModelChoice): string {
 }
 
 /**
- * The model's context window in tokens, for the percent the app shows. These are assumptions, not
- * read from the CLIs: Claude 200k (1M with a `[1m]` model name), Codex 272k, OpenCode 128k,
- * agy 1M.
+ * The model's context window in tokens, for the percent the app shows. Claude says its window with
+ * each reply and that is used; until then, and for the others, it is assumed: Claude 5 models and
+ * `[1m]` names 1M (also through OpenCode), older Claude 200k, Codex 272k, OpenCode's own 128k.
  * Test: test/team-sessions.test.ts
  */
 export function contextWindow(choice: ModelChoice): number {
-  if (choice.cli === "claude") return /\[1m\]/.test(choice.model) ? 1_000_000 : 200_000;
-  if (choice.cli === "agy") return 1_000_000;
+  const claude = choice.cli === "claude" || (choice.cli === "opencode" && choice.model.startsWith("anthropic/"));
+  if (claude) return /\[1m\]|claude-(fable|opus|sonnet|haiku)-5/.test(choice.model) ? 1_000_000 : 200_000;
   return choice.cli === "codex" ? 272_000 : 128_000;
 }

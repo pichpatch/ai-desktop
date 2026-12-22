@@ -159,6 +159,20 @@ const AI_LABELS: Record<CliId, string> = { claude: "Claude", codex: "Codex", ope
 /** Set by the Team view, so the header can name each AI's API accounts. */
 let headerAccounts: AccountView[] = [];
 
+/**
+ * The two lines of an AI: what is left of its 5 hour and weekly windows, the lower one when there
+ * are several. agy's plan may have no 5 hour window, so that line shows only when it reports one.
+ */
+function usageLines(cli: CliStatus): HTMLElement[] {
+  return ["5h", "weekly"].flatMap((label) => {
+    const left = cli.usage.windows.filter((w) => w.label === label).map((w) => w.leftPercent);
+    if (!left.length && cli.id === "agy" && label === "5h") return [];
+    const line = element("span", "usage-line");
+    line.append(element("span", "", `${label} `), element("span", "", left.length ? `${Math.min(...left)}%` : "?"));
+    return [line];
+  });
+}
+
 /** The header: what is left of each AI, with the detail on hover and keyboard focus. A press reads it again. */
 function drawHeader(): void {
   const box = byId("usage");
@@ -167,7 +181,8 @@ function drawHeader(): void {
     ...statuses.map((cli) => {
       const left = cli.left === undefined ? "?" : `${cli.left}%`;
       const item = element("div", "usage-item");
-      const reread = button(`${AI_LABELS[cli.id]} ${left}`, () => void check());
+      const reread = button("", () => void check());
+      reread.append(element("span", "usage-name", AI_LABELS[cli.id]), ...usageLines(cli));
       reread.dataset.ai = cli.id;
       reread.setAttribute("aria-describedby", `usage-${cli.id}`);
       const panel = element("div", "usage-panel");
