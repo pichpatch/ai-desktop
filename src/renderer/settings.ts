@@ -11,7 +11,6 @@ let settingsView: SettingsView | undefined;
 
 const accountCli = byId<HTMLSelectElement>("account-cli");
 const accountProvider = byId<HTMLSelectElement>("account-provider");
-const defaultsRole = byId<HTMLSelectElement>("defaults-role");
 
 /** The accounts, by name and AI only. */
 function drawAccounts(view: SettingsView): void {
@@ -33,6 +32,17 @@ const roleSkill = byId<HTMLTextAreaElement>("role-skill");
 const roleDocs = byId<HTMLTextAreaElement>("role-docs");
 /** The role in the form, "" while the form makes a new one. */
 let editedRole = "";
+/** The form's words as last filled or saved, to know whether leaving would lose something. */
+let filled = "";
+type SettingsPage = "accounts" | "roles" | "role" | "skills";
+let settingsPage: SettingsPage = "accounts";
+
+const formWords = (): string => JSON.stringify([roleName.value, roleSkill.value, roleDocs.value]);
+
+/** Whether the role form may be left; asks when that would lose changes. */
+function mayLeaveRole(): boolean {
+  return settingsPage !== "role" || formWords() === filled || confirm("Leave without saving your changes?");
+}
 
 /** Puts a role in the form, or empties it for a new one. A built-in role keeps its name. */
 function fillRole(role?: SettingsView["roleTexts"][number]): void {
@@ -41,33 +51,60 @@ function fillRole(role?: SettingsView["roleTexts"][number]): void {
   roleName.readOnly = !!role?.builtIn;
   roleSkill.value = role?.skill ?? "";
   roleDocs.value = role?.docs ?? "";
+  filled = formWords();
+  byId("role-title").textContent = role ? editedRole : "New role";
   byId("role-save").textContent = role ? "Save role" : "Create role";
-  byId("role-cancel").hidden = !role;
+  byId("role-models").hidden = !role;
   byId("role-error").textContent = "";
 }
 
-/** Every role to edit; your own can also be removed. */
+/** Marks the page that is open in the left menu. */
+function markMenu(): void {
+  for (const item of document.querySelectorAll<HTMLButtonElement>("#settings-menu button")) {
+    const here = settingsPage === "role" ? item.dataset.role === editedRole && !!editedRole : item.dataset.page === settingsPage;
+    item.setAttribute("aria-current", String(here));
+  }
+}
+
+/** Shows one page of General; `role` is the one to edit, or none for a new role. */
+function showSettings(page: SettingsPage, role?: string): void {
+  if (!mayLeaveRole()) return;
+  settingsPage = page;
+  if (page === "role") fillRole(settingsView?.roleTexts.find((r) => r.name === role));
+  const sections = { accounts: "settings-accounts", roles: "settings-roles", role: "settings-role", skills: "settings-index" };
+  for (const [name, id] of Object.entries(sections)) byId(id).hidden = name !== page;
+  markMenu();
+  if (page === "role" && settingsView) drawDefaults(settingsView);
+  if (page === "skills") void openCatalog();
+}
+
+/** Every role in the menu and on the Roles page; your own can also be removed. */
 function drawRoleList(view: SettingsView): void {
+  byId("role-menu").replaceChildren(
+    ...view.roleTexts.map((role) => {
+      const open = button(role.name, () => showSettings("role", role.name));
+      open.dataset.role = role.name;
+      const row = element("li", "");
+      row.append(open);
+      return row;
+    }),
+  );
   const rows = view.roleTexts.map((role) => {
     const row = element("li", "");
-    const edit = button("Edit", () => {
-      fillRole(role);
-      roleSkill.focus();
-    });
+    const edit = button("Edit", () => showSettings("role", role.name));
     row.append(element("span", "", role.name), element("span", "small", role.builtIn ? "built in" : "yours"), edit);
     if (role.builtIn) return row;
-    const remove = button("Remove", () => {
-      if (!confirm(`Remove the role ${role.name}? Its skill and its sessions in every feature are removed. Its files in your projects stay.`)) return;
+    const remove = button("Delete", () => {
+      if (!confirm(`Delete the role ${role.name}? Its skill and its sessions in every feature are removed. Its files in your projects stay.`)) return;
       void request(async () => {
-        const why = await team.removeRole(role.name);
-        byId("role-error").textContent = why;
-        if (!why && editedRole === role.name) fillRole();
+        byId("roles-error").textContent = await team.removeRole(role.name);
       });
     });
     row.append(remove);
     return row;
   });
   byId("own-roles").replaceChildren(...rows);
+  markMenu();
 }
 
 /** The lines only one side has, "- " for the app's and "+ " for the skills folder's. */
@@ -120,14 +157,9 @@ function saveDefaults(role: string, models: ModelChoice[]): void {
   void request(() => team.setDefaultModels(role, models));
 }
 
-/** The chosen role's models for new features, first one used first. */
+/** The models a new feature gives the role on the page, first one used first. */
 function drawDefaults(view: SettingsView): void {
-  if ([...defaultsRole.options].map((option) => option.value).join() !== view.roles.join()) {
-    const chosen = defaultsRole.value;
-    defaultsRole.replaceChildren(...view.roles.map((role) => new Option(role, role)));
-    if (view.roles.includes(chosen)) defaultsRole.value = chosen;
-  }
-  const role = defaultsRole.value;
+  const role = editedRole;
   const models = view.models[role] ?? [];
   const moved = (from: number, to: number) => {
     const next = models.map(keep);
@@ -184,12 +216,19 @@ async function drawSettings(): Promise<void> {
 roleForm.addEventListener("submit", (event) => {
   event.preventDefault();
   void request(async () => {
-    const why = await team.saveRole(roleName.value.trim(), roleSkill.value, roleDocs.value, editedRole);
-    if (!why) fillRole();
-    byId("role-error").textContent = why;
+    const name = roleName.value.trim();
+    const why = await team.saveRole(name, roleSkill.value, roleDocs.value, editedRole);
+    if (why) return void (byId("role-error").textContent = why);
+    filled = formWords();
+    await drawSettings();
+    showSettings("role", name);
   });
 });
-byId("role-cancel").addEventListener("click", () => fillRole());
+byId("role-cancel").addEventListener("click", () => showSettings("roles"));
+byId("role-add").addEventListener("click", () => showSettings("role"));
+for (const item of document.querySelectorAll<HTMLButtonElement>("#settings-menu > button")) {
+  item.addEventListener("click", () => showSettings(item.dataset.page as SettingsPage));
+}
 byId("sync").addEventListener("click", () => void request(async () => drawSync(await team.syncChanges())));
 byId("sync-cancel").addEventListener("click", () => (byId("sync-panel").hidden = true));
 byId("sync-apply").addEventListener("click", () => {
@@ -198,8 +237,6 @@ byId("sync-apply").addEventListener("click", () => {
   void request(async () => {
     await team.sync(roles);
     byId("sync-panel").hidden = true;
-    // The form may hold the words that were just replaced.
-    if (roles.includes(editedRole)) fillRole();
   });
 });
 accountCli.addEventListener("change", () => (accountProvider.hidden = accountCli.value !== "opencode"));
@@ -215,11 +252,10 @@ byId("account-form").addEventListener("submit", (event) => {
     key.value = "";
   });
 });
-defaultsRole.addEventListener("change", () => settingsView && drawDefaults(settingsView));
 byId("defaults-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const added = typedModel("defaults");
-  const role = defaultsRole.value;
+  const role = editedRole;
   if (!added || !settingsView) return;
   if ((settingsView.models[role] ?? []).length >= MAX_AGENTS) return alert(`${role} already has a primary agent and ${MAX_AGENTS - 1} fallbacks. Remove one first.`);
   saveDefaults(role, [...(settingsView.models[role] ?? []).map(keep), added]);

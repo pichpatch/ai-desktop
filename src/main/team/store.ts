@@ -9,7 +9,7 @@ import { allRoles, customName, isRole, MAX_MODELS, modelList, ROLES } from "./ro
 import type { RoleText } from "./skills";
 
 // Names the app uses itself beside the project folders.
-const RESERVED = ["skills", "commands", "accounts", "roles"];
+const RESERVED = ["skills", "commands", "accounts", "roles", "plug-in"];
 const SKILL_MAX = 60_000;
 const SESSION = /^session-\d+$/;
 
@@ -185,6 +185,13 @@ export class Store {
     } catch {
       // What could not be moved stays under the old name.
     }
+  }
+
+  /** Ends a role's CLI sessions in every feature, so its next call starts from what it is given now. Side effect: writes configs. */
+  endSessions(role: string): void {
+    this.eachConfig((config) => {
+      for (const key of Object.keys(config.sessions ?? {})) if (key === role || key.startsWith(`${role} `)) delete config.sessions![key];
+    });
   }
 
   /**

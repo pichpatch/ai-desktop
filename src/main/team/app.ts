@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { Catalog, type Get } from "./catalog";
 import { documentsFolder } from "./docs";
 import { findCli, type Verdict } from "../clis";
 import { childEnv, findBinary, searchPath } from "../env";
@@ -58,8 +59,16 @@ export async function gitState(directory: string): Promise<string> {
     .join("\n\n");
 }
 
+/** One GET from GitHub. No redirect is followed and nothing of yours is sent. Side effect: network. */
+const download: Get = async (url) => {
+  const response = await fetch(url, { redirect: "error", headers: { "User-Agent": "ai-desktop" }, signal: AbortSignal.timeout(30_000) });
+  return { status: response.status, body: Buffer.from(await response.arrayBuffer()) };
+};
+
 export class TeamApp {
   private readonly store: Store;
+  /** The skills of the official repositories. */
+  readonly catalog: Catalog;
   private readonly availability = new Availability();
   private readonly lock = createLock();
   private readonly engines = new Map<string, Engine>();
@@ -90,8 +99,11 @@ export class TeamApp {
     live: () => void = () => {},
     /** Asks you for a folder; undefined when you cancel. Without it no role is asked for one. */
     private readonly chooseFolder?: (title: string, start: string) => Promise<string | undefined>,
+    /** Reads the official skill repositories. */
+    get: Get = download,
   ) {
     this.store = new Store(root);
+    this.catalog = new Catalog(join(root, "plug-in"), get);
     this.meter = new Meter(this.store, live, changed);
     this.accounts = new Accounts(this.store, vault);
     nameAccounts((id) => this.accounts.name(id));
@@ -231,7 +243,10 @@ export class TeamApp {
     if (busy) return busy;
     const why = this.store.saveRole(String(name), String(skill), String(docs ?? ""), old);
     if (why) return why;
-    if (renamed) for (const engine of this.engines.values()) engine.dropRole(old);
+    if (renamed) {
+      for (const engine of this.engines.values()) engine.dropRole(old);
+      this.catalog.moveRole(old, String(name));
+    }
     this.skillsError = this.buildRoles();
     this.changed();
     return "";
@@ -304,9 +319,36 @@ export class TeamApp {
     if (busy) return busy;
     for (const engine of this.engines.values()) engine.dropRole(role);
     this.store.removeRole(role);
+    this.catalog.moveRole(role);
     this.skillsError = this.buildRoles();
     this.changed();
     return "";
+  }
+
+  /**
+   * Changes a skill some roles have. A session already open would keep following what it was told,
+   * so theirs end and the next call starts new; refused while one of them has work.
+   */
+  private changeSkills(roles: string[], change: () => void): void {
+    const busy = roles.map((role) => this.busy(role)).find(Boolean);
+    if (busy) throw new Error(busy);
+    change();
+    for (const role of roles) {
+      for (const engine of this.engines.values()) engine.dropRole(role);
+      this.store.endSessions(role);
+    }
+    this.changed();
+  }
+
+  /** Gives an installed skill to a role, or takes it back. Side effects: writes plug-in/ and ends the role's sessions. Test: test/team-catalog.test.ts */
+  applySkill(id: unknown, role: unknown, ai: unknown, on: unknown): void {
+    if (on === true && !allRoles().includes(String(role))) throw new Error("Unknown role");
+    this.changeSkills([String(role)], () => this.catalog.apply(String(id), String(role), String(ai), on === true));
+  }
+
+  /** Removes a skill from the app and from every role. Side effects: removes files, ends those roles' sessions. Test: test/team-catalog.test.ts */
+  uninstallSkill(id: unknown): void {
+    this.changeSkills(this.catalog.rolesOf(String(id)), () => this.catalog.uninstall(String(id)));
   }
 
   /** Side effects: writes settings.yaml and the skill index. Test: test/team-app.test.ts */
@@ -329,10 +371,11 @@ export class TeamApp {
       project: found,
       skills: {
         dir: this.skillsDir,
-        roleFile: (role) => {
+        roleFile: (role, ai) => {
           this.skillsError = this.buildRoles();
           if (this.skillsError) throw new Error(this.skillsError);
-          return [this.store.readText(join(this.skillsDir, `${role}.md`)).trim(), this.documentsSection(project, role)].filter(Boolean).join("\n\n");
+          const file = this.store.readText(join(this.skillsDir, `${role}.md`)).trim();
+          return [file, this.catalog.section(role, ai), this.documentsSection(project, role)].filter(Boolean).join("\n\n");
         },
       },
       documentsNote: (role) => this.documentsSection(project, role),

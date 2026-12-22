@@ -64,7 +64,8 @@ export interface Deps {
   store: Store;
   sessionDir: string;
   project: { name: string; brief: string; directory: string };
-  skills: { dir: string; roleFile(role: string): string };
+  /** `ai` is the CLI the role is about to run on, for the skills you gave it on that one. */
+  skills: { dir: string; roleFile(role: string, ai?: string): string };
   /** What a role is told about the project's documents folders; a resumed session is told again. */
   documentsNote?(role: string): string;
   /** The roles' documents folders in this project. */
@@ -205,7 +206,7 @@ export class Engine {
       project: deps.project,
       sessionDir: deps.sessionDir,
       skillsDir: deps.skills.dir,
-      roleFile: (role) => deps.skills.roleFile(role),
+      roleFile: (role, ai) => deps.skills.roleFile(role, ai),
       choice: (role) => (isRole(role) ? this.current(role) : undefined),
       session: (role) => this.config().sessions[role],
       setSession: (role, record) => this.setSession(role, record),
@@ -866,7 +867,7 @@ export class Engine {
           }
           this.audit("report", role, old, record.id, "context");
           const request = "Continue from your context files above. Check the actual state before continuing. Reply ready only.";
-          const prompt = buildPrompt({ role, project: this.deps.project, sessionDir: this.deps.sessionDir, roleFile: this.deps.skills.roleFile(role), chat: [], from: "app", request });
+          const prompt = buildPrompt({ role, project: this.deps.project, sessionDir: this.deps.sessionDir, roleFile: this.deps.skills.roleFile(role, next.cli), chat: [], from: "app", request });
           const seed = await this.deps.run({ role, choice: next, cwd, extraDirs: [this.deps.skills.dir], prompt }, () => {}).result;
           if (!seed.sessionId || !seed.reply) throw new Error("Handover failed. Kept the current model.");
           this.audit("start", role, next, seed.sessionId);
@@ -1161,7 +1162,7 @@ export class Engine {
         role,
         project: deps.project,
         sessionDir: deps.sessionDir,
-        roleFile: resume ? undefined : deps.skills.roleFile(role),
+        roleFile: resume ? undefined : deps.skills.roleFile(role, choice.cli),
         // A resumed session already holds its own replies.
         chat: resume ? chat.slice(resume.seen).filter((e) => e.from !== role) : chat,
         from: job.from,

@@ -50,7 +50,7 @@ export async function consult(
     const intro = resume
       ? ""
       : [
-          role ? deps.skills.roleFile(role) : "",
+          role ? deps.skills.roleFile(role, choice.cli) : "",
           `## Project\n${deps.project.name}, in ${question.cwd}\n${deps.project.brief}`.trim(),
           "You work in your own checkout. Do not edit files, commit or push.",
         ].filter(Boolean).join("\n\n");

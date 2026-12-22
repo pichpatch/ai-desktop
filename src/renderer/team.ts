@@ -743,7 +743,7 @@ void drawTeam();
 // The roles cannot run without their skills: the warning opens Settings at the skills folder.
 byId("skills-error").addEventListener("click", () => {
   showView("settings");
-  byId("settings-skills").scrollIntoView({ block: "start" });
+  showSettings("roles");
 });
 byId("tab-general").addEventListener("click", () => showView("settings"));
 

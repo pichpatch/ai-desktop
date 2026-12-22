@@ -290,3 +290,46 @@ byId("choose").addEventListener("click", async () => {
 });
 void desktop.folder().then((path) => (folder.textContent = path));
 void check();
+
+/**
+ * Lets a side menu be dragged wider or narrower by its right edge, or with the arrow keys, and
+ * remembers the width. `name` is the CSS variable its column reads; menus that share it move together.
+ */
+function resizable(panel: HTMLElement, name: string): void {
+  const handle = element("div", "resizer");
+  handle.setAttribute("role", "separator");
+  handle.setAttribute("aria-orientation", "vertical");
+  handle.setAttribute("aria-label", "Menu width");
+  handle.tabIndex = 0;
+  const root = document.documentElement;
+  const set = (width: number) => {
+    const kept = Math.round(Math.min(480, Math.max(150, width)));
+    root.style.setProperty(name, `${kept}px`);
+    localStorage.setItem(name, String(kept));
+  };
+  const saved = Number(localStorage.getItem(name));
+  if (saved) set(saved);
+  handle.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    handle.setPointerCapture(event.pointerId);
+    handle.classList.add("dragging");
+    document.getElementById("view-team")?.classList.add("resizing");
+  });
+  handle.addEventListener("pointermove", (event) => {
+    if (handle.hasPointerCapture(event.pointerId)) set(event.clientX - panel.getBoundingClientRect().left);
+  });
+  handle.addEventListener("lostpointercapture", () => {
+    handle.classList.remove("dragging");
+    document.getElementById("view-team")?.classList.remove("resizing");
+  });
+  handle.addEventListener("keydown", (event) => {
+    const step = event.key === "ArrowLeft" ? -10 : event.key === "ArrowRight" ? 10 : 0;
+    if (!step) return;
+    event.preventDefault();
+    set(panel.getBoundingClientRect().width + step);
+  });
+  panel.append(handle);
+}
+
+resizable(document.getElementById("panel-projects")!, "--projects");
+for (const panel of document.querySelectorAll<HTMLElement>("#view-settings > aside, #view-commands > aside")) resizable(panel, "--menu");

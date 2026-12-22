@@ -48,8 +48,17 @@
             <button id="tab-clis" type="button" class="tab" aria-pressed="false">CLIs</button>
           </div>
     <div id="view-settings" class="view">
+      <aside>
+        <header><h1>General</h1></header>
+        <div id="settings-menu" role="navigation" aria-label="General settings">
+          <button type="button" data-page="accounts" aria-current="true">Accounts</button>
+          <button type="button" data-page="roles">Roles</button>
+          <ul id="role-menu"></ul>
+          <button type="button" data-page="skills">Skill index</button>
+        </div>
+      </aside>
       <main>
-        <section>
+        <section id="settings-accounts">
           <h1>Accounts</h1>
           <p class="small">A model on an account is paid per use. The key is encrypted by your Mac and never shown again.</p>
           <ul id="accounts"></ul>
@@ -71,19 +80,12 @@
           </form>
           <p id="account-error" class="warning" role="alert"></p>
         </section>
-        <section>
+        <section id="settings-roles" hidden>
           <h1>Roles</h1>
           <p class="small">The app keeps its own copy of each role: its skill, and how it keeps documents. Editing one changes only that role. Message a role with @name. After a change, press Refresh skill under that role's Agents.</p>
           <ul id="own-roles"></ul>
-          <form id="role-form">
-            <input id="role-name" placeholder="role name, for example data-analyst" aria-label="Role name" maxlength="30" pattern="[a-z][a-z\-]*" title="Small letters and dashes" required />
-            <label for="role-skill">Skill</label>
-            <textarea id="role-skill" rows="10" placeholder="What this role does, how it works and what it reports" maxlength="60000" required></textarea>
-            <label for="role-docs">Documents</label>
-            <textarea id="role-docs" rows="6" placeholder="Which documents this role keeps in its folder, and what each holds (optional)" maxlength="60000"></textarea>
-            <div class="line"><button id="role-save" type="submit">Create role</button><button id="role-cancel" type="button" hidden>Cancel</button></div>
-          </form>
-          <p id="role-error" class="warning" role="alert"></p>
+          <button id="role-add" type="button">Add role</button>
+          <p id="roles-error" class="warning" role="alert"></p>
           <div id="settings-skills">
             <h2>Skills folder</h2>
             <p class="small">One folder per role (dev, design, qa, cybersecurity), each with its skill. The app copies them once; Sync takes later changes.</p>
@@ -98,36 +100,98 @@
             <div class="line"><button id="sync-apply" type="button">Replace the ticked roles</button><button id="sync-cancel" type="button">Cancel</button></div>
           </div>
         </section>
-        <section>
-          <h1>Default models</h1>
-          <p class="small">What the roles of a new feature start with: the primary agent first, then up to three fallbacks. Features you already have keep theirs.</p>
-          <select id="defaults-role" aria-label="Role"></select>
-          <ol id="defaults"></ol>
-          <form id="defaults-form" class="line">
-            <select id="defaults-cli" aria-label="Default AI">
-              <option value="claude">claude</option>
-              <option value="codex">codex</option>
-              <option value="opencode-go">opencode-go</option>
-              <option value="opencode-claude">opencode claude</option>
-            </select>
-            <input id="defaults-name" list="defaults-names" placeholder="model" aria-label="Default model" required />
-            <datalist id="defaults-names"></datalist>
-            <select id="defaults-effort" aria-label="Default effort">
-              <option value="">default effort</option>
-              <option>low</option>
-              <option selected>medium</option>
-              <option>high</option>
-              <option>xhigh</option>
-              <option>max</option>
-            </select>
-            <select id="defaults-account" aria-label="Default account"></select>
-            <button type="submit">Add</button>
+        <section id="settings-role" hidden>
+          <h1 id="role-title">New role</h1>
+          <form id="role-form">
+            <input id="role-name" placeholder="role name, for example data-analyst" aria-label="Role name" maxlength="30" pattern="[a-z][a-z\-]*" title="Small letters and dashes" required />
+            <label for="role-skill">Skill</label>
+            <textarea id="role-skill" rows="10" placeholder="What this role does, how it works and what it reports" maxlength="60000" required></textarea>
+            <label for="role-docs">Documents</label>
+            <textarea id="role-docs" rows="6" placeholder="Which documents this role keeps in its folder, and what each holds (optional)" maxlength="60000"></textarea>
+            <div class="line"><button id="role-save" type="submit">Create role</button><button id="role-cancel" type="button">Back to roles</button></div>
           </form>
+          <p id="role-error" class="warning" role="alert"></p>
+          <div id="role-models">
+            <h2>Default models</h2>
+            <p class="small">What this role starts with in a new feature: the primary agent first, then up to three fallbacks. Features you already have keep theirs.</p>
+            <ol id="defaults"></ol>
+            <form id="defaults-form" class="line">
+              <select id="defaults-cli" aria-label="Default AI">
+                <option value="claude">claude</option>
+                <option value="codex">codex</option>
+                <option value="opencode-go">opencode-go</option>
+                <option value="opencode-claude">opencode claude</option>
+              </select>
+              <input id="defaults-name" list="defaults-names" placeholder="model" aria-label="Default model" required />
+              <datalist id="defaults-names"></datalist>
+              <select id="defaults-effort" aria-label="Default effort">
+                <option value="">default effort</option>
+                <option>low</option>
+                <option selected>medium</option>
+                <option>high</option>
+                <option>xhigh</option>
+                <option>max</option>
+              </select>
+              <select id="defaults-account" aria-label="Default account"></select>
+              <button type="submit">Add</button>
+            </form>
+          </div>
         </section>
-        <section>
+        <section id="settings-index" hidden>
           <h1>Skill index</h1>
-          <p class="small">Plugins that roles can see in their list of other skills.</p>
-          <ul id="plugins"></ul>
+          <p class="small">Skills from the official repositories of Anthropic and OpenAI. Install downloads one into ~/.ai-desktop/plug-in; no AI loads it on its own. Open a skill to read it and give it to a role.</p>
+          <details id="cli-plugins">
+            <summary>Already installed in your CLIs</summary>
+            <p class="small">Claude Code plugins on this Mac. A tick lets roles see that plugin's skills in their list of other skills; it installs nothing.</p>
+            <ul id="plugins"></ul>
+          </details>
+          <div class="line">
+            <input id="skill-search" type="search" placeholder="Search name or description" aria-label="Search skills" />
+            <select id="skill-made" aria-label="Made for">
+              <option value="">Made for: any</option>
+              <option value="Claude">Made for Claude</option>
+              <option value="Codex">Made for Codex</option>
+            </select>
+            <button id="skill-refresh" type="button">Refresh list</button>
+          </div>
+          <p id="skill-note" class="small" role="status"></p>
+          <p id="skill-error" class="warning" role="alert"></p>
+          <table id="skill-table">
+            <thead>
+              <tr>
+                <th><button type="button" data-sort="name">Name</button></th>
+                <th>Description</th>
+                <th><button type="button" data-sort="madeFor">Made for</button></th>
+                <th><button type="button" data-sort="source">Source</button></th>
+                <th><button type="button" data-sort="installed">Status</button></th>
+                <th><button type="button" data-sort="applied">Applied to</button></th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="skill-rows"></tbody>
+          </table>
+          <dialog id="skill-detail" aria-labelledby="skill-title">
+            <div class="line"><h2 id="skill-title"></h2><button id="skill-close" type="button">Close</button></div>
+            <p id="skill-files" class="small"></p>
+            <p id="skill-warning" class="warning"></p>
+            <pre id="skill-text"></pre>
+            <form id="skill-apply">
+              <fieldset><legend>Apply to these roles</legend><div id="skill-roles" class="line"></div></fieldset>
+              <div class="line">
+                <label for="skill-ai">when the role runs on</label>
+                <select id="skill-ai">
+                  <option value="any">any AI</option>
+                  <option>claude</option>
+                  <option>codex</option>
+                  <option>opencode</option>
+                  <option>agy</option>
+                </select>
+                <button type="submit">Apply</button>
+              </div>
+            </form>
+            <p id="skill-apply-error" class="warning" role="alert"></p>
+            <ul id="skill-applied" class="tags"></ul>
+          </dialog>
         </section>
       </main>
     </div>
@@ -214,5 +278,6 @@
     <script src="markdown.js"></script>
     <script src="team.js"></script>
     <script src="settings.js"></script>
+    <script src="catalog.js"></script>
   </body>
 </html>

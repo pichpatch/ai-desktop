@@ -28,7 +28,7 @@ export interface TurnContext {
   project: { name: string; brief: string; directory: string };
   sessionDir: string;
   skillsDir: string;
-  roleFile(role: string): string;
+  roleFile(role: string, ai?: string): string;
   choice(role: string): ModelChoice | undefined;
   session(role: string): SessionRecord | undefined;
   setSession(role: string, record: SessionRecord | undefined): void;
@@ -243,7 +243,7 @@ export class Turns {
   /** The longer prompt a fresh session gets: role file, project, conversation. Test: test/team-sessions.test.ts */
   private fresh(role: string, request: string): string {
     const { ctx } = this;
-    return buildPrompt({ role, project: ctx.project, sessionDir: ctx.sessionDir, roleFile: ctx.roleFile(role), chat: ctx.chat(), from: "app", request });
+    return buildPrompt({ role, project: ctx.project, sessionDir: ctx.sessionDir, roleFile: ctx.roleFile(role, ctx.choice(role)?.cli), chat: ctx.chat(), from: "app", request });
   }
 
   /** What a compacted session is told it still has open. Test: test/team-sessions.test.ts */
@@ -391,7 +391,7 @@ export class Turns {
     const seeded = await this.once({
       role,
       kind: "compact",
-      prompt: buildPrompt({ role, project: ctx.project, sessionDir: ctx.sessionDir, roleFile: ctx.roleFile(role), chat: [], from: "app", request }),
+      prompt: buildPrompt({ role, project: ctx.project, sessionDir: ctx.sessionDir, roleFile: ctx.roleFile(role, ctx.choice(role)?.cli), chat: [], from: "app", request }),
     });
     if (seeded.error || !seeded.sessionId) return { ok: false, error: seeded.error ?? "the new session did not start" };
     ctx.setSession(role, { key: record.key, id: seeded.sessionId, seen: record.seen, compacted: true, total: seeded.total });
