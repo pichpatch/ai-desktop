@@ -84,6 +84,13 @@
             <div class="line"><button id="role-save" type="submit">Create role</button><button id="role-cancel" type="button" hidden>Cancel</button></div>
           </form>
           <p id="role-error" class="warning" role="alert"></p>
+          <div id="settings-skills">
+            <h2>Skills folder</h2>
+            <p class="small">One folder per role (dev, design, qa, cybersecurity), each with its skill. The app copies them once; Sync takes later changes.</p>
+            <p id="settings-folder" class="label"></p>
+            <p id="settings-skills-error" class="warning" role="alert"></p>
+            <button id="settings-change" type="button">Change…</button>
+          </div>
           <button id="sync" type="button" title="Compares the built-in roles with the skills folder; nothing changes until you confirm">Sync from the skills folder…</button>
           <div id="sync-panel" hidden>
             <p id="sync-note" class="small"></p>
@@ -116,13 +123,6 @@
             <select id="defaults-account" aria-label="Default account"></select>
             <button type="submit">Add</button>
           </form>
-        </section>
-        <section id="settings-skills">
-          <h1>Skills folder</h1>
-          <p class="small">One folder per role (dev, design, qa, cybersecurity), each with its skill. The app copies them once; Sync takes later changes.</p>
-          <p id="settings-folder" class="label"></p>
-          <p id="settings-skills-error" class="warning" role="alert"></p>
-          <button id="settings-change" type="button">Change…</button>
         </section>
         <section>
           <h1>Skill index</h1>
