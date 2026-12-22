@@ -77,7 +77,11 @@ function untracked(dir: string, names: string[]): Set<string> {
   const list = (from: string, output: string) => output.split("\0").filter(Boolean).map((path) => identity(resolve(from, path)));
   try {
     const top = git("rev-parse", "--show-toplevel").replace(/\n$/, "");
+    // A repository that starts at or below `.AI` (a submodule there, in any case of letters) holds
+    // nothing but such files, under paths that no longer name `.AI`: all of it is listed.
+    const within = /(^|\/)\.ai(\/|$)/i.test(top);
     const tracked = new Set([
+      ...(within ? list(top, git("-C", top, "ls-files", "-z", "--full-name")) : []),
       // This folder's own, which covers a submodule at `.AI`; then every `.AI` in any case of letters.
       ...list(dir, git("ls-files", "-z", "--", ".")),
       ...list(top, git("ls-files", "-z", "--full-name", "--", ":(top,icase,glob)**/.ai/**")),
@@ -85,6 +89,21 @@ function untracked(dir: string, names: string[]): Set<string> {
     return new Set(names.filter((name) => !tracked.has(identity(join(dir, name)))));
   } catch {
     return new Set();
+  }
+}
+
+/**
+ * The names of the files in a role's folder that are its own: no link, and in a repository not
+ * tracked. When git cannot say, none. Side effect: runs git. Test: test/team-roles.test.ts
+ */
+export function ownFiles(project: string, role: string): string[] {
+  if (linkedFolder(project, role)) return [];
+  const dir = contextDir(project, role);
+  try {
+    const names = readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name);
+    return names.length ? [...untracked(dir, names)] : [];
+  } catch {
+    return [];
   }
 }
 

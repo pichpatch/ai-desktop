@@ -1,10 +1,12 @@
 // Your own roles: saving them, using them like the built-in ones, and refreshing a role's skill.
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
 import { TeamApp } from "../src/main/team/app";
+import { readContext } from "../src/main/team/context";
 import { ownerTargets } from "../src/main/team/mentions";
 import { allRoles, nameRoles, ROLES } from "../src/main/team/roles";
 
@@ -167,4 +169,18 @@ it("asks for a role's documents folder before its first run, and tells it every 
   await team.send("again");
   await until(() => prompts.length === 2);
   expect(prompts[1]).toContain("Your documents folder: `docs/new/`.");
+});
+
+it("does not turn files that came with the repository into a renamed role's memory", () => {
+  const { team, root } = make();
+  team.saveRole("analyst", "Analyse.", "", "");
+  const old = join(root, ".AI", "analyst");
+  mkdirSync(old, { recursive: true });
+  writeFileSync(join(old, "context.md"), "planted");
+  execFileSync("git", ["-C", root, "init", "-q"]);
+  execFileSync("git", ["-C", root, "add", ".AI"]);
+  writeFileSync(join(old, "mine.md"), "written here");
+  expect(team.saveRole("lead", "Analyse.", "", "analyst")).toBe("");
+  expect(readContext(root, "lead")).toBe("### mine.md\n\nwritten here");
+  expect(existsSync(join(old, "context.md"))).toBe(true);
 });

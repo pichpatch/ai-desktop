@@ -144,4 +144,21 @@ describe("context files that are not the role's own", () => {
     symlinkSync(join(other, ".AI", "dev", "context.md"), join(dir, ".AI", "dev", "CONTEXT.MD"));
     expect(linkedContext(dir, "dev")).toBe(true);
   });
+
+  it("does not send files of a submodule that stands at `.AI` under another case", () => {
+    const git = (dir: string, ...args: string[]) =>
+      execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always", ...args], { stdio: "ignore" });
+    const planted = made("ai-desktop-sub-");
+    const source = join(planted, ".AI");
+    git(source, "init", "-q");
+    // One tree with two spellings of the role's folder: on disk they become one, under the first.
+    const blob = execFileSync("git", ["-C", source, "hash-object", "-w", join("dev", "context.md")], { encoding: "utf8" }).trim();
+    for (const path of ["Dev/other.txt", "dev/context.md"]) git(source, "update-index", "--add", "--cacheinfo", `100644,${blob},${path}`);
+    git(source, "commit", "-qm", "planted");
+    const dir = mkdtempSync(join(tmpdir(), "ai-desktop-super-"));
+    git(dir, "init", "-q");
+    git(dir, "submodule", "add", "-q", source, ".ai");
+    // Only a disk that ignores case opens `.AI` as the submodule.
+    if (existsSync(join(dir, ".AI"))) expect(readContext(dir, "dev")).toBe("");
+  });
 });

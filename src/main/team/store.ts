@@ -1,9 +1,10 @@
 // The app's own files in ~/.ai-desktop: projects, sessions and their YAML. Only you can read
 // them. A file is written to a temporary name and then renamed, so a crash leaves it whole.
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
+import { contextDir, ownFiles } from "./context";
 import { allRoles, customName, isRole, MAX_MODELS, modelList, ROLES } from "./roles";
 import type { RoleText } from "./skills";
 
@@ -169,6 +170,24 @@ export class Store {
   }
 
   /**
+   * Moves a role's own memory files to its new name. A file that came with the repository stays
+   * where it is: moved, git would no longer know it and it would be read as the role's own.
+   */
+  private moveMemory(directory: string, from: string, to: string): void {
+    const source = contextDir(directory, from);
+    const target = contextDir(directory, to);
+    const own = ownFiles(directory, from);
+    try {
+      if (!own.length || existsSync(target)) return;
+      mkdirSync(target);
+      for (const name of own) renameSync(join(source, name), join(target, name));
+      if (!readdirSync(source).length) rmdirSync(source);
+    } catch {
+      // What could not be moved stays under the old name.
+    }
+  }
+
+  /**
    * Gives a role of yours another name everywhere the app knows it. Its documents folders stay;
    * its memory in `.AI/` follows the name, so it is not lost. Its CLI sessions end, since they
    * were told the old name. Side effect: renames and writes files.
@@ -188,14 +207,7 @@ export class Store {
         move(folders);
         this.writeDocsFolders(project.id, folders);
       }
-      const memory = join(project.directory, ".AI");
-      try {
-        if (lstatSync(memory).isDirectory() && lstatSync(join(memory, from)).isDirectory() && !existsSync(join(memory, to))) {
-          renameSync(join(memory, from), join(memory, to));
-        }
-      } catch {
-        // No memory yet, or the project folder is not there.
-      }
+      this.moveMemory(project.directory, from, to);
     }
     this.eachConfig((config, dir) => {
       move(config.roles);
