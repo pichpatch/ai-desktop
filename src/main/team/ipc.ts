@@ -33,7 +33,19 @@ export function registerTeam(
     const picked = await dialog.showOpenDialog(window()!, { title, message: title, defaultPath: start, properties: ["openDirectory", "createDirectory"] });
     return picked.canceled ? undefined : picked.filePaths[0];
   };
-  const team: TeamApp = new TeamApp(home, changed, notify, homedir(), safeStorage, ran, live, choose);
+  /** The question before a role's folder is made. */
+  const askCreate = async (message: string, folder: string) => {
+    const { response } = await dialog.showMessageBox(window()!, {
+      type: "question",
+      message,
+      detail: `Create ${folder}/ in the project, or choose another folder. You can change it later with Browse.`,
+      buttons: [`Create ${folder}/`, "Choose another…", "Cancel"],
+      defaultId: 0,
+      cancelId: 2,
+    });
+    return (["create", "choose", "cancel"] as const)[response];
+  };
+  const team: TeamApp = new TeamApp(home, changed, notify, homedir(), safeStorage, ran, live, choose, undefined, askCreate);
   // After sleep the idle deadlines are worked out again from their timestamps.
   powerMonitor.on("resume", () => team.powerResumed());
   const handle = (channel: string, run: (...args: any[]) => unknown) => {
@@ -74,11 +86,12 @@ export function registerTeam(
   handle("team-sync", (roles) => team.sync(roles));
   handle("team-browse-docs", (role) => team.browseDocs(role));
   handle("team-remove-role", (name) => team.removeRole(name));
-  handle("team-plugin", (key, shown) => team.setPluginShown(key, shown));
-  handle("team-catalog", (refresh) => team.catalog.list(refresh === true));
+  handle("team-catalog", (refresh) => team.listSkills(refresh === true));
   handle("team-skill-preview", (id) => team.catalog.preview(String(id)));
   handle("team-skill-install", (id, commit) => team.catalog.install(String(id), typeof commit === "string" ? commit : undefined));
   handle("team-skill-uninstall", (id) => team.uninstallSkill(id));
+  handle("team-skill-edit", (id, text) => team.editSkill(id, text));
+  handle("team-skill-replace", (id, list) => team.replaceInSkill(id, list));
   handle("team-skill-apply", (id, role, ai, on) => team.applySkill(id, role, ai, on));
   handle("team-agy-models", () => team.agyModels());
   void team.checkAccounts().catch(() => {});

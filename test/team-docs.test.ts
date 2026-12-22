@@ -1,9 +1,9 @@
 // The project's documents: each role's folder, and what is reported after a turn.
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { docProblems, documentsFolder } from "../src/main/team/docs";
+import { createFolder, defaultFolder, docProblems, documentsFolder } from "../src/main/team/docs";
 
 const root = mkdtempSync(join(tmpdir(), "ai-desktop-docs-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -54,6 +54,20 @@ describe("documents", () => {
     const folders = { dev: "docs/tech", cybersecurity: "docs/security" };
     expect(docProblems(dir, "cybersecurity", ["docs/tech/apis/a.md"], folders)).toEqual([]);
     expect(docProblems(dir, "cybersecurity", ["docs/tech/login.md"], folders)).toHaveLength(1);
+  });
+
+  it("offers the default the role's documents name, and makes it inside the project only", () => {
+    expect(defaultFolder("design", "use it; otherwise use `docs/business/`. More.")).toBe("docs/business");
+    expect(defaultFolder("analyst", "")).toBe("docs/analyst");
+    expect(defaultFolder("qa", "otherwise use `docs/../..`")).toBe("docs/qa");
+    const dir = project({ "a.txt": "x" });
+    expect(createFolder(dir, "docs/design")).toEqual({ folder: "docs/design" });
+    expect(createFolder(dir, "docs/design")).toEqual({ folder: "docs/design" });
+    const out = mkdtempSync(join(root, "out-"));
+    symlinkSync(out, join(dir, "away"));
+    expect(createFolder(dir, "away/qa")).toHaveProperty("why");
+    expect(existsSync(join(out, "qa"))).toBe(false);
+    expect(createFolder(join(dir, "gone"), "docs/qa")).toHaveProperty("why");
   });
 
   it("takes only a folder inside the project that is not for working files", () => {

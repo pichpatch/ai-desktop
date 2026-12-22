@@ -44,7 +44,7 @@ require("../dist/main/status.js").allStatuses = async () =>
   }));
 // The official repositories are stood in for: nothing is asked of GitHub.
 const { createHash } = require("node:crypto");
-const SKILL = "---\nname: pdf\ndescription: Reads PDF files\n---\n\n# PDF\n";
+const SKILL = "---\nname: pdf\ndescription: Reads PDF files\n---\n\n# PDF\nSee ${CLAUDE_SKILL_DIR}/jobs.\n";
 // Enough others to need more than one page of rows.
 const OTHERS = Array.from({ length: 40 }, (_, n) => `skills/x${String(n).padStart(2, "0")}/SKILL.md`);
 require("../dist/main/team/catalog.js").Catalog.prototype.fetch = async (url) => {
@@ -75,6 +75,7 @@ require("../dist/main/team/app.js").TeamApp.prototype.run = function (spec, onUp
 };
 // Every folder dialog, the project's and each role's documents folder, answers at once.
 mkdirSync(join(project, "docs"), { recursive: true });
+dialog.showMessageBox = async () => ({ response: 0 });
 dialog.showOpenDialog = async (_window, options) => ({ canceled: false, filePaths: [/documents folder/i.test(options.title ?? "") ? join(project, "docs") : project] });
 require("../dist/main/main.js");
 
@@ -274,24 +275,55 @@ async function main() {
   await until(`${rowsText}.includes('Reads PDF files') && ${rowsText}.includes('Not installed')`, "the skills are listed");
   const rows25 = "document.querySelectorAll('#skill-rows tr').length";
   await until(`${rows25} === 25`, "only 25 rows are drawn at first");
-  await page("{ const m = document.querySelector('#view-settings main'); m.scrollTop = m.scrollHeight; } true");
+  const searchTop = "document.getElementById('skill-search').getBoundingClientRect().top";
+  const before25 = await page(searchTop);
+  await page("{ const m = document.getElementById('skill-list'); m.scrollTop = m.scrollHeight; } true");
   await until(`${rows25} === 41`, "scrolling to the end draws the rest");
+  await until(`${searchTop} === ${before25} && document.querySelector('#view-settings main').scrollTop === 0`, "the search stays where it was while the list scrolls");
+  await sleep(500);
+  await shot("team-skills-scrolled.png");
   const made = (value) => page(`{ const e = document.getElementById('skill-made'); e.value = '${value}'; e.dispatchEvent(new Event('change')); } true`);
   await made("Codex");
   await until(`${rows25} === 0`, "the Made for filter narrows the list");
   await made("");
   await page("{ const e = document.getElementById('skill-search'); e.value = 'pdf'; e.dispatchEvent(new Event('input')); } true");
   await page("[...document.querySelectorAll('#skill-rows tr')].find(r => r.cells[0].innerText === 'pdf').querySelector('td:last-child button').click(); true");
-  await until("document.getElementById('skill-detail').open && !document.getElementById('skill-apply').hidden && document.getElementById('skill-text').textContent.includes('# PDF')", "after Install the roles are offered with the text");
+  await until("document.getElementById('skill-detail').open && !document.getElementById('skill-apply').hidden && document.getElementById('skill-edit').value.includes('# PDF')", "after Install the roles are offered with the text");
+  await until("document.getElementById('skill-parameters').innerText.includes('{BASE}: ')", "the parameters are listed with their values");
+  await page("{ const e = document.getElementById('skill-edit'); e.value = e.value + 'See {BASE}/notes'; } true");
+  await click("skill-save");
+  await until("document.getElementById('skill-edited').textContent === 'Your own version' && document.getElementById('skill-edit').value.includes('notes')", "the text can be edited and saved");
   await page("window.confirm = () => true; for (const b of document.querySelectorAll('#skill-roles input')) b.checked = b.value === 'qa' || b.value === 'dev'; document.getElementById('skill-ai').value = 'claude'; document.getElementById('skill-apply').requestSubmit(); true");
   await until(`${rowsText}.includes('qa · claude') && ${rowsText}.includes('dev · claude')`, "each ticked role shows as a tag");
   await page("document.querySelector('#skill-table th button[data-sort=installed]').click(); true");
   await until("document.querySelector('#skill-table th[aria-sort=ascending]').textContent.trim() === 'Status'", "the table sorts by status");
   await sleep(500);
+  // A label beside a control sits on its middle line, not at its top.
+  const middle = (selector) => `(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('${selector}')); const b = r.getBoundingClientRect(); return b.top + b.height / 2; })()`;
+  await until(`Math.abs(${middle("label[for=skill-ai]")} - (() => { const b = document.getElementById('skill-ai').getBoundingClientRect(); return b.top + b.height / 2; })()) <= 2`, "the AI label is centred on its picker");
+  await sleep(500);
+  await until("document.getElementById('skill-suggestions').innerText.includes('CLAUDE_SKILL_DIR')", "a placeholder of the skill is suggested");
+  await page("document.querySelector('#skill-suggestions button').click(); true");
+  // Apply saves the list, with no role ticked too.
+  await page("window.confirm = () => true; for (const b of document.querySelectorAll('#skill-roles input')) b.checked = false; document.getElementById('skill-apply').requestSubmit(); true");
+  await until("document.getElementById('skill-saved').textContent === 'Saved.'", "Apply saves the changes");
+  await until("document.querySelectorAll('#skill-pair-rows li').length === 1 && document.querySelector('#skill-pair-rows .pair-value').value === '{BASE}/anthropic/skills/pdf' && document.getElementById('skill-apply-error').textContent === ''", "a replacement is added and saved");
+  const centres = "[...document.querySelectorAll('#skill-pair-rows li > *')].map(e => { const b = e.getBoundingClientRect(); return b.top + b.height / 2; })";
+  await until(`Math.max(...${centres}) - Math.min(...${centres}) <= 1`, "a replacement's fields and button are level");
+  await page("document.getElementById('skill-pair-rows').scrollIntoView({ block: 'center' }); true");
+  await sleep(500);
+  await shot("team-skill-replace.png");
   await shot("team-skills.png");
   await click("skill-close");
   await shot("team-skills-table.png");
+  const status = (value) => page(`{ const e = document.getElementById('skill-status'); e.value = '${value}'; e.dispatchEvent(new Event('change')); } true`);
+  await status("not");
+  await until(`!${rowsText}.includes('Uninstall')`, "the status filter hides installed skills");
+  await status("installed");
+  await until(`${rows25} === 1 && ${rowsText}.includes('Uninstall')`, "the status filter shows only installed skills");
   await pressSkill("Uninstall");
+  await until(`${rows25} === 0`, "an uninstalled skill leaves the Installed list");
+  await status("");
   await until(`${rowsText}.includes('Not installed')`, "a skill is uninstalled");
   await until("document.getElementById('role-skill').value.includes('New rule') && document.getElementById('role-name').readOnly", "a built-in role is edited in place");
   await shot("team-settings.png");

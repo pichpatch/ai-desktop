@@ -1,5 +1,5 @@
 // The Settings screen: API-key accounts, your own roles, the models new features start with, the skills folder and
-// the skill index. A plain script after team.js, whose helpers it uses. Everything from the main
+// the skills folder. A plain script after team.js, whose helpers it uses. Everything from the main
 // process is shown as text, and a typed key is sent once and never comes back.
 
 // Every function here is checked by `pnpm smoke:team` or by hand.
@@ -183,23 +183,6 @@ function drawDefaults(view: SettingsView): void {
   );
 }
 
-/** A checkbox for each plugin that has skills. */
-function drawPlugins(view: SettingsView): void {
-  const rows = view.plugins.map((plugin) => {
-    const label = document.createElement("label");
-    const box = document.createElement("input");
-    box.type = "checkbox";
-    box.checked = plugin.shown;
-    box.addEventListener("change", () => void request(() => team.setPluginShown(plugin.key, box.checked)));
-    label.append(box, element("span", "", plugin.name));
-    label.title = plugin.key;
-    const row = element("li", "");
-    row.append(label);
-    return row;
-  });
-  byId("plugins").replaceChildren(...(rows.length ? rows : [element("li", "small", "No enabled plugin has skills.")]));
-}
-
 /** Reads the settings again and draws them; what you are typing in the forms is kept. */
 async function drawSettings(): Promise<void> {
   await request(async () => {
@@ -207,7 +190,6 @@ async function drawSettings(): Promise<void> {
     drawAccounts(settingsView);
     drawRoleList(settingsView);
     drawDefaults(settingsView);
-    drawPlugins(settingsView);
     byId("settings-folder").textContent = settingsView.skillsFolder;
     drawAccountChoices("defaults", settingsView.accounts);
   });

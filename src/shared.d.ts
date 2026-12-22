@@ -83,6 +83,8 @@ interface CatalogSkill {
   madeFor: string;
   installed: boolean;
   applied: { role: string; ai: string }[];
+  /** The plugin it belongs to, which Install downloads beside it. */
+  plugin?: { files: number; scripts: number; downloaded: boolean };
 }
 
 interface CatalogView {
@@ -91,11 +93,25 @@ interface CatalogView {
   why: string;
 }
 
+/** One entry of a skill's replace list. */
+interface Replacement {
+  key: string;
+  value: string;
+}
+
 /** A skill's text and files, shown before you use it. */
 interface SkillPreview {
   text: string;
   files: string[];
   scripts: string[];
+  /** Whether the text is your own version. */
+  edited: boolean;
+  /** What the text may name, with what the app writes in its place; none until installed. */
+  parameters: { name: string; value: string }[];
+  /** Your replace list for it. */
+  replacements: Replacement[];
+  /** Keys found in the skill's files that the list may replace. */
+  suggestions: Replacement[];
   /** What the text was read at. */
   commit: string;
 }
@@ -109,8 +125,6 @@ interface SettingsView {
   /** The models a new feature's roles get. */
   models: Record<string, ModelChoice[]>;
   skillsFolder: string;
-  /** Your enabled plugins that have skills; `shown` is whether the skill index lists it. */
-  plugins: { key: string; name: string; shown: boolean }[];
 }
 
 interface ModelView extends ModelChoice {
@@ -310,7 +324,6 @@ interface TeamApi {
   addAccount(name: string, cli: AgentCli, key: string, provider: string): Promise<string>;
   removeAccount(id: string): Promise<void>;
   setDefaultModels(role: string, models: ModelChoice[]): Promise<void>;
-  setPluginShown(key: string, shown: boolean): Promise<void>;
   /** A new role (`editing` is ""), or the role `editing` changed; returns why it was not saved, else "". */
   saveRole(name: string, skill: string, docs: string, editing: string): Promise<string>;
   /** The built-in roles that differ from the skills folder's. */
@@ -328,6 +341,10 @@ interface TeamApi {
   /** `commit` is that of the text you were shown, so nothing newer is installed unread. */
   installSkill(id: string, commit?: string): Promise<void>;
   uninstallSkill(id: string): Promise<void>;
+  /** Saves your version of an installed skill's text; "" goes back to the original. */
+  editSkill(id: string, text: string): Promise<void>;
+  /** Saves an installed skill's replace list, applied in order before `{BASE}`. */
+  replaceInSkill(id: string, list: Replacement[]): Promise<void>;
   /** Gives an installed skill to a role on one AI or "any", or takes it back. */
   applySkill(id: string, role: string, ai: string, on: boolean): Promise<void>;
   /** The models `agy models` lists for your plan; none when it cannot be asked. */
