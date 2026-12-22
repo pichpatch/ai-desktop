@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { documentsFolder } from "./docs";
 import { findCli, type Verdict } from "../clis";
 import { childEnv, findBinary, searchPath } from "../env";
 import type { Vault } from "../opencode-usage";
@@ -15,10 +16,10 @@ import { TeamBridge } from "./bridge";
 import { Availability, createLock, type Deps, Engine } from "./engine";
 import { hub, programRunner } from "./github";
 import { Meter } from "./meter";
-import { allRoles, defaultModels, LEAD, nameAccounts, nameRoles } from "./roles";
+import { allRoles, defaultModels, LEAD, nameAccounts, nameRoles, ROLES } from "./roles";
 import { type Handle, runCli, stopAllRuns } from "./runner";
 import { buildSkillIndex, listPlugins } from "./skill-index";
-import { buildSkills } from "./skills";
+import { buildSkills, readRole } from "./skills";
 import { Store } from "./store";
 
 const GIT_MAX = 20_000;
@@ -87,6 +88,8 @@ export class TeamApp {
     private readonly ran: () => void = () => {},
     /** A reply in progress grew. */
     live: () => void = () => {},
+    /** Asks you for a folder; undefined when you cancel. Without it no role is asked for one. */
+    private readonly chooseFolder?: (title: string, start: string) => Promise<string | undefined>,
   ) {
     this.store = new Store(root);
     this.meter = new Meter(this.store, live, changed);
@@ -106,7 +109,15 @@ export class TeamApp {
   /** Writes the role files again; returns why it cannot, or "". Side effect: writes skills/. Checked by: pnpm smoke:team. */
   private buildRoles(): string {
     try {
-      buildSkills(this.store.skillsFolder(), this.skillsDir, this.store.roleSkills());
+      const source = this.store.skillsFolder();
+      // A built-in role is copied once; after that only Sync takes the skills folder's words.
+      for (const role of ROLES) {
+        if (this.store.role(role)) continue;
+        const text = readRole(source, role);
+        if (!text) throw new Error(`Press "Skills folder…" and choose one with a folder per role; no ${join(source, role, "SKILL.md")}`);
+        this.store.writeRole(role, text);
+      }
+      buildSkills(source, this.skillsDir, this.store.roleTexts());
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
@@ -174,7 +185,7 @@ export class TeamApp {
     return {
       accounts: this.accounts.list(),
       roles: allRoles(),
-      customRoles: this.store.roleSkills(),
+      roleTexts: this.store.roleTexts().map((role) => ({ ...role, builtIn: (ROLES as readonly string[]).includes(role.name) })),
       models: Object.fromEntries(allRoles().map((role) => [role, saved[role] ?? defaultModels(role)])),
       skillsFolder: this.store.skillsFolder(),
       plugins: listPlugins(this.userHome).map((p) => ({ ...p, shown: !hidden.includes(p.key) })),
@@ -200,23 +211,97 @@ export class TeamApp {
     this.changed();
   }
 
-  /** Saves a role of yours; returns why not, else "". Side effects: writes roles/ and the role files. Test: test/team-roles.test.ts */
-  saveRole(name: unknown, skill: unknown, editing: unknown): string {
-    const why = this.store.saveRole(String(name), String(skill), editing === true);
+  /** Why a role cannot be renamed or removed now, or "". */
+  private busy(role: string): string {
+    if ([...this.engines.values()].some((engine) => engine.holds(role))) return `${role} still has work. Stop it first.`;
+    if ([...this.runners.values()].some((runner) => !["done", "stopped", undefined].includes(runner.view()?.status))) {
+      return "A command is not finished. Stop or close it first.";
+    }
+    return "";
+  }
+
+  /**
+   * Saves a new role (`editing` is "") or changes one, by its own skill and documents text; returns
+   * why not, else "". Side effects: writes roles/ and the role files. Test: test/team-roles.test.ts
+   */
+  saveRole(name: unknown, skill: unknown, docs: unknown, editing: unknown): string {
+    const old = String(editing ?? "");
+    const renamed = !!old && old !== String(name);
+    const busy = renamed ? this.busy(old) : "";
+    if (busy) return busy;
+    const why = this.store.saveRole(String(name), String(skill), String(docs ?? ""), old);
     if (why) return why;
+    if (renamed) for (const engine of this.engines.values()) engine.dropRole(old);
     this.skillsError = this.buildRoles();
     this.changed();
     return "";
+  }
+
+  /** What Sync would replace: the built-in roles whose text differs from the skills folder's. Test: test/team-roles.test.ts */
+  syncChanges(): SyncChange[] {
+    const source = this.store.skillsFolder();
+    return ROLES.flatMap((role) => {
+      const next = readRole(source, role);
+      const now = this.store.role(role);
+      if (!next) return [];
+      const changed = (["skill", "docs"] as const).filter((part) => next[part].trim() !== (now?.[part] ?? "").trim());
+      return changed.length ? [{ role, parts: changed.map((part) => ({ part, before: now?.[part] ?? "", after: next[part] })) }] : [];
+    });
+  }
+
+  /** Replaces the chosen built-in roles with the skills folder's. Side effect: writes roles/ and the role files. Test: test/team-roles.test.ts */
+  sync(roles: unknown): void {
+    const source = this.store.skillsFolder();
+    for (const role of ROLES) {
+      if (!Array.isArray(roles) || !roles.includes(role)) continue;
+      const next = readRole(source, role);
+      if (next) this.store.writeRole(role, next);
+    }
+    this.skillsError = this.buildRoles();
+    this.changed();
+  }
+
+  /** Saves a role's documents folder; returns why not, else "". Side effect: writes project.yaml. Test: test/team-roles.test.ts */
+  setDocsFolder(project: string, role: string, chosen: string): string {
+    const found = this.store.projects().find((p) => p.id === project);
+    if (!found || !allRoles().includes(role)) return "Unknown project or role.";
+    const result = documentsFolder(found.directory, chosen);
+    if ("why" in result) return result.why;
+    this.store.setDocsFolder(project, role, result.folder);
+    this.changed();
+    return "";
+  }
+
+  /** The Browse button: asks for the folder of a role in the open project; returns why not, else "". Checked by: pnpm smoke:team. */
+  async browseDocs(role: unknown): Promise<string> {
+    if (!this.opened || !this.chooseFolder) return "No session is open";
+    const { project } = this.opened;
+    const directory = this.store.projects().find((p) => p.id === project)!.directory;
+    const now = this.store.docsFolders(project)[String(role)];
+    const chosen = await this.chooseFolder(`Documents folder of ${role}`, now ? join(directory, now) : directory);
+    return chosen ? this.setDocsFolder(project, String(role), chosen) : "";
+  }
+
+  /** What a role is told about this project's document folders. */
+  private documentsSection(project: string, role: string): string {
+    const folders = this.store.docsFolders(project);
+    const others = Object.entries(folders).filter(([name]) => name !== role && allRoles().includes(name));
+    if (!folders[role] && !others.length) return "";
+    return [
+      "## Documents in this project",
+      folders[role] ? `Your documents folder: \`${folders[role]}/\`.` : "",
+      others.length ? `Other roles' documents: ${others.map(([name, folder]) => `${name} \`${folder}/\``).join(", ")}.` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
   }
 
   /** Removes a role of yours when nothing uses it; returns why not, else "". Side effect: removes files. Test: test/team-roles.test.ts */
   removeRole(name: unknown): string {
     const role = String(name);
     if (!this.store.customRoles().includes(role)) return `There is no role of yours named ${role}.`;
-    if ([...this.engines.values()].some((engine) => engine.holds(role))) return `${role} still has work. Stop it first.`;
-    if ([...this.runners.values()].some((runner) => !["done", "stopped", undefined].includes(runner.view()?.status))) {
-      return "A command is not finished. Stop or close it first.";
-    }
+    const busy = this.busy(role);
+    if (busy) return busy;
     for (const engine of this.engines.values()) engine.dropRole(role);
     this.store.removeRole(role);
     this.skillsError = this.buildRoles();
@@ -247,9 +332,17 @@ export class TeamApp {
         roleFile: (role) => {
           this.skillsError = this.buildRoles();
           if (this.skillsError) throw new Error(this.skillsError);
-          return this.store.readText(join(this.skillsDir, `${role}.md`));
+          return [this.store.readText(join(this.skillsDir, `${role}.md`)).trim(), this.documentsSection(project, role)].filter(Boolean).join("\n\n");
         },
       },
+      documentsNote: (role) => this.documentsSection(project, role),
+      documentFolders: () => this.store.docsFolders(project),
+      needDocuments: this.chooseFolder && (async (role) => {
+        if (this.store.docsFolders(project)[role]) return "";
+        const chosen = await this.chooseFolder!(`Choose the documents folder of ${role} in ${found.name}`, found.directory);
+        if (!chosen) return `it has no documents folder. Press Retry to choose one.`;
+        return this.setDocsFolder(project, role, chosen);
+      }),
       ready: (cli, choice) => this.ready(cli, choice),
       account: (choice) => (choice.account ? { name: this.accounts.name(choice.account), problem: this.accounts.problem(choice) } : undefined),
       api: (choice) => isPayAsYouGo(choice, this.verdicts.get(choice.cli)),
@@ -350,7 +443,8 @@ export class TeamApp {
       if (this.opened) {
         const session = this.current().view();
         const used = this.meter.usage(this.store.sessionDir(this.opened.project, this.opened.session));
-        const roles = session.roles.map((role) => ({ ...role, tokens: used[role.name] }));
+        const folders = this.store.docsFolders(this.opened.project);
+        const roles = session.roles.map((role) => ({ ...role, tokens: used[role.name], docs: folders[role.name] }));
         open = { ...this.opened, ...session, roles, live: this.live(), command: this.runner().view() };
       }
     } catch (error) {
@@ -474,11 +568,6 @@ export class TeamApp {
     const engine = this.current();
     if (action === "talk") return engine.talk(typeof role === "string" ? role : undefined);
     if (action === "compact-all") return engine.compactAll();
-    if (action === "setup-docs") {
-      // The role files are built first, so the layout is the skills folder's as it is now.
-      this.skillsError = this.buildRoles();
-      return engine.setupDocs();
-    }
     if (action === "refresh-skill") {
       if (typeof role !== "string") throw new Error("Which role?");
       // Not waited for: the window shows the run.

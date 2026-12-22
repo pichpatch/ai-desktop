@@ -172,5 +172,6 @@ it("refuses a consulted OpenCode writing and running", () => {
   const agent = JSON.parse(asked.env!.OPENCODE_CONFIG_CONTENT).agent[name];
   expect(Object.keys(agent.permission)[0]).toBe("*");
   expect(agent.permission["*"]).toBe("deny");
+  expect(agent.permission.grep).toBe("deny");
   expect(commandFor(spec).env).toBeUndefined();
 });

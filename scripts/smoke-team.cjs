@@ -57,7 +57,9 @@ require("../dist/main/team/app.js").TeamApp.prototype.run = function (spec, onUp
   void result.then(() => app.ran());
   return { result, stop: (why) => end({ stopped: why }) };
 };
-dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [project] });
+// Every folder dialog, the project's and each role's documents folder, answers at once.
+mkdirSync(join(project, "docs"), { recursive: true });
+dialog.showOpenDialog = async (_window, options) => ({ canceled: false, filePaths: [/documents folder/i.test(options.title ?? "") ? join(project, "docs") : project] });
 require("../dist/main/main.js");
 
 const failed = [];
@@ -151,6 +153,9 @@ async function main() {
   await until("document.getElementById('editor').hidden", "Agents again closes them");
   await page(agents);
   await until("document.querySelectorAll('#models li').length === 1 && document.getElementById('editor-warning').hidden", "one model is sufficient");
+  await until("document.getElementById('docs-folder').textContent === 'Documents: no folder yet' || document.getElementById('docs-folder').textContent === 'Documents: docs/'", "the role's documents folder is shown");
+  await page("document.getElementById('docs-browse').click(); true");
+  await until("document.getElementById('docs-folder').textContent === 'Documents: docs/' && document.getElementById('docs-error').textContent === ''", "Browse picks the documents folder");
   await until("document.querySelector('#models li').innerText.startsWith('Primary: ') && document.querySelector('#models li').innerText.includes('in use')", "the first agent is the primary, in use");
   await page("{ const e = document.getElementById('model-cli'); e.value = 'opencode-claude'; e.dispatchEvent(new Event('change')); } true");
   await until("[...document.querySelectorAll('#model-names option')].map(o => o.value).join() === 'anthropic/claude-fable-5-2,anthropic/claude-sonnet-5-5,anthropic/claude-opus-5-5,anthropic/claude-haiku-5-5'", "opencode claude lists the four Claude models");
@@ -226,6 +231,16 @@ async function main() {
   await page("{ const a = document.getElementById('defaults-account'); a.value = a.options[1].value; } true");
   await submit("defaults-form");
   await until("document.getElementById('defaults').innerText.includes('Fallback 1: claude · claude-haiku-5-5 · work')", "a default fallback is added");
+  await until("document.querySelectorAll('#own-roles li').length === 4 && document.getElementById('own-roles').innerText.includes('built in')", "Settings lists every role");
+  // Sync: a changed skills folder is offered, and replaces only after you confirm.
+  writeFileSync(join(skills, "qa", "SKILL.md"), "# qa\nNew rule\n");
+  await click("sync");
+  await until("document.querySelectorAll('#sync-list li').length === 1 && document.getElementById('sync-list').textContent.includes('+ New rule')", "Sync shows what differs");
+  await page("window.confirm = () => true; true");
+  await click("sync-apply");
+  await until("document.getElementById('sync-panel').hidden", "Sync replaces the ticked role");
+  await page("[...document.querySelectorAll('#own-roles li')].find(li => li.innerText.startsWith('qa')).querySelector('button').click(); true");
+  await until("document.getElementById('role-skill').value.includes('New rule') && document.getElementById('role-name').readOnly", "a built-in role is edited in place");
   await shot("team-settings.png");
   await click("tab-team");
   await until("document.querySelector('#usage-claude').textContent.includes('API accounts: work')", "the header names the account");

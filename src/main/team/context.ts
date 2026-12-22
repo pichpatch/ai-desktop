@@ -3,7 +3,7 @@
 // to rewrite them when its session is compacted or moved to another AI.
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 /** How much of a role's files a new session is sent; the rest it reads itself. */
 export const CONTEXT_MAX = 60_000;
@@ -28,16 +28,17 @@ function linkedFolder(project: string, role: string): boolean {
 }
 
 /**
- * Whether writing the role's memory could write somewhere else: its folder, or one of its `.md`
- * files, is a link. Test: test/team-context.test.ts
+ * Whether writing the role's memory could write somewhere else: its folder, or anything in it, is
+ * a link. Whatever its name: a disk that ignores case opens `CONTEXT.MD` for `context.md`.
+ * Test: test/team-context.test.ts
  */
 export function linkedContext(project: string, role: string): boolean {
   if (linkedFolder(project, role)) return true;
   const dir = contextDir(project, role);
   try {
-    return readdirSync(dir).some((name) => name.endsWith(".md") && wrong(join(dir, name), "isFile"));
-  } catch {
-    return false;
+    return readdirSync(dir, { withFileTypes: true }).some((entry) => entry.isSymbolicLink());
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
   }
 }
 
@@ -49,21 +50,39 @@ function inRepository(dir: string): boolean {
   }
 }
 
+/** The disk's own identity of a file, whatever spelling of its path was used; "" when it is not there. */
+function identity(path: string): string {
+  try {
+    const { dev, ino } = lstatSync(path);
+    return `${dev}:${ino}`;
+  } catch {
+    return "";
+  }
+}
+
 /**
  * Those of the role's files that may be sent: in a repository, the ones git does not track, since
- * a tracked one came with the repository and not from a run here. When git cannot say, none.
- * Side effect: runs git. Test: test/team-context.test.ts
+ * a tracked one came with the repository and not from a run here. A tracked path is matched by
+ * the file it opens, not by its spelling, and no file name is given to git as a pattern. When git
+ * cannot say, none. Side effect: runs git. Test: test/team-context.test.ts
  */
 function untracked(dir: string, names: string[]): Set<string> {
   if (!inRepository(dir)) return new Set(names);
-  try {
-    const out = execFileSync("git", ["-c", "core.fsmonitor=false", "-C", dir, "ls-files", "-z", "--", ...names], {
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "core.fsmonitor=false", "-C", dir, ...args], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       maxBuffer: 16 * 1024 * 1024,
     });
-    const tracked = new Set(out.split("\0"));
-    return new Set(names.filter((name) => !tracked.has(name)));
+  const list = (from: string, output: string) => output.split("\0").filter(Boolean).map((path) => identity(resolve(from, path)));
+  try {
+    const top = git("rev-parse", "--show-toplevel").replace(/\n$/, "");
+    const tracked = new Set([
+      // This folder's own, which covers a submodule at `.AI`; then every `.AI` in any case of letters.
+      ...list(dir, git("ls-files", "-z", "--", ".")),
+      ...list(top, git("ls-files", "-z", "--full-name", "--", ":(top,icase,glob)**/.ai/**")),
+    ]);
+    return new Set(names.filter((name) => !tracked.has(identity(join(dir, name)))));
   } catch {
     return new Set();
   }

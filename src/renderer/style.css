@@ -180,6 +180,10 @@ button[aria-current="true"] { border-color: var(--green); }
 #model-form { gap: 4px; }
 #refresh-skill { width: 100%; margin-top: 4px; }
 #role-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+#sync { margin-top: 8px; }
+#sync-panel[hidden] { display: none; }
+#sync-list pre { max-height: 240px; overflow: auto; white-space: pre-wrap; }
+#docs-folder { flex: 1; overflow-wrap: anywhere; }
 .warning { color: #d29922; margin: 4px 0; }
 .small { color: var(--muted); font-size: 12px; }
 .row { display: flex; gap: 4px; margin-top: 4px; }
@@ -214,5 +218,4 @@ button[aria-current="true"] { border-color: var(--green); }
 #view-settings li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; }
 .line { display: flex; flex-wrap: wrap; gap: 6px; }
 
-#compact-all, #setup-docs { white-space: nowrap; font-size: 12px; padding-inline: 8px; }
-#setup-docs { margin-left: 4px; }
+#compact-all { white-space: nowrap; font-size: 12px; padding-inline: 8px; }

@@ -51,26 +51,26 @@ const chat = (team: TeamApp) => team.view().open!.chat.map((e) => e.text).join("
 
 it("saves your roles and refuses names the app uses", () => {
   const { team } = make();
-  for (const name of ["dev", "queue", "you", "Data", "a/b", "../x", "r2", ""]) expect(team.saveRole(name, "skill", false)).not.toBe("");
-  expect(team.saveRole("analyst", "  ", false)).toBe("Write the role's skill.");
-  expect(team.saveRole("analyst", "Analyse the data.", false)).toBe("");
-  expect(team.saveRole("analyst", "again", false)).toContain("already");
-  expect(team.saveRole("analyst", "Analyse it well.", true)).toBe("");
+  for (const name of ["dev", "queue", "you", "Data", "a/b", "../x", "r2", ""]) expect(team.saveRole(name, "skill", "", "")).not.toBe("");
+  expect(team.saveRole("analyst", "  ", "", "")).toBe("Write the role's skill.");
+  expect(team.saveRole("analyst", "Analyse the data.", "", "")).toBe("");
+  expect(team.saveRole("analyst", "again", "", "")).toContain("already");
+  expect(team.saveRole("analyst", "Analyse it well.", "", "analyst")).toBe("");
   expect(allRoles()).toEqual([...ROLES, "analyst"]);
-  expect(team.settings().customRoles).toEqual([{ name: "analyst", skill: "Analyse it well." }]);
+  expect(team.settings().roleTexts.filter((r) => !r.builtIn)).toEqual([{ name: "analyst", skill: "Analyse it well.", docs: "", builtIn: false }]);
   expect(team.view().open!.roles.map((r) => r.name)).toContain("analyst");
   expect(ownerTargets("@analyst look")).toEqual({ roles: ["analyst"], unknown: [] });
 });
 
 it("runs your role with its skill, and Refresh skill starts a new session from the skill as it is now", async () => {
   const { team, prompts, config, root } = make();
-  team.saveRole("analyst", "Analyse the data.", false);
+  team.saveRole("analyst", "Analyse the data.", "", "");
   await team.send("@analyst look");
   await until(() => answered(team));
   expect(prompts[0]).toContain("Analyse the data.");
   expect(config().sessions.analyst.id).toBe("s1");
 
-  team.saveRole("analyst", "Analyse with charts.", true);
+  team.saveRole("analyst", "Analyse with charts.", "", "analyst");
   mkdirSync(join(root, ".AI", "analyst"), { recursive: true });
   writeFileSync(join(root, ".AI", "analyst", "context.md"), "The data is in data.csv.\n");
   team.act("refresh-skill", "analyst");
@@ -81,7 +81,7 @@ it("runs your role with its skill, and Refresh skill starts a new session from t
 
 it("removes a role with its sessions, and keeps its .AI files", async () => {
   const { team, config, app, root } = make();
-  team.saveRole("analyst", "Analyse.", false);
+  team.saveRole("analyst", "Analyse.", "", "");
   await team.send("@analyst look");
   await until(() => answered(team));
   mkdirSync(join(root, ".AI", "analyst"), { recursive: true });
@@ -102,4 +102,69 @@ it("keeps the window a model says, and works the percent out with it", async () 
   const dev = () => team.view().open!.roles.find((r) => r.name === "dev")!;
   await until(() => dev().session?.percent === 25 && !team.view().open!.running);
   expect(parse(readFileSync(join(app, "windows.yaml"), "utf8"))).toEqual({ "claude-sonnet-5-5": 400_000 });
+});
+
+it("keeps its own copy of a built-in role, until Sync replaces the ones you chose", () => {
+  const { team, root } = make();
+  const skillOf = (name: string) => team.settings().roleTexts.find((r) => r.name === name)!.skill;
+  writeFileSync(join(root, "skills", "qa", "SKILL.md"), "# qa\nNEW QA\n");
+  writeFileSync(join(root, "skills", "dev", "SKILL.md"), "# dev\nNEW DEV\n");
+  expect(team.saveRole("design", "My design.", "", "design")).toBe("");
+  expect(team.saveRole("sketch", "My design.", "", "design")).toBe("A built-in role keeps its name.");
+  expect(skillOf("qa")).toBe("# qa");
+  expect(team.syncChanges().map((c) => c.role)).toEqual(["dev", "design", "qa"]);
+  team.sync(["qa", "analyst"]);
+  expect(skillOf("qa")).toBe("# qa\nNEW QA");
+  expect(skillOf("dev")).toBe("# dev");
+  expect(skillOf("design")).toBe("My design.");
+});
+
+it("renames your role with its memory and documents folder, which keeps its name", async () => {
+  const { team, config, app, root } = make();
+  team.saveRole("analyst", "Analyse.", "REPORTS.", "");
+  await team.send("@analyst look");
+  await until(() => answered(team) && !team.view().open!.running);
+  mkdirSync(join(root, "docs", "data"), { recursive: true });
+  mkdirSync(join(root, ".AI", "analyst"), { recursive: true });
+  writeFileSync(join(root, ".AI", "analyst", "context.md"), "kept");
+  expect(team.setDocsFolder("demo", "analyst", join(root, "docs", "data"))).toBe("");
+  expect(team.saveRole("data-lead", "Analyse.", "REPORTS.", "analyst")).toBe("");
+  expect(allRoles()).toEqual([...ROLES, "data-lead"]);
+  expect(team.view().open!.roles.find((r) => r.name === "data-lead")!.docs).toBe("docs/data");
+  expect(readFileSync(join(root, ".AI", "data-lead", "context.md"), "utf8")).toBe("kept");
+  expect(config().members).toContain("data-lead");
+  expect(Object.keys(config().sessions)).not.toContain("analyst");
+  expect(existsSync(join(app, "roles", "analyst.md"))).toBe(false);
+});
+
+it("asks for a role's documents folder before its first run, and tells it every role's folder", async () => {
+  const { team, prompts, root } = make();
+  mkdirSync(join(root, "docs", "tech"), { recursive: true });
+  mkdirSync(join(root, "docs", "qa"), { recursive: true });
+  expect(team.setDocsFolder("demo", "qa", join(root, "docs", "qa"))).toBe("");
+  const asked: string[] = [];
+  let answer: string | undefined;
+  (team as any).chooseFolder = async (title: string) => {
+    asked.push(title);
+    return answer;
+  };
+  // The feature that is open was made before there was a way to ask.
+  team.createSession("demo");
+  await team.send("hello");
+  await until(() => !!team.view().open!.waiting);
+  expect(team.view().open!.waiting!.text).toContain("no documents folder");
+  expect(prompts).toEqual([]);
+  answer = join(root, "docs", "tech");
+  team.act("retry");
+  await until(() => prompts.length === 1 && !team.view().open!.running);
+  expect(asked).toHaveLength(2);
+  expect(asked[0]).toBe("Choose the documents folder of dev in Demo");
+  expect(prompts[0]).toContain("Your documents folder: `docs/tech/`.");
+  expect(prompts[0]).toContain("qa `docs/qa/`");
+  // A session that goes on is told the folders as they are now.
+  mkdirSync(join(root, "docs", "new"), { recursive: true });
+  team.setDocsFolder("demo", "dev", join(root, "docs", "new"));
+  await team.send("again");
+  await until(() => prompts.length === 2);
+  expect(prompts[1]).toContain("Your documents folder: `docs/new/`.");
 });

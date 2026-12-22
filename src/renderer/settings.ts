@@ -30,40 +30,89 @@ function drawAccounts(view: SettingsView): void {
 const roleForm = byId<HTMLFormElement>("role-form");
 const roleName = byId<HTMLInputElement>("role-name");
 const roleSkill = byId<HTMLTextAreaElement>("role-skill");
-/** The role whose skill is in the form, "" while the form makes a new one. */
+const roleDocs = byId<HTMLTextAreaElement>("role-docs");
+/** The role in the form, "" while the form makes a new one. */
 let editedRole = "";
 
-/** Puts a role in the form, or empties it for a new one. */
-function fillRole(name = "", skill = ""): void {
-  editedRole = name;
-  roleName.value = name;
-  roleName.readOnly = !!name;
-  roleSkill.value = skill;
-  byId("role-save").textContent = name ? "Save skill" : "Create role";
-  byId("role-cancel").hidden = !name;
+/** Puts a role in the form, or empties it for a new one. A built-in role keeps its name. */
+function fillRole(role?: SettingsView["roleTexts"][number]): void {
+  editedRole = role?.name ?? "";
+  roleName.value = editedRole;
+  roleName.readOnly = !!role?.builtIn;
+  roleSkill.value = role?.skill ?? "";
+  roleDocs.value = role?.docs ?? "";
+  byId("role-save").textContent = role ? "Save role" : "Create role";
+  byId("role-cancel").hidden = !role;
   byId("role-error").textContent = "";
 }
 
-/** Your own roles, each to edit or remove. */
+/** Every role to edit; your own can also be removed. */
 function drawRoleList(view: SettingsView): void {
-  const rows = view.customRoles.map(({ name, skill }) => {
+  const rows = view.roleTexts.map((role) => {
     const row = element("li", "");
     const edit = button("Edit", () => {
-      fillRole(name, skill);
+      fillRole(role);
       roleSkill.focus();
     });
+    row.append(element("span", "", role.name), element("span", "small", role.builtIn ? "built in" : "yours"), edit);
+    if (role.builtIn) return row;
     const remove = button("Remove", () => {
-      if (!confirm(`Remove the role ${name}? Its skill and its sessions in every feature are removed. Its .AI files in your projects stay.`)) return;
+      if (!confirm(`Remove the role ${role.name}? Its skill and its sessions in every feature are removed. Its files in your projects stay.`)) return;
       void request(async () => {
-        const why = await team.removeRole(name);
+        const why = await team.removeRole(role.name);
         byId("role-error").textContent = why;
-        if (!why && editedRole === name) fillRole();
+        if (!why && editedRole === role.name) fillRole();
       });
     });
-    row.append(element("span", "", name), edit, remove);
+    row.append(remove);
     return row;
   });
-  byId("own-roles").replaceChildren(...(rows.length ? rows : [element("li", "small", "No roles of your own yet.")]));
+  byId("own-roles").replaceChildren(...rows);
+}
+
+/** The lines only one side has, "- " for the app's and "+ " for the skills folder's. */
+function changedLines(before: string, after: string): string {
+  const a = before.split("\n");
+  const b = after.split("\n");
+  // The longest common run of lines from each pair of positions to the ends.
+  const same = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) same[i][j] = a[i] === b[j] ? same[i + 1][j + 1] + 1 : Math.max(same[i + 1][j], same[i][j + 1]);
+  }
+  const lines: string[] = [];
+  for (let i = 0, j = 0; i < a.length || j < b.length; ) {
+    if (i < a.length && j < b.length && a[i] === b[j]) {
+      i++;
+      j++;
+    } else if (j >= b.length || (i < a.length && same[i + 1][j] >= same[i][j + 1])) lines.push(`- ${a[i++]}`);
+    else lines.push(`+ ${b[j++]}`);
+  }
+  return lines.join("\n");
+}
+
+/** The roles Sync would replace, each with its changed lines and a tick to leave it out. */
+function drawSync(changes: SyncChange[]): void {
+  byId("sync-panel").hidden = false;
+  byId("sync-apply").hidden = !changes.length;
+  byId("sync-note").textContent = changes.length
+    ? "These roles differ from the skills folder. Replacing one loses your own edits to it. Lines with - are the app's and go; lines with + come in."
+    : "The built-in roles already match the skills folder.";
+  byId("sync-list").replaceChildren(
+    ...changes.map(({ role, parts }) => {
+      const row = element("li", "");
+      const tick = document.createElement("input");
+      tick.type = "checkbox";
+      tick.checked = true;
+      tick.value = role;
+      const label = element("label", "");
+      label.append(tick, ` ${role}`);
+      const details = element("details", "");
+      details.append(element("summary", "small", parts.map((p) => (p.part === "docs" ? "Documents" : "Skill")).join(" and ")));
+      for (const part of parts) details.append(element("pre", "", changedLines(part.before, part.after)));
+      row.append(label, details);
+      return row;
+    }),
+  );
 }
 
 /** Saves one role's list for new features. */
@@ -135,12 +184,24 @@ async function drawSettings(): Promise<void> {
 roleForm.addEventListener("submit", (event) => {
   event.preventDefault();
   void request(async () => {
-    const why = await team.saveRole(roleName.value.trim(), roleSkill.value, !!editedRole);
+    const why = await team.saveRole(roleName.value.trim(), roleSkill.value, roleDocs.value, editedRole);
     if (!why) fillRole();
     byId("role-error").textContent = why;
   });
 });
 byId("role-cancel").addEventListener("click", () => fillRole());
+byId("sync").addEventListener("click", () => void request(async () => drawSync(await team.syncChanges())));
+byId("sync-cancel").addEventListener("click", () => (byId("sync-panel").hidden = true));
+byId("sync-apply").addEventListener("click", () => {
+  const roles = [...document.querySelectorAll<HTMLInputElement>("#sync-list input:checked")].map((tick) => tick.value);
+  if (!roles.length || !confirm(`Replace ${roles.join(", ")} with the skills folder's? Your edits to ${roles.length === 1 ? "it" : "them"} are lost.`)) return;
+  void request(async () => {
+    await team.sync(roles);
+    byId("sync-panel").hidden = true;
+    // The form may hold the words that were just replaced.
+    if (roles.includes(editedRole)) fillRole();
+  });
+});
 accountCli.addEventListener("change", () => (accountProvider.hidden = accountCli.value !== "opencode"));
 byId("account-form").addEventListener("submit", (event) => {
   event.preventDefault();

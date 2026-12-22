@@ -1,10 +1,11 @@
 // The app's own files in ~/.ai-desktop: projects, sessions and their YAML. Only you can read
 // them. A file is written to a temporary name and then renamed, so a crash leaves it whole.
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
-import { allRoles, customName, isRole, MAX_MODELS, modelList } from "./roles";
+import { allRoles, customName, isRole, MAX_MODELS, modelList, ROLES } from "./roles";
+import type { RoleText } from "./skills";
 
 // Names the app uses itself beside the project folders.
 const RESERVED = ["skills", "commands", "accounts", "roles"];
@@ -102,25 +103,113 @@ export class Store {
       .sort();
   }
 
-  /** Your own roles with the skill you wrote for each. Test: test/team-roles.test.ts */
-  roleSkills(): { name: string; skill: string }[] {
-    return this.customRoles().map((name) => ({ name, skill: readFileSync(join(this.root, "roles", `${name}.md`), "utf8").trim() }));
+  /** Where the app keeps its copy of a role: the skill, and how it keeps documents. */
+  private roleFile(name: string, part: "" | ".docs"): string {
+    return join(this.root, "roles", `${name}${part}.md`);
   }
 
-  /** Saves a new role, or with `editing` an existing one's skill; returns why not, else "". Side effect: writes roles/. Test: test/team-roles.test.ts */
-  saveRole(name: string, skill: string, editing: boolean): string {
-    if (!customName(name)) return "A role name has small letters and dashes, starts with a letter, and is not a name the app uses.";
-    if (this.customRoles().includes(name) !== editing) return editing ? `There is no role named ${name}.` : `There is already a role named ${name}.`;
-    if (!skill.trim()) return "Write the role's skill.";
-    if (skill.length > SKILL_MAX) return `A skill has at most ${SKILL_MAX.toLocaleString("en-US")} characters.`;
+  /** The app's copy of a role, or undefined when it has none. Test: test/team-roles.test.ts */
+  role(name: string): RoleText | undefined {
+    const read = (part: "" | ".docs") => (existsSync(this.roleFile(name, part)) ? readFileSync(this.roleFile(name, part), "utf8").trim() : "");
+    const skill = read("");
+    return skill ? { skill, docs: read(".docs") } : undefined;
+  }
+
+  /** Every role the app has a copy of: the built-in ones, then yours. Test: test/team-roles.test.ts */
+  roleTexts(): ({ name: string } & RoleText)[] {
+    return [...ROLES, ...this.customRoles()].flatMap((name) => {
+      const text = this.role(name);
+      return text ? [{ name, ...text }] : [];
+    });
+  }
+
+  /** Writes the app's copy of a role. Side effect: writes roles/. Test: test/team-roles.test.ts */
+  writeRole(name: string, { skill, docs }: RoleText): void {
     mkdirSync(join(this.root, "roles"), { recursive: true, mode: 0o700 });
-    writeFileSync(join(this.root, "roles", `${name}.md`), `${skill.trim()}\n`, { mode: 0o600 });
+    writeFileSync(this.roleFile(name, ""), `${skill.trim()}\n`, { mode: 0o600 });
+    if (docs.trim()) writeFileSync(this.roleFile(name, ".docs"), `${docs.trim()}\n`, { mode: 0o600 });
+    else rmSync(this.roleFile(name, ".docs"), { force: true });
+  }
+
+  /**
+   * Saves a new role (`editing` is "") or the role named `editing`, which one of yours may rename;
+   * returns why not, else "". Side effect: writes files. Test: test/team-roles.test.ts
+   */
+  saveRole(name: string, skill: string, docs: string, editing: string): string {
+    const builtIn = (ROLES as readonly string[]).includes(editing);
+    if (builtIn && name !== editing) return "A built-in role keeps its name.";
+    if (!builtIn) {
+      if (!customName(name)) return "A role name has small letters and dashes, starts with a letter, and is not a name the app uses.";
+      if (editing && !this.customRoles().includes(editing)) return `There is no role named ${editing}.`;
+      if (name !== editing && this.customRoles().includes(name)) return `There is already a role named ${name}.`;
+    }
+    if (!skill.trim()) return "Write the role's skill.";
+    if (skill.length + docs.length > SKILL_MAX) return `A role's skill and documents have at most ${SKILL_MAX.toLocaleString("en-US")} characters together.`;
+    if (editing && name !== editing) this.renameRole(editing, name);
+    this.writeRole(name, { skill, docs });
     return "";
+  }
+
+  /** Changes every feature's config of every project; a damaged file is left as it is. */
+  private eachConfig(change: (config: { roles?: Record<string, unknown>; sessions?: Record<string, unknown>; members?: unknown }, dir: string) => void): void {
+    for (const project of this.projects()) {
+      for (const session of project.sessions) {
+        const dir = join(this.root, project.id, session);
+        const file = join(dir, "config.yaml");
+        try {
+          if (!existsSync(file)) continue;
+          const config = this.read<Parameters<typeof change>[0]>(file, {});
+          change(config, dir);
+          this.write(file, config);
+        } catch {
+          // A damaged file of one feature does not keep the role.
+        }
+      }
+    }
+  }
+
+  /**
+   * Gives a role of yours another name everywhere the app knows it. Its documents folders stay;
+   * its memory in `.AI/` follows the name, so it is not lost. Its CLI sessions end, since they
+   * were told the old name. Side effect: renames and writes files.
+   */
+  private renameRole(from: string, to: string): void {
+    const move = <T>(record: Record<string, T> | undefined) => {
+      if (!record || !(from in record)) return;
+      record[to] = record[from];
+      delete record[from];
+    };
+    const models = this.defaultModels();
+    move(models);
+    if (this.setting("models")) this.setSetting("models", models);
+    for (const project of this.projects()) {
+      const folders = this.docsFolders(project.id);
+      if (from in folders) {
+        move(folders);
+        this.writeDocsFolders(project.id, folders);
+      }
+      const memory = join(project.directory, ".AI");
+      try {
+        if (lstatSync(memory).isDirectory() && lstatSync(join(memory, from)).isDirectory() && !existsSync(join(memory, to))) {
+          renameSync(join(memory, from), join(memory, to));
+        }
+      } catch {
+        // No memory yet, or the project folder is not there.
+      }
+    }
+    this.eachConfig((config, dir) => {
+      move(config.roles);
+      for (const key of Object.keys(config.sessions ?? {})) if (key === from || key.startsWith(`${from} `)) delete config.sessions![key];
+      if (Array.isArray(config.members)) config.members = config.members.map((member) => (member === from ? to : member));
+      if (existsSync(join(dir, `${from}.yaml`))) renameSync(join(dir, `${from}.yaml`), join(dir, `${to}.yaml`));
+    });
+    renameSync(this.roleFile(from, ""), this.roleFile(to, ""));
+    if (existsSync(this.roleFile(from, ".docs"))) renameSync(this.roleFile(from, ".docs"), this.roleFile(to, ".docs"));
   }
 
   /**
    * Removes a role of yours, with its models and every feature's session of it, so a later role of
-   * the same name starts new. The project's `.AI` files stay. Side effect: removes and writes files.
+   * the same name starts new. The project's files stay. Side effect: removes and writes files.
    * Test: test/team-roles.test.ts
    */
   removeRole(name: string): void {
@@ -129,21 +218,43 @@ export class Store {
     delete models[name];
     if (this.setting("models")) this.setSetting("models", models);
     for (const project of this.projects()) {
-      for (const session of project.sessions) {
-        const file = join(this.root, project.id, session, "config.yaml");
-        try {
-          const config = this.read<{ roles?: Record<string, unknown>; sessions?: Record<string, unknown>; members?: unknown }>(file, {});
-          if (!existsSync(file)) continue;
-          delete config.roles?.[name];
-          for (const key of Object.keys(config.sessions ?? {})) if (key === name || key.startsWith(`${name} `)) delete config.sessions![key];
-          if (Array.isArray(config.members)) config.members = config.members.filter((member) => member !== name);
-          this.write(file, config);
-        } catch {
-          // A damaged file of one feature does not keep the role.
-        }
+      const folders = this.docsFolders(project.id);
+      if (name in folders) {
+        delete folders[name];
+        this.writeDocsFolders(project.id, folders);
       }
     }
-    rmSync(join(this.root, "roles", `${name}.md`), { force: true });
+    this.eachConfig((config) => {
+      delete config.roles?.[name];
+      for (const key of Object.keys(config.sessions ?? {})) if (key === name || key.startsWith(`${name} `)) delete config.sessions![key];
+      if (Array.isArray(config.members)) config.members = config.members.filter((member) => member !== name);
+    });
+    rmSync(this.roleFile(name, ""), { force: true });
+    rmSync(this.roleFile(name, ".docs"), { force: true });
+  }
+
+  /** Each role's documents folder in a project, as a path inside it. Test: test/team-roles.test.ts */
+  docsFolders(project: string): Record<string, string> {
+    let saved: unknown;
+    try {
+      saved = this.read<{ docs?: unknown }>(join(this.root, project, "project.yaml"), {}).docs;
+    } catch {
+      return {};
+    }
+    // Only paths that stay inside the project, whatever the file says.
+    const inside = (path: unknown) => typeof path === "string" && !!path && !path.startsWith("/") && !path.split("/").includes("..");
+    return Object.fromEntries(Object.entries(saved ?? {}).filter(([, path]) => inside(path))) as Record<string, string>;
+  }
+
+  private writeDocsFolders(project: string, docs: Record<string, string>): void {
+    const file = join(this.root, project, "project.yaml");
+    this.write(file, { ...this.read<object>(file, {}), docs });
+  }
+
+  /** Saves a role's documents folder in a project. Side effect: writes project.yaml. Test: test/team-roles.test.ts */
+  setDocsFolder(project: string, role: string, folder: string): void {
+    if (!this.projects().some((p) => p.id === project)) throw new Error("Unknown project");
+    this.writeDocsFolders(project, { ...this.docsFolders(project), [role]: folder });
   }
 
   /** The plugins left out of the skill index. Test: test/team-accounts.test.ts */

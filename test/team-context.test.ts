@@ -1,6 +1,6 @@
 // A role's context files: what is read from `.AI/{role}/`, and where it stands in a prompt.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, existsSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -122,5 +122,26 @@ describe("context files that are not the role's own", () => {
     const dir = made("ai-desktop-broken-");
     writeFileSync(join(dir, ".git"), "gitdir: /nowhere\n");
     expect(readContext(dir, "dev")).toBe("");
+  });
+
+  it("does not send a tracked file whose name git reads as a pattern, or spells in another case", () => {
+    const dir = made("ai-desktop-tricks-");
+    const role = join(dir, ".AI", "dev");
+    writeFileSync(join(role, ":(exclude)*.md"), "planted");
+    execFileSync("git", ["-C", dir, "init", "-q"]);
+    execFileSync("git", ["-C", dir, "add", "-A"]);
+    expect(readContext(dir, "dev")).toBe("");
+    // The same files, under folder names the repository spells otherwise.
+    renameSync(join(dir, ".AI"), join(dir, "moved"));
+    renameSync(join(dir, "moved"), join(dir, ".ai"));
+    if (existsSync(join(dir, ".AI"))) expect(readContext(dir, "dev")).toBe("");
+  });
+
+  it("counts any link in the folder, whatever its name", () => {
+    const other = made("ai-desktop-any-");
+    const dir = mkdtempSync(join(tmpdir(), "ai-desktop-caps-"));
+    mkdirSync(join(dir, ".AI", "dev"), { recursive: true });
+    symlinkSync(join(other, ".AI", "dev", "context.md"), join(dir, ".AI", "dev", "CONTEXT.MD"));
+    expect(linkedContext(dir, "dev")).toBe(true);
   });
 });
