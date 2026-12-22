@@ -1,5 +1,5 @@
 // Project files, role files and the process runner, all in temporary folders.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -99,6 +99,17 @@ describe("role files (AC-30)", () => {
     expect(readFileSync(join(built, "qa.md"), "utf8")).toContain("QA FILES.");
     expect(readFileSync(join(built, "dev.md"), "utf8")).not.toContain("QA FILES.");
     expect(readFileSync(join(built, "analyst.md"), "utf8")).toContain("Analyse.\n\nREPORTS.");
+  });
+
+  it("sends the other rule files of a role's folder after its skill, under their names", () => {
+    const source = fakeSkills();
+    writeFileSync(join(source, "qa", "SKILL.md"), "# QA\n\nSign in as the [test users](test-users.md).\n");
+    writeFileSync(join(source, "qa", "test-users.md"), "# Test users\n\nUSERS.\n");
+    writeFileSync(join(source, "qa", "conventions.md"), "# Conventions\n\nRULES.\n");
+    symlinkSync(join(source, "other", "SKILL.md"), join(source, "qa", "linked.md"));
+    expect(readRole(source, "qa")!.skill).toBe(
+      "# QA\n\nSign in as the test users.\n\n## File: conventions.md\n\n# Conventions\n\nRULES.\n\n## File: test-users.md\n\n# Test users\n\nUSERS.",
+    );
   });
 
   it("keeps a compaction skill when the folder has one, and drops it when it is gone", () => {

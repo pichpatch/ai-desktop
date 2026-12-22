@@ -1,6 +1,6 @@
 // Builds one complete file per role from the app's own copy of it (its skill, how it keeps
 // documents) with the app's section at the end; reads that copy from a dev-team skills folder.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { allRoles, mayCall, ROLES } from "./roles";
 
@@ -50,7 +50,7 @@ function appSection(role: string, index: string): string {
     "  After calling it, end your turn and say you are waiting: the app brings each answer as your next message, tagged `Topic N`. When you have what you need, call `team_done` with that topic number.",
     "  When the app asks you for an answer on a topic, you are a consultant: answer from your role's domain, change nothing, and ask no one; when told the topic is finished, call `team_outcome`.",
     "- Report in your skill's own report format. The app shows your reply to the owner.",
-    "- Your task names your documents folder in this project and the other roles'. Folder paths written above are defaults only: use those. Read other roles' documents; write only in your own folder.",
+    "- Your task names your documents folder in this project and the other roles'. Folder paths written above are defaults only: use those. Read other roles' documents; write only in your own folder, except for a part of another role's file that your own rules give you.",
     "- Follow the app assignment for push and PR ownership. Only qa pushes a new branch and opens its PR, ready for review; dev pushes only fixes to a PR that is open. End questions with Result: waiting for user. Never push to the default branch, merge or deploy.",
     "",
     "The app reads these endings, and only at the end of your final reply. Use each only when it applies:",
@@ -61,7 +61,8 @@ function appSection(role: string, index: string): string {
 
 /**
  * A built-in role as the skills folder has it now: its skill and its document rules, or
- * undefined when the folder lacks it. Test: test/team-files.test.ts
+ * undefined when the folder lacks it. Other Markdown files beside them belong to the skill: the
+ * app sends one text, so each follows the skill under its file name. Test: test/team-files.test.ts
  */
 export function readRole(sourceFolder: string, role: string): RoleText | undefined {
   const source = resolve(sourceFolder);
@@ -72,7 +73,13 @@ export function readRole(sourceFolder: string, role: string): RoleText | undefin
   let skill = read(file);
   // With its own document rules, the skill's pointer to them would only repeat them.
   if (docs) skill = skill.replace(/^## Documents\n[\s\S]*?(?=^## |(?![\s\S]))/m, "");
-  return { skill: unlink(skill, file, source).trim(), docs };
+  // Links are not followed: only files that really are in the role's folder.
+  const others = readdirSync(join(source, role), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".md") && entry.name !== "SKILL.md" && entry.name !== DOCS)
+    .map((entry) => entry.name)
+    .sort()
+    .map((name) => `## File: ${name}\n\n${unlink(read(join(source, role, name)), join(source, role, name), source)}`);
+  return { skill: [unlink(skill, file, source).trim(), ...others].join("\n\n"), docs };
 }
 
 /** Writes one role file whole. */

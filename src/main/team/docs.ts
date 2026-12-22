@@ -64,7 +64,9 @@ export function docProblems(project: string, role: string, files: string[], fold
     if (!holding.length) continue;
     const top = holding.map(([, folder]) => folder).sort((a, b) => b.length - a.length)[0];
     const owners = holding.filter(([, folder]) => folder === top).map(([name]) => name);
-    if (folders[role] && !owners.includes(role)) found.push(`${file} is in ${owners.join(" and ")}'s folder, not ${role}'s`);
+    // cybersecurity writes the `## Security` section of each API document, which dev owns.
+    const shared = role === "cybersecurity" && owners.includes("dev") && file.slice(top.length).includes("/apis/") && file.endsWith(".md");
+    if (folders[role] && !owners.includes(role) && !shared) found.push(`${file} is in ${owners.join(" and ")}'s folder, not ${role}'s`);
     const isTopIndex = dirname(file) === top && INDEXES.includes(file.slice(top.length + 1));
     if (!isTopIndex && !file.includes("/log/") && !listed(project, file, top)) found.push(`${file} is not listed in an index`);
     if (file.endsWith(".md")) {
