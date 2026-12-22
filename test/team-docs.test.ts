@@ -49,6 +49,13 @@ describe("documents", () => {
     expect(docProblems(dir, "dev", ["docs/tech/infra/run.md"], folders)).toEqual(["docs/tech/infra/run.md is in ops's folder, not dev's"]);
   });
 
+  it("lets cybersecurity write in an API document of dev's, and nowhere else there", () => {
+    const dir = project({ "docs/tech/README.md": "- apis/a.md\n- login.md", "docs/tech/apis/a.md": "x", "docs/tech/login.md": "x" });
+    const folders = { dev: "docs/tech", cybersecurity: "docs/security" };
+    expect(docProblems(dir, "cybersecurity", ["docs/tech/apis/a.md"], folders)).toEqual([]);
+    expect(docProblems(dir, "cybersecurity", ["docs/tech/login.md"], folders)).toHaveLength(1);
+  });
+
   it("takes only a folder inside the project that is not for working files", () => {
     const dir = project({ "docs/qa/a.md": "x", ".AI/qa/a.md": "x", ".git/a": "x" });
     symlinkSync(root, join(dir, "out"));
