@@ -203,3 +203,12 @@ it("leaves a role folder that is a repository of its own where it is", () => {
   expect(readContext(root, "analyst")).toBe("");
   expect(readContext(root, "lead")).toBe("");
 });
+
+it("ends a role's sessions when a skill is given to it or taken away", async () => {
+  const { team, config } = make();
+  (team.catalog as any).apply = () => {};
+  await team.send("hello");
+  await until(() => !team.view().open!.running && !!config().sessions.dev);
+  team.applySkill("any/skill", "dev", "any", true);
+  expect(config().sessions.dev).toBeUndefined();
+});

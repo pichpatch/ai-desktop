@@ -10,6 +10,8 @@ const project = join(out, "project");
 const skills = join(out, "skills-source");
 mkdirSync(project, { recursive: true });
 process.env.AI_DESKTOP_HOME = join(out, "app-home");
+// The window keeps its menu widths in its own storage, not in your app's.
+app.setPath("userData", join(out, "user-data"));
 
 // A minimal skills folder, so the run does not depend on yours.
 const { ROLES } = require("../dist/main/team/roles.js");
@@ -40,6 +42,20 @@ require("../dist/main/status.js").allStatuses = async () =>
     usage: { windows: id === "claude" ? [{ label: "5h", leftPercent: claudeLeft }, { label: "weekly", leftPercent: 80 }] : [], note: "" },
     ...(id === "claude" ? { left: claudeLeft } : {}),
   }));
+// The official repositories are stood in for: nothing is asked of GitHub.
+const { createHash } = require("node:crypto");
+const SKILL = "---\nname: pdf\ndescription: Reads PDF files\n---\n\n# PDF\n";
+// Enough others to need more than one page of rows.
+const OTHERS = Array.from({ length: 40 }, (_, n) => `skills/x${String(n).padStart(2, "0")}/SKILL.md`);
+require("../dist/main/team/catalog.js").Catalog.prototype.fetch = async (url) => {
+  await new Promise((done) => setTimeout(done, 300));
+  if (url.endsWith("/commits/main")) return Buffer.from(JSON.stringify({ sha: "a".repeat(40) }));
+  if (url.includes("/git/trees/")) {
+    const sha = createHash("sha1").update(`blob ${SKILL.length}\0${SKILL}`).digest("hex");
+    return Buffer.from(JSON.stringify({ tree: url.includes("anthropics/skills") ? ["skills/pdf/SKILL.md", ...OTHERS].map((path) => ({ path, type: "blob", mode: "100644", sha, size: SKILL.length })) : [] }));
+  }
+  return Buffer.from(SKILL);
+};
 require("../dist/main/team/app.js").TeamApp.prototype.agyModels = async () => ["gemini-4-hydrogen-low"];
 require("../dist/main/team/app.js").TeamApp.prototype.ready = async () => ({ ok: true, why: "" });
 const calls = [];
@@ -225,6 +241,7 @@ async function main() {
   await submit("account-form");
   await until("document.getElementById('accounts').innerText.includes('work')", "the account is listed");
   if (await page("document.body.innerHTML.includes('sk-smoke') || document.getElementById('account-key').value !== ''")) failed.push("the key is gone from the window");
+  await page("document.querySelector('#role-menu button[data-role=dev]').click(); true");
   await set("defaults-cli", "claude");
   await until("document.querySelector('#defaults-names option')?.value === 'claude-fable-5-2'", "claude models are suggested");
   await set("defaults-name", "claude-haiku-5-5");
@@ -232,6 +249,7 @@ async function main() {
   await submit("defaults-form");
   await until("document.getElementById('defaults').innerText.includes('Fallback 1: claude · claude-haiku-5-5 · work')", "a default fallback is added");
   await until("document.querySelectorAll('#own-roles li').length === 4 && document.getElementById('own-roles').innerText.includes('built in')", "Settings lists every role");
+  await page("document.querySelector('#settings-menu button[data-page=roles]').click(); true");
   // Sync: a changed skills folder is offered, and replaces only after you confirm.
   writeFileSync(join(skills, "qa", "SKILL.md"), "# qa\nNew rule\n");
   await click("sync");
@@ -240,6 +258,41 @@ async function main() {
   await click("sync-apply");
   await until("document.getElementById('sync-panel').hidden", "Sync replaces the ticked role");
   await page("[...document.querySelectorAll('#own-roles li')].find(li => li.innerText.startsWith('qa')).querySelector('button').click(); true");
+  const menuWidth = "document.querySelector('#view-settings > aside').getBoundingClientRect().width";
+  const before = await page(menuWidth);
+  await page("document.querySelector('#view-settings .resizer').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); true");
+  await until(`${menuWidth} > ${before}`, "the left menu gets wider");
+  await sleep(500);
+  await shot("team-settings-role.png");
+  await page("document.querySelector('#settings-menu button[data-page=roles]').click(); true");
+  await shot("team-settings-roles.png");
+  // The Skill index: a skeleton, the table, then install, give to a role and uninstall.
+  const rowsText = "document.getElementById('skill-rows').innerText";
+  const pressSkill = (label) => page(`[...document.querySelectorAll('#skill-rows button')].find(b => b.textContent === '${label}').click(); true`);
+  await page("document.querySelector('#settings-menu button[data-page=skills]').click(); true");
+  await until("document.querySelectorAll('#skill-rows .bone').length > 0", "a skeleton shows while the list is read");
+  await until(`${rowsText}.includes('Reads PDF files') && ${rowsText}.includes('Not installed')`, "the skills are listed");
+  const rows25 = "document.querySelectorAll('#skill-rows tr').length";
+  await until(`${rows25} === 25`, "only 25 rows are drawn at first");
+  await page("{ const m = document.querySelector('#view-settings main'); m.scrollTop = m.scrollHeight; } true");
+  await until(`${rows25} === 41`, "scrolling to the end draws the rest");
+  const made = (value) => page(`{ const e = document.getElementById('skill-made'); e.value = '${value}'; e.dispatchEvent(new Event('change')); } true`);
+  await made("Codex");
+  await until(`${rows25} === 0`, "the Made for filter narrows the list");
+  await made("");
+  await page("{ const e = document.getElementById('skill-search'); e.value = 'pdf'; e.dispatchEvent(new Event('input')); } true");
+  await page("[...document.querySelectorAll('#skill-rows tr')].find(r => r.cells[0].innerText === 'pdf').querySelector('td:last-child button').click(); true");
+  await until("document.getElementById('skill-detail').open && !document.getElementById('skill-apply').hidden && document.getElementById('skill-text').textContent.includes('# PDF')", "after Install the roles are offered with the text");
+  await page("window.confirm = () => true; for (const b of document.querySelectorAll('#skill-roles input')) b.checked = b.value === 'qa' || b.value === 'dev'; document.getElementById('skill-ai').value = 'claude'; document.getElementById('skill-apply').requestSubmit(); true");
+  await until(`${rowsText}.includes('qa · claude') && ${rowsText}.includes('dev · claude')`, "each ticked role shows as a tag");
+  await page("document.querySelector('#skill-table th button[data-sort=installed]').click(); true");
+  await until("document.querySelector('#skill-table th[aria-sort=ascending]').textContent.trim() === 'Status'", "the table sorts by status");
+  await sleep(500);
+  await shot("team-skills.png");
+  await click("skill-close");
+  await shot("team-skills-table.png");
+  await pressSkill("Uninstall");
+  await until(`${rowsText}.includes('Not installed')`, "a skill is uninstalled");
   await until("document.getElementById('role-skill').value.includes('New rule') && document.getElementById('role-name').readOnly", "a built-in role is edited in place");
   await shot("team-settings.png");
   await click("tab-team");
@@ -275,7 +328,7 @@ async function main() {
   if (!(await page("getComputedStyle(document.getElementById('view-team')).transitionDuration === '0.2s'"))) failed.push("the slide takes 200ms");
   // One button in the top bar: Settings opens in the centre, between the two panels, and closes again.
   await click("tab-settings");
-  await until("!document.querySelector('nav') && document.getElementById('tab-settings').getBoundingClientRect().bottom > window.innerHeight - 30 && !document.getElementById('page-settings').hidden && document.getElementById('page-chat').hidden && document.getElementById('settings-folder').getBoundingClientRect().width > 0", "Settings opens in the centre");
+  await until("!document.querySelector('nav') && document.getElementById('tab-settings').getBoundingClientRect().bottom > window.innerHeight - 30 && !document.getElementById('page-settings').hidden && document.getElementById('page-chat').hidden && document.getElementById('settings-menu').getBoundingClientRect().width > 0", "Settings opens in the centre");
   if (!(await page(`${edge("panel-projects", "left")} === 0 && ${edge("usage", "bottom")} <= window.innerHeight && ${edge("usage", "top")} > ${edge("roles", "bottom")}`))) failed.push("the panels stay, with the AI status at the bottom of Roles");
   await shot("team-settings-centre.png");
   await click("tab-clis");

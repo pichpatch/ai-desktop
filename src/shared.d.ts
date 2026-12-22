@@ -73,6 +73,33 @@ interface SyncChange {
   parts: { part: "skill" | "docs"; before: string; after: string }[];
 }
 
+/** A skill of an official repository, as the Skill index lists it. */
+interface CatalogSkill {
+  id: string;
+  name: string;
+  about: string;
+  source: string;
+  /** The AI its authors wrote it for; SKILL.md works with the others too. */
+  madeFor: string;
+  installed: boolean;
+  applied: { role: string; ai: string }[];
+}
+
+interface CatalogView {
+  skills: CatalogSkill[];
+  /** The repositories that could not be read, or "". */
+  why: string;
+}
+
+/** A skill's text and files, shown before you use it. */
+interface SkillPreview {
+  text: string;
+  files: string[];
+  scripts: string[];
+  /** What the text was read at. */
+  commit: string;
+}
+
 /** What the Settings screen shows. */
 interface SettingsView {
   accounts: AccountView[];
@@ -294,6 +321,15 @@ interface TeamApi {
   browseDocs(role: string): Promise<string>;
   /** Returns why the role was not removed, else "". */
   removeRole(name: string): Promise<string>;
+  /** The official skills; `refresh` reads the repositories again. */
+  catalog(refresh: boolean): Promise<CatalogView>;
+  skillPreview(id: string): Promise<SkillPreview>;
+  /** Downloads a skill into the app's own folder. */
+  /** `commit` is that of the text you were shown, so nothing newer is installed unread. */
+  installSkill(id: string, commit?: string): Promise<void>;
+  uninstallSkill(id: string): Promise<void>;
+  /** Gives an installed skill to a role on one AI or "any", or takes it back. */
+  applySkill(id: string, role: string, ai: string, on: boolean): Promise<void>;
   /** The models `agy models` lists for your plan; none when it cannot be asked. */
   agyModels(): Promise<string[]>;
   /** A role run ended, so the usage may have changed. */

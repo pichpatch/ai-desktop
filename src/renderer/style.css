@@ -69,7 +69,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; posit
 .view { display: grid; grid-template-rows: minmax(0, 1fr); min-height: 0; }
 .view[hidden] { display: none; }
 #view-clis { grid-template-columns: 250px minmax(0, 1fr); }
-#view-commands { grid-template-columns: 190px minmax(0, 1fr); }
+#view-commands, #view-settings { grid-template-columns: var(--menu, 190px) minmax(0, 1fr); }
 .page { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .page[hidden] { display: none; }
 .page > .view { flex: 1; }
@@ -78,10 +78,10 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; posit
 #tab-settings { font-weight: 600; padding: 7px 12px; }
 #tab-settings[aria-pressed="true"] { background: #414958; }
 /* A side panel keeps its width and slides out of the window as its column closes. */
-#view-team { --left: 230px; --right: 290px; grid-template-columns: var(--left) minmax(0, 1fr) var(--right); overflow: hidden; transition: grid-template-columns 200ms ease; }
+#view-team { --left: var(--projects, 230px); --right: 290px; grid-template-columns: var(--left) minmax(0, 1fr) var(--right); overflow: hidden; transition: grid-template-columns 200ms ease; }
 #view-team.no-projects { --left: 0px; }
 #view-team.no-roles { --right: 0px; }
-#panel-projects { width: 230px; justify-self: end; }
+#panel-projects { width: var(--projects, 230px); justify-self: end; }
 #panel-roles { width: 290px; justify-self: start; }
 #page-chat.dropping { outline: 2px dashed var(--green); outline-offset: -6px; }
 @media (prefers-reduced-motion: reduce) { #view-team { transition: none; } }
@@ -214,8 +214,55 @@ button[aria-current="true"] { border-color: var(--green); }
 .usage-item:hover .usage-panel, .usage-item:focus-within .usage-panel { display: block; }
 #view-settings main { overflow: auto; padding: 12px; gap: 16px; }
 #view-settings section { max-width: 760px; }
+#view-settings section[hidden], #role-models[hidden] { display: none; }
+#settings-menu { display: flex; flex-direction: column; gap: 4px; padding: 8px; overflow: auto; min-height: 0; }
+#settings-menu button { text-align: left; background: transparent; border-color: transparent; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 100%; }
+#settings-menu button[aria-current="true"] { border-color: var(--green); }
+#view-settings #role-menu { margin: 0; padding-left: 14px; }
+#view-settings #role-menu li { padding: 1px 0; border: 0; }
 #view-settings ul, #view-settings ol { flex: none; margin: 8px 0; overflow: visible; }
 #view-settings li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; }
 .line { display: flex; flex-wrap: wrap; gap: 6px; }
 
 #compact-all { white-space: nowrap; font-size: 12px; padding-inline: 8px; }
+
+/* A side menu is made wider or narrower by dragging its right edge. */
+aside { position: relative; }
+.resizer { position: absolute; top: 0; right: 0; bottom: 0; width: 6px; cursor: col-resize; touch-action: none; z-index: 2; }
+.resizer:hover, .resizer:focus-visible, .resizer.dragging { background: var(--line); }
+#view-team.resizing { transition: none; }
+
+/* The Skill index table and the skill that is open above it. */
+#view-settings #settings-index { max-width: none; }
+#skill-search { flex: 1; max-width: 360px; }
+#skill-table { width: 100%; border-collapse: collapse; margin: 8px 0 24px; table-layout: fixed; }
+#skill-table th, #skill-table td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; font-size: 12px; }
+#skill-table th button { background: transparent; border: 0; padding: 0; font-weight: 600; }
+#skill-table th[aria-sort="ascending"] button::after { content: " ↑"; }
+#skill-table th[aria-sort="descending"] button::after { content: " ↓"; }
+#skill-table th:nth-child(1) { width: 16%; }
+#skill-table th:nth-child(3) { width: 62px; }
+#skill-table th:nth-child(4) { width: 16%; }
+#skill-table th:nth-child(5) { width: 88px; }
+#skill-table th:nth-child(6) { width: 14%; }
+#skill-table th:nth-child(7) { width: 92px; }
+#skill-table td button:not(.open) { white-space: nowrap; }
+#skill-table td:nth-child(2) div { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+#skill-table td button { font-size: 12px; }
+#skill-table td button.open { background: transparent; border: 0; padding: 0; text-align: left; text-decoration: underline; }
+.installed { color: var(--green); }
+.bone { display: block; height: 10px; border-radius: 4px; background: var(--line); animation: bone 1.2s ease-in-out infinite; }
+@keyframes bone { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .bone { animation: none; } }
+#skill-detail { width: min(720px, 90vw); max-height: 88vh; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
+#skill-detail::backdrop { background: rgb(0 0 0 / 60%); }
+#skill-apply[hidden] { display: none; }
+#skill-apply fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 8px; }
+#skill-roles label { display: flex; gap: 4px; align-items: center; }
+#cli-plugins { margin: 8px 0; }
+#skill-detail h2 { flex: 1; margin: 0; }
+#skill-text { max-height: 34vh; overflow: auto; white-space: pre-wrap; font-size: 12px; }
+#skill-detail ul.tags { list-style: none; padding: 0; margin: 8px 0 0; }
+#skill-detail ul.tags { display: flex; flex-wrap: wrap; gap: 6px; }
+#skill-detail ul.tags li { border: 1px solid var(--line); border-radius: 12px; padding: 2px 8px; }
+.tag { display: inline-block; border: 1px solid var(--line); border-radius: 10px; padding: 0 6px; margin: 0 4px 4px 0; }

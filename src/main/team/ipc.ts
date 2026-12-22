@@ -75,6 +75,11 @@ export function registerTeam(
   handle("team-browse-docs", (role) => team.browseDocs(role));
   handle("team-remove-role", (name) => team.removeRole(name));
   handle("team-plugin", (key, shown) => team.setPluginShown(key, shown));
+  handle("team-catalog", (refresh) => team.catalog.list(refresh === true));
+  handle("team-skill-preview", (id) => team.catalog.preview(String(id)));
+  handle("team-skill-install", (id, commit) => team.catalog.install(String(id), typeof commit === "string" ? commit : undefined));
+  handle("team-skill-uninstall", (id) => team.uninstallSkill(id));
+  handle("team-skill-apply", (id, role, ai, on) => team.applySkill(id, role, ai, on));
   handle("team-agy-models", () => team.agyModels());
   void team.checkAccounts().catch(() => {});
   return team;
