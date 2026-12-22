@@ -11,35 +11,36 @@ describe("/issue (AC-11, AC-13)", () => {
   it("runs the default steps in order, then asks; review leads to ready and removes the checkouts", async () => {
     const h = harness(agreeable);
     await type(h, "issue", "add dark mode");
-    expect(h.roles()).toEqual(["pm", "po", "design-lead", "tech-lead", "cybersecurity", "qa-lead"]);
+    // dev writes the whole Issue; it asks design or cybersecurity itself when its skill says so.
+    expect(h.roles()).toEqual(["dev"]);
     expect(h.view()).toMatchObject({ status: "waiting", waits: "ask", options: ["Review", "Keep draft"], issue: 7 });
     expect(h.calls[0].prompt).toContain("ai-desktop-run: run-1");
-    expect(h.calls[1].prompt).toContain("The Issue is #7");
     expect(h.events).toEqual([]);
     await press(h, "option:0");
     expect(h.view().status).toBe("done");
-    const reviewers = h.calls.slice(6);
-    expect(reviewers.map(c => c.role)).toEqual(["issue-reviewer"]);
+    const reviewers = h.calls.slice(1);
+    expect(reviewers.map(c => c.role)).toEqual(["qa"]);
+    expect(reviewers[0].sessionId).toBeUndefined();
     expect(reviewers[0].prompt).toContain("without comments");
     expect(h.events).toEqual(["add 1", "ready 7", "remove 1"]);
   });
 
   it("routes a role question back to the same session before continuing", async () => {
     let asked = false;
-    const h = harness((spec, n) => {
-      if (spec.role === "po" && !asked) {
+    const h = harness(() => {
+      if (!asked) {
         asked = true;
         return say("Which customers?\nResult: waiting for user");
       }
-      return agreeable(spec,n);
+      return say("Created.\nIssue: #7");
     });
     await type(h, "issue", "idea");
-    expect(h.view().replyRole).toBe("po");
-    expect(h.roles()).toEqual(["pm","po"]);
+    expect(h.view().replyRole).toBe("dev");
+    expect(h.roles()).toEqual(["dev"]);
     h.runner.message("Retail only");
     await h.idle();
-    expect(h.calls[2]).toMatchObject({role:"po", sessionId:"s1"});
-    expect(h.calls[2].prompt).toContain("Retail only");
+    expect(h.calls[1]).toMatchObject({role:"dev", sessionId:"s1"});
+    expect(h.calls[1].prompt).toContain("Retail only");
     expect(h.view().waits).toBe("ask");
     expect(readFileSync(join(h.sessionDir,"lifecycle.jsonl"),"utf8")).not.toContain("Retail only");
   });
@@ -52,25 +53,20 @@ describe("/issue (AC-11, AC-13)", () => {
     expect(h.events).toEqual([]);
   });
 
-  it("does not skip security or add a design tester even on a new layout", async () => {
-    const h = harness(agreeable);
-    await type(h, "issue", "new layout");
-    expect(h.roles()).toContain("cybersecurity");
-    expect(h.roles()).not.toContain("design-tester");
-  });
-
   it("rejects an incomplete body before any reviewer runs", async () => {
-    const h = harness(agreeable, {body: "## QA\nPending: qa-lead"});
+    const h = harness(agreeable, {body: "## Security\nPending: cybersecurity"});
     await type(h, "review-issue", "#7");
     expect(h.view().status).toBe("stopped");
     expect(h.roles()).toEqual([]);
   });
 
-  it("skips the parts an existing draft already has", async () => {
-    const h = harness(agreeable, { body: "## Progress\n- [x] PO\n- [x] Design\n- [ ] Technical\n" });
+  it("has dev finish the draft you name instead of making a second Issue", async () => {
+    const h = harness(agreeable, { body: "## Why\nx\n## Security\nPending: cybersecurity\n" });
     await type(h, "issue", "#7");
-    // No po, design-lead or wireframe question: those parts are ticked.
-    expect(h.roles()).toEqual(["pm", "tech-lead", "cybersecurity", "qa-lead"]);
+    expect(h.roles()).toEqual(["dev"]);
+    expect(h.calls[0].prompt).toContain("The Issue is #7");
+    expect(h.calls[0].prompt).toContain("Read the current body first");
+    expect(h.calls[0].prompt).not.toContain("No Issue exists yet");
   });
 
   it("asks for the input when typed alone", async () => {
@@ -90,7 +86,7 @@ describe("starting and stopping (AC-07, AC-09, AC-15, SEC-1)", () => {
     expect(h.chat()).toContain("There is no command /nothing.");
     h.engine.send("what next?");
     await h.engine.settled();
-    expect(h.roles()).toEqual(["pm"]);
+    expect(h.roles()).toEqual(["dev"]);
     expect(h.runner.view()).toBeUndefined();
     const busy = harness(() => "hang");
     await type(busy, "issue", "a");
@@ -101,9 +97,8 @@ describe("starting and stopping (AC-07, AC-09, AC-15, SEC-1)", () => {
 
   it("IT-03 shows no-model when every model of a role is signed out, and Try again continues", async () => {
     let signedIn = false;
-    let asked = 0;
-    // po's check passes; tech-lead's models are signed out until you sign in.
-    const h = harness(agreeable, { ready: () => ++asked === 1 || signedIn });
+    // dev's model is signed out until you sign in.
+    const h = harness(agreeable, { ready: () => signedIn });
     await type(h, "issue", "#7");
     expect(h.view()).toMatchObject({ status: "no-model", blocked: true });
     expect(h.notes).toContain("/issue: no model is available");
@@ -137,7 +132,7 @@ describe("starting and stopping (AC-07, AC-09, AC-15, SEC-1)", () => {
   });
 
   it("ignores Close while a command runs, and drops a saved command it could not have written", async () => {
-    const h = harness((spec, nth) => (spec.role === "po" ? "hang" : agreeable(spec, nth)));
+    const h = harness(() => "hang");
     await type(h, "issue", "idea");
     await press(h, "close");
     expect(h.view().status).toBe("running");
@@ -150,12 +145,14 @@ describe("starting and stopping (AC-07, AC-09, AC-15, SEC-1)", () => {
     expect(again.engine.view().chat.at(-1)!.text).toContain("could not be read");
   });
 
-  it("reads a draft's ticked parts also when you give its number after the question", async () => {
-    const h = harness(agreeable, { body: "- [x] PO\n" });
+  it("takes the draft's number also when you give it after the question", async () => {
+    const h = harness(agreeable, { body: "## Why\nx\n" });
     await type(h, "issue");
     h.runner.message("#7");
     await h.idle();
-    expect(h.roles().slice(0,2)).toEqual(["pm", "design-lead"]);
+    expect(h.roles()).toEqual(["dev"]);
+    expect(h.calls[0].prompt).toContain("The Issue is #7");
+    expect(h.view()).toMatchObject({ waits: "ask", issue: 7 });
   });
 
   it("IT-11 says what is missing and runs nothing", async () => {
@@ -168,17 +165,14 @@ describe("starting and stopping (AC-07, AC-09, AC-15, SEC-1)", () => {
 
   it("runs with one registered model", async () => {
     const h = harness(agreeable);
-    h.engine.setModels("issue-reviewer", [{ cli: "claude", model: "m", effort: "" }]);
+    h.engine.setModels("qa", [{ cli: "claude", model: "m", effort: "" }]);
     await type(h, "review-issue", "#3");
     expect(h.calls.map(c => c.choice.model)).toEqual(["m"]);
   });
 
   it("Pause then Stop ends the running role and frees the session", async () => {
     const h = harness(agreeable);
-    const first = h.start((spec, nth) => {
-      if (spec.role !== "po") return agreeable(spec, nth);
-      return "hang";
-    });
+    const first = h.start(() => "hang");
     await first.runner.start("issue", "idea");
     await h.idle();
     await first.runner.act("pause");
@@ -197,50 +191,55 @@ describe("starting and stopping (AC-07, AC-09, AC-15, SEC-1)", () => {
     const run = slow.deps.run;
     slow.deps.run = (spec, onUpdate) => {
       const handle = run(spec, onUpdate);
-      return spec.role === "po" ? { ...handle, result: gate.then(() => handle.result) } : handle;
+      return spec.role === "dev" ? { ...handle, result: gate.then(() => handle.result) } : handle;
     };
     await slow.runner.start("issue", "idea");
     await h.idle();
     await slow.runner.act("pause");
     end();
     await h.idle();
-    expect(h.roles()).toEqual(["pm","po"]);
+    expect(h.roles()).toEqual(["dev"]);
     expect(slow.runner.view()).toMatchObject({ status: "paused", issue: 7 });
     await slow.runner.act("resume");
     await h.idle();
-    expect(h.roles()).toEqual(["pm", "po", "design-lead", "tech-lead", "cybersecurity", "qa-lead"]);
+    // dev is not asked again: its finished reply counts.
+    expect(h.roles()).toEqual(["dev"]);
+    expect(slow.runner.view()).toMatchObject({ status: "waiting", waits: "ask" });
   });
 
   it("IT-05 is paused after a quit and resumes at the same step without redoing step 1", async () => {
-    const h = harness((spec, nth) => (spec.role === "design-lead" ? "hang" : agreeable(spec, nth)));
-    await type(h, "issue", "idea");
+    const h = harness((spec, nth) => (spec.role === "qa" ? "hang" : agreeable(spec, nth)));
+    saveCommand(join(h.root, "commands"), "two", "name: two\nabout: two steps\nsteps:\n  - {role: dev, do: first}\n  - {role: qa, do: second}\n  - {role: design, do: third}\n");
+    await type(h, "two");
+    expect(h.roles()).toEqual(["dev", "qa"]);
     h.runner.shutdown();
     h.engine.shutdown();
     await h.idle();
     h.calls.length = 0;
     const again = h.start(agreeable);
-    expect(again.runner.view()).toMatchObject({ status: "paused", issue: 7 });
+    expect(again.runner.view()).toMatchObject({ status: "paused", name: "two" });
     expect(h.calls).toEqual([]);
     await again.runner.act("resume");
     await h.idle();
-    expect(h.roles()).toEqual(["design-lead", "tech-lead", "cybersecurity", "qa-lead"]);
+    expect(h.roles()).toEqual(["qa", "design"]);
   });
 
   it("IT-20 finds the Issue made before a quit by its run line, so there is no second one", async () => {
     let made: number | undefined;
-    const h = harness((spec, nth) => (spec.role === "pm" ? "hang" : agreeable(spec, nth)), { found: () => made });
+    const h = harness(() => "hang", { found: () => made });
     await type(h, "issue", "idea");
     h.runner.shutdown();
     h.engine.shutdown();
     await h.idle();
     made = 9;
     h.calls.length = 0;
-    const again = h.start((spec, nth) => (spec.role === "po" ? say("It was already there.") : agreeable(spec, nth)));
+    const again = h.start(() => say("It was already there."));
     await again.runner.act("resume");
     await h.idle();
-    expect(again.runner.view()!.issue).toBe(9);
-    expect(h.calls.filter((c) => c.role === "po")).toHaveLength(1);
-    expect(h.roles().at(-4)).toBe("design-lead");
+    expect(again.runner.view()).toMatchObject({ issue: 9, waits: "ask" });
+    expect(h.roles()).toEqual(["dev"]);
+    expect(h.calls[0].prompt).toContain("The Issue is #9");
+    expect(h.calls[0].prompt).not.toContain("No Issue exists yet");
   });
 });
 
@@ -248,12 +247,13 @@ describe("/review-issue (AC-12, AC-14, AC-16)", () => {
   const concerns = (part: string): Answer => say(`Part: ${part}\nThis is missing.\nVerdict: concerns`);
 
   it("IT-08 stops at the round limit after 3 rounds; cannot bypass missing acceptance", async () => {
-    const h = harness((spec, nth) => (reviewing(spec) ? concerns("Technical") : agreeable(spec, nth)));
+    const h = harness((spec, nth) => (reviewing(spec) ? concerns("Approach") : agreeable(spec, nth)));
     await type(h, "review-issue", "#3");
     expect(h.view()).toMatchObject({ status: "round-limit", round: "round 3 of 3" });
-    expect(h.roles().filter((r) => r === "issue-reviewer")).toHaveLength(3);
-    expect(h.roles().filter((r) => r === "tech-lead")).toHaveLength(2);
-    expect(h.roles().at(-1)).toBe("pm");
+    expect(h.calls.filter(reviewing).map((c) => c.role)).toEqual(["qa", "qa", "qa"]);
+    // dev fixes after rounds 1 and 2, then sums up for you.
+    expect(h.calls.filter((c) => !reviewing(c)).map((c) => c.role)).toEqual(["dev", "dev", "dev"]);
+    expect(h.calls.at(-1)!.prompt).toContain("did not agree after 3 rounds");
     expect(h.events.filter((e) => e.startsWith("ready"))).toEqual([]);
     await press(h, "pass");
     expect(h.view().status).toBe("stopped");
@@ -263,9 +263,9 @@ describe("/review-issue (AC-12, AC-14, AC-16)", () => {
   it("starts fresh each round without prior findings", async () => {
     let round = 0;
     const h = harness((spec, nth) => {
-      if (!reviewing(spec)) return say(spec.role === "tech-lead" ? "I added the limit." : "ok");
+      if (!reviewing(spec)) return say(spec.role === "dev" ? "I added the limit." : "ok");
       round++;
-      return { reply: round <= 2 ? "Part: Technical\nx\nVerdict: concerns" : "Verdict: accept", sessionId: `r${spec.choice.cli}` };
+      return { reply: round <= 2 ? "Part: Approach\nx\nVerdict: concerns" : "Verdict: accept", sessionId: `r${spec.choice.cli}` };
     });
     await type(h, "review-issue", "#3");
     const second = h.calls.filter(reviewing)[2];
@@ -279,7 +279,7 @@ describe("/review-issue (AC-12, AC-14, AC-16)", () => {
     let limited = true;
     const h = harness((spec, nth) => (reviewing(spec) && limited ? { limit: {} } : agreeable(spec, nth)));
     await type(h, "review-issue", "#3");
-    expect(h.view()).toMatchObject({ status: "too-few-answers", unavailable: ["claude · claude-fable-5-2"] });
+    expect(h.view()).toMatchObject({ status: "too-few-answers", unavailable: ["opencode · opencode-go/hy4-flash"] });
     expect(h.events.filter((e) => e.startsWith("ready"))).toEqual([]);
     limited = false;
     await press(h, "try-again");
@@ -291,7 +291,7 @@ describe("/review-issue (AC-12, AC-14, AC-16)", () => {
   it("IT-10 asks once for a missing verdict, then waits for retry", async () => {
     const h = harness((spec, nth) => (reviewing(spec) ? say("Looks odd.") : agreeable(spec, nth)));
     await type(h, "review-issue", "#3");
-    const first = h.calls.filter(reviewing).filter((c) => c.choice.cli === "claude");
+    const first = h.calls.filter((c) => c.role === "qa");
     expect(first[1].prompt).toContain("End your reply with exactly");
     expect(h.view().status).toBe("too-few-answers");
   });
@@ -302,31 +302,35 @@ describe("/review-issue (AC-12, AC-14, AC-16)", () => {
       if (!reviewing(spec)) return say("fixed");
       asked++;
       if (asked > 1) return say("Verdict: accept");
-      return concerns("Technical\nMissing AC-1");
+      return concerns("Approach\nMissing AC-1");
     });
+    const file = "name: review-issue\nabout: by part\ntakes: issue\nsteps:\n  - {role: qa, fresh: true, review: true, fixer: owner-of-part, do: read the Issue}\n";
+    saveCommand(join(h.root, "commands"), "review-issue", file);
     await type(h, "review-issue", "#3");
-    expect(h.roles().filter((r) => r !== "issue-reviewer")).toEqual(["tech-lead", "qa-lead"]);
+    expect(h.calls.filter(reviewing)[0].prompt).toContain("Before each concern write `Part: name`");
+    // A concern about AC- lines is also qa's; parts are fixed in the order of the Issue.
+    expect(h.calls.filter((c) => !reviewing(c)).map((c) => c.role)).toEqual(["qa", "dev"]);
     expect(h.view().status).toBe("done");
   });
 
   it("waits when a fixer says you are needed, and passes your answer on", async () => {
     let fixed = 0;
     const h = harness((spec) => {
-      if (reviewing(spec)) return fixed < 2 ? concerns("Technical") : say("Verdict: accept");
+      if (reviewing(spec)) return fixed < 2 ? concerns("Approach") : say("Verdict: accept");
       fixed++;
       return say(fixed === 1 ? "Needs owner: which database?" : "done");
     });
     await type(h, "review-issue", "#3");
-    expect(h.view()).toMatchObject({ status: "waiting", waits: "owner", why: "tech-lead — which database?" });
+    expect(h.view()).toMatchObject({ status: "waiting", waits: "owner", why: "dev — which database?" });
     expect(h.runner.message("SQLite")).toBe(true);
     await h.idle();
-    expect(h.calls.filter((c) => c.role === "tech-lead")[1].prompt).toContain("SQLite");
+    expect(h.calls.filter((c) => !reviewing(c))[1].prompt).toContain("SQLite");
     expect(h.view().status).toBe("done");
   });
 
   it("IT-12 waits before the 61st run and restarts the count on Continue", async () => {
     const h = harness((spec) => say("ok"));
-    const steps = Array.from({ length: 20 }, () => "  - {role: [po, tech-lead, qa-lead, design-lead], do: x}").join("\n");
+    const steps = Array.from({ length: 20 }, () => "  - {role: [dev, design, qa, cybersecurity], do: x}").join("\n");
     saveCommand(join(h.root, "commands"), "long", `name: long\nabout: many runs\nsteps:\n${steps}\n`);
     await h.runner.start("long", "");
     await h.idle();
@@ -364,7 +368,7 @@ describe("what a command records (AC-17, AC-31, AC-32)", () => {
   });
 
   it("names no model's reply in the notification when it waits", async () => {
-    const h = harness((spec, nth) => (spec.role === "po" ? say(`Needs owner: ${SECRET}`) : agreeable(spec, nth)));
+    const h = harness((spec, nth) => (spec.role === "dev" ? say(`Needs owner: ${SECRET}`) : agreeable(spec, nth)));
     await type(h, "issue", "idea");
     expect(h.notes).toEqual(["/issue: waiting for the owner"]);
   });

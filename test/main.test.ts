@@ -27,6 +27,7 @@ describe("login status", () => {
   it("reads agy usage and never guesses logged out", () => {
     const out = '{"status":"SUCCESS","command":{"data":{"groups":[{"buckets":[{"remaining_fraction":0.934,"window":"weekly"}]}]}}}';
     expect(parseAgy(out).usage?.windows).toEqual([{ label: "weekly", leftPercent: 93 }]);
+    expect(parseAgy(out.replace('"weekly"', '"five_hour"')).usage?.windows).toEqual([{ label: "5h", leftPercent: 93 }]);
     expect(parseAgy('{"status":"ERROR"}').state).toBe("unknown");
     expect(parseAgy('{"status":"SUCCESS"}').state).toBe("unknown");
   });

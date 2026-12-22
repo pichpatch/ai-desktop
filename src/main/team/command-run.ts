@@ -6,10 +6,10 @@ import { join, resolve, sep } from "node:path";
 import { type Command, type DiscussStep, type FlatStep, flatten, loadCommands, type RoleStep, type Takes, type When } from "./commands";
 import { consult } from "./consult";
 import { assignedRoles, chosenModels, distinctModels, letter, type Participant, targetOf } from "./discuss";
-import { isPending, qaRecorded, needsOwner, numberOf, PART_OWNER, PARTS, partsOf, verdictOf, yesOrNo } from "./endings";
+import { isPending, needsOwner, numberOf, PART_OWNER, PARTS, partsOf, verdictOf, yesOrNo } from "./endings";
 import type { Deps, Engine, Tokens } from "./engine";
 import type { Hub } from "./github";
-import { choiceKey, choiceLabel, isRole, ROLES, validChoice } from "./roles";
+import { allRoles, choiceKey, choiceLabel, isRole, LEAD, validChoice } from "./roles";
 import type { Handle } from "./runner";
 
 export const MAX_COMMAND_RUNS = 60;
@@ -20,12 +20,10 @@ const QUESTIONS: Record<When, string> = {
   screen: "Does this PR change a screen?",
   ui: "Does this work change what the user sees?",
   sensitive: "Does this work touch logins, secrets, payments or personal data?",
-  "new-layout": "Did design-lead draw a new layout (a wireframe)?",
+  "new-layout": "Did design draw a new layout (a wireframe)?",
   frontend: "Does this PR change frontend files?",
   "linked-issue": "Is there a linked Issue?",
 };
-/** The Progress line of an Issue that says a role's part is already written. */
-const PROGRESS: Record<string, string> = { po: "PO", "design-lead": "Design", "design-tester": "Design", "tech-lead": "Technical", "qa-lead": "QA" };
 
 interface Reviewer {
   role: string;
@@ -49,7 +47,6 @@ interface Review {
   /** A fresh reviewer's question, and your answers: each new reviewer session is told them. */
   question?: string;
   answered?: string[];
-  design?: string;
 }
 
 interface Talk {
@@ -92,11 +89,10 @@ interface State {
   work?: { path: string; branch: string; own: boolean };
   /** The commit the last PR review round saw. */
   head?: string;
-  /** The commit code-reviewer last accepted, or you passed: only that one is marked ready. */
+  /** The commit the PR review last accepted, or you passed: only that one is marked ready. */
   accepted?: string;
   codeReviewed: boolean;
   offered?: string;
-  qaPassed?: boolean;
   fullStarted?: boolean;
   brief?: string;
   replyRole?: string;
@@ -110,8 +106,6 @@ interface State {
   msg?: number;
   runs: number;
   answers: Partial<Record<When, boolean>>;
-  /** Progress parts already ticked in an existing draft. */
-  done: string[];
   skipped: number[];
   review?: Review;
   /** The owner's answer to the last question, given to the role that asked. */
@@ -312,7 +306,6 @@ export class CommandRunner {
       sub: 0,
       runs: 0,
       answers: {},
-      done: [],
       skipped: [],
       tokens: { plan: 0, api: 0, unknown: false },
       worktrees: [],
@@ -381,18 +374,11 @@ export class CommandRunner {
     return generation === this.generation && !this.closed;
   }
 
-  /** On an existing draft, the parts already ticked are not written again. Side effect: runs gh. Test: test/team-command-run.test.ts */
+  /** Reads the Issue you named, so a number that is not one ends the command. Side effect: runs gh. Test: test/team-command-run.test.ts */
   private async readDraft(): Promise<boolean> {
     const state = this.state!;
     try {
-      const { body } = await this.deps.hub.issue(this.deps.team.project.directory, state.issue!);
-      state.issueBody = body;
-      state.done = [...body.matchAll(/^\s*- \[x\] (PO|Design|Technical|QA)\b/gim)].map((m) => m[1].toLowerCase());
-      for (const section of body.matchAll(/^## (PO|Design|Tech|Security|QA)[ \t]*$([\s\S]*?)(?=^## |(?![\s\S]))/gm)) {
-        const part = section[1] === "Tech" ? "technical" : section[1].toLowerCase();
-        state.done = state.done.filter(p => p !== part);
-        if (section[2].trim() && !isPending(section[2])) state.done.push(part);
-      }
+      state.issueBody = (await this.deps.hub.issue(this.deps.team.project.directory, state.issue!)).body;
     } catch {
       if (this.state === state && this.active()) this.end("stopped", `Issue #${state.issue} cannot be read.`);
       return false;
@@ -583,7 +569,6 @@ export class CommandRunner {
     let problem = "";
     if (pr.fork || pr.merged) problem = "PR cannot be reviewed on this branch.";
     else if (pr.branch !== work.branch) problem = `PR #${pr.number} is not from the branch ${work.branch}.`;
-    else if (work.own && !pr.draft) problem = `PR #${pr.number} is not a draft, and it is not reviewed yet. Make it a draft.`;
     else if (work.own && state.issue && !pr.closes.includes(state.issue)) {
       problem = `PR #${pr.number} has no closing reference to Issue #${state.issue}.`;
     } else if (await hub.unpushed(work.path, work.branch)) {
@@ -602,7 +587,7 @@ export class CommandRunner {
 
   /** Whether a review is of the pushed PR head: the other reviews of a branch run before the PR exists. */
   private tracksHead(step: FlatStep & RoleStep): boolean {
-    return !!step.branch && (!!step.fresh || step.roles.includes("code-reviewer"));
+    return !!step.branch && !!step.fresh;
   }
 
   /**
@@ -616,7 +601,7 @@ export class CommandRunner {
       const pr = await hub.pr(team.project.directory, state.pr);
       const moved = pr.head !== state.accepted || (await hub.unpushed(state.work.path, state.work.branch));
       if (!this.current(generation) || state.status !== "running") return;
-      if (moved) engine.notice(`PR #${pr.number} has commits that code-reviewer did not accept, so it stays a draft.`);
+      if (moved) engine.notice(`PR #${pr.number} has commits that the review did not accept, so it stays a draft.`);
       else if (pr.draft) {
         await hub.markReady(team.project.directory, pr.number);
         if (!this.current(generation)) return;
@@ -647,7 +632,7 @@ export class CommandRunner {
 
   /** Every model registered to any role, once. Test: test/team-discuss.test.ts */
   private candidates(): ModelChoice[] {
-    return distinctModels(ROLES.map((role) => this.deps.engine.models(role)));
+    return distinctModels(allRoles().map((role) => this.deps.engine.models(role)));
   }
 
   /** Who takes part: all models of the step's role, or the ones you choose. Undefined when it waits. Test: test/team-discuss.test.ts */
@@ -656,14 +641,14 @@ export class CommandRunner {
     if (step.who !== "chosen") return this.models(step.who).map((choice) => ({ role: step.who, choice }));
     if (!state.participants) {
       const list = this.candidates().map((choice, i) => `${letter(i)}) ${choiceLabel(choice)}`);
-      const how = "Reply with at least 2 letters, each with a role if you like, such as: a c:tech-lead";
+      const how = "Reply with at least 2 letters, each with a role if you like, such as: a c:qa";
       this.wait("participants", `Who takes part?\n${list.join("\n")}\n${how}`);
       return undefined;
     }
     if (state.issue && !state.rolesAsked) {
       const list = state.participants.map((p, i) => `${letter(i)}) ${choiceLabel(p.choice)}`);
-      const task = `Read the Issue. Give each participant a role that helps discuss it, one line each, like \`a: tech-lead\`.`;
-      const reply = await this.ask("pm", [this.context(), task, list.join("\n")].join("\n\n"), generation);
+      const task = `Read the Issue. Give each participant a role that helps discuss it, one line each, like \`a: qa\`.`;
+      const reply = await this.ask(LEAD, [this.context(), task, list.join("\n")].join("\n\n"), generation);
       if (reply === undefined) return undefined;
       state.participants = assignedRoles(reply, state.participants);
       state.rolesAsked = true;
@@ -688,7 +673,7 @@ export class CommandRunner {
     return lines.join("\n");
   }
 
-  /** Rounds until every model accepts, or the round limit; pm sums up each one. Test: test/team-discuss.test.ts */
+  /** Rounds until every model accepts, or the round limit; the lead role sums up each one. Test: test/team-discuss.test.ts */
   private async discuss(step: DiscussStep, generation: number): Promise<boolean> {
     const state = this.state!;
     if (!state.talk) {
@@ -748,7 +733,7 @@ export class CommandRunner {
       const task = last
         ? `Round ${talk.round} was the last. Report to the owner what is agreed and what is not.`
         : `Sum up round ${talk.round} shortly for the participants: what is agreed and what is open.`;
-      const summary = await this.ask("pm", [this.context(), task, ...said].join("\n\n"), generation);
+      const summary = await this.ask(LEAD, [this.context(), task, ...said].join("\n\n"), generation);
       if (summary === undefined) return false;
       this.log("round.end", { round: talk.round, reason: agreed ? "accept" : "concerns" });
       if (agreed) return true;
@@ -758,7 +743,7 @@ export class CommandRunner {
         this.halt("round limit");
         return false;
       }
-      talk.previous = [...said, `## pm's summary\n${summary}`].join("\n\n");
+      talk.previous = [...said, `## ${LEAD}'s summary\n${summary}`].join("\n\n");
       talk.history = `${talk.history}\n\n# Round ${talk.round}\n${talk.previous}`.slice(-40_000);
       talk.round++;
       talk.got = {};
@@ -779,14 +764,10 @@ export class CommandRunner {
     this.save();
   }
 
-  /** Whether the step is left out; undefined when the command stopped while asking pm. Test: test/team-command-run.test.ts */
+  /** Whether the step is left out; undefined when the command stopped while asking the lead role. Test: test/team-command-run.test.ts */
   private async skips(step: FlatStep, generation: number): Promise<boolean | undefined> {
     const state = this.state!;
     if (state.status !== "running") return undefined;
-    if (step.kind === "role" && step.command === "issue" && state.done.length) {
-      const part = step.roles[0] === "cybersecurity" ? "security" : PROGRESS[step.roles[0]]?.toLowerCase();
-      if (part && state.done.includes(part)) return true;
-    }
     for (const condition of step.conditions) {
       if (condition === "no-issue") {
         if (state.issue) return true;
@@ -802,7 +783,7 @@ export class CommandRunner {
           const { files } = await this.deps.hub.pr(this.deps.team.project.directory, state.pr);
           question = `Changed files:\n${files.slice(0, 200).join("\n")}\n\n${question}`;
         }
-        const reply = await this.ask("pm", `${this.context()}\n\n${question}`, generation);
+        const reply = await this.ask(LEAD, `${this.context()}\n\n${question}`, generation);
         if (reply === undefined) return undefined;
         state.answers[condition] = yesOrNo(reply);
         this.save();
@@ -894,18 +875,16 @@ export class CommandRunner {
       }
       const lines = [this.context(), `Your step: ${step.do}.`];
       const role = step.roles[state.sub];
-      if (step.command === "implement" && role === "qa-lead" && state.pr) lines.push("Update existing PR #" + state.pr + " instead of creating a second one.");
+      if (step.branch && role === "qa" && state.pr) lines.push("PR #" + state.pr + " exists: update it instead of opening a second one.");
       if (step.command === "pentest") lines.push("The target is " + state.input + ". Test only this target.");
-      if (step.command === "issue" && role !== "pm") {
-        lines.push("Read the current body, talk to the user until settled, then edit only your section. If inapplicable give a one-line reason. Skip only at explicit user request. Update the handoff.");
-      }
+      if (step.command === "issue" && state.issue) lines.push("Read the current body first and finish what is missing; a line `Pending:` marks a part that is not written yet.");
       if (!state.issue && step.command === "issue") {
         const mark = `put the line \`ai-desktop-run: ${state.run}\` in its body`;
         lines.push(`No Issue exists yet. When you create it, ${mark} and end your reply with \`Issue: #N\`.`);
       }
-      if (step.branch && !state.pr && (role === "qa" || role === "qa-lead")) {
+      if (step.branch && !state.pr && role === "qa") {
         const mark = !state.issue ? "include ai-desktop-run: " + state.run : `put \`Closes #${state.issue}\` and the line \`ai-desktop-run: ${state.run}\` in its body`;
-        lines.push(`No PR exists yet. If your step opens it, open it as a draft, ${mark} and end your reply with \`PR: #N\`.`);
+        lines.push(`No PR exists yet. If your step opens it, open it ready for review, not as a draft, ${mark} and end your reply with \`PR: #N\`.`);
       }
       if (state.note) lines.push(`The owner answered your question: ${state.note}`);
       lines.push("If only the owner can decide something, end your reply with `Needs owner: reason`.");
@@ -929,29 +908,9 @@ export class CommandRunner {
       if (reply === undefined) return false;
       if (step.command === "issue") {
         state.issue ??= numberOf(reply, "Issue");
-        if (state.issue) {
-          const before = state.issueBody;
-          state.draft = true;
-          if (!(await this.readDraft())) return false;
-          if (role !== "pm" && before) {
-            const sections = (body: string) => body.split(/^## /m).slice(1).filter(section => {
-              const name = section.split("\n")[0].trim();
-              const owner = role === "cybersecurity" ? "Security" : role === "tech-lead" ? "Tech" : PROGRESS[role];
-              return name !== owner;
-            }).map(section => section.trim()).join("\n");
-            if (sections(before) !== sections(state.issueBody ?? "")) {
-              this.wait("owner", role + " changed another section. Check the Issue and bring back its owner before continuing.");
-              return false;
-            }
-          }
-          const part = role === "cybersecurity" ? "security" : PROGRESS[role]?.toLowerCase();
-          if (part && !state.done.includes(part)) {
-            this.wait("owner", role + " left its section pending. Check the Issue before continuing.");
-            return false;
-          }
-        }
+        if (state.issue && !(await this.readDraft())) return false;
       }
-      if (step.command === "implement" && !state.issue && role === "pm") state.brief = reply;
+      if (!state.issue && step.conditions.includes("no-issue") && role === LEAD) state.brief = reply;
       if (step.once && verdictOf(reply) !== "accept") {
         if (verdictOf(reply) !== "concerns") {
           this.end("stopped", "No full-test verdict. Verify the result on the PR.");
@@ -966,17 +925,6 @@ export class CommandRunner {
       if (step.branch) state.pr ??= numberOf(reply, "PR");
       state.note = undefined;
       await this.find();
-      if (!state.issue && step.command === "implement" && role === "qa-lead") {
-        if (!state.pr) {
-          this.wait("pr", "QA Lead must open the draft PR. Enter its number.");
-          return false;
-        }
-        const draft = await this.deps.hub.pr(this.deps.team.project.directory, state.pr);
-        if (!draft.draft || draft.fork || draft.branch !== state.work?.branch || !/AC-\d/i.test(draft.body ?? "") || !/purpose/i.test(draft.body ?? "")) {
-          this.wait("owner", "Check the draft branch, purpose and AC- lines before implementation.");
-          return false;
-        }
-      }
       state.sub++;
       this.save();
     }
@@ -1001,7 +949,7 @@ export class CommandRunner {
 
   /** The reviewers of a step: every model of the role with `all`, else the role itself. */
   private reviewers(step: FlatStep & RoleStep): Reviewer[] {
-    if (step.fresh) return step.roles.map(role => ({ role, choice: this.deps.engine.models(role)[0] }));
+    if (step.fresh) return step.roles.map(role => ({ role, choice: this.deps.engine.current(role) }));
     if (!step.all) return step.roles.map((role) => ({ role }));
     return step.roles.flatMap((role) => this.models(role).map((choice) => ({ role, choice })));
   }
@@ -1045,7 +993,7 @@ export class CommandRunner {
         const issue = state.issue ? await hub.issue(dir, state.issue) : undefined;
         if (!step.branch) {
           if (!issue || isPending(issue.body)) {
-            this.end("stopped", "Finish pending sections with /issue before review.");
+            this.end("stopped", "Finish the pending parts with /issue before review.");
             return false;
           }
           state.issueBody = issue.body;
@@ -1056,18 +1004,9 @@ export class CommandRunner {
             this.end("stopped", "Review requires a brief and AC- lines on the PR or its Issue.");
             return false;
           }
-          if (!state.qaPassed && !qaRecorded(pr.body ?? "")) {
-            const qa = await this.ask("qa", this.context() + "\nCheck only this change first. Record the result on the PR. End with Verdict: accept only on pass.", generation, state.work?.path);
-            if (!qa) return false;
-            if (verdictOf(qa) !== "accept") {
-              this.wait("owner", "Change QA did not pass.");
-              return false;
-            }
-            state.qaPassed = true;
-          }
           state.answers.security = /\bSEC-\d/i.test(spec) || /\bsecurity\b|cybersecurity/i.test(state.input);
           if (step.include && Object.values(step.include).includes("screen")) {
-            const answer = await this.ask("pm", this.context(false, true) + "\nChanged files:\n" + pr.files.join("\n") +
+            const answer = await this.ask(LEAD, this.context(false, true) + "\nChanged files:\n" + pr.files.join("\n") +
               "\nDoes this PR change a screen? If yes give the built app address on a URL: line. End with yes or no.", generation);
             if (answer === undefined) return false;
             state.answers.screen = yesOrNo(answer);
@@ -1078,7 +1017,7 @@ export class CommandRunner {
         review.notes = [];
         review.who = this.reviewers(step).filter(r => !step.include?.[r.role] || state.answers[step.include[r.role]]);
         if (!review.who.length) throw new Error("No reviewer selected.");
-        review.blocked = review.design = undefined;
+        review.blocked = undefined;
         this.save();
       }
       const pending = review.who.filter((r) => !review.got[this.key(r)]);
@@ -1111,13 +1050,6 @@ export class CommandRunner {
         this.halt("missing verdict");
         return false;
       }
-      if (review.design) {
-        const decision = await this.ask("design-lead", "Decide each design finding. Decline with reasons or require a fix. End with Verdict: accept or Verdict: concerns.\n" + review.design, generation, state.work?.path);
-        if (decision === undefined) return false;
-        const tester = review.who.find(r => r.role === "design-tester")!;
-        this.record(review, this.key(tester), verdictOf(decision) ?? "concerns", review.design + "\n" + decision);
-        review.design = undefined;
-      }
       if (step.fresh && !step.branch && state.issue) {
         const issue = await this.deps.hub.issue(this.deps.team.project.directory, state.issue);
         if (issue.body !== state.issueBody) {
@@ -1148,7 +1080,7 @@ export class CommandRunner {
       if (review.round >= step.rounds) {
         const open = Object.entries(review.open).map(([who, text]) => `## ${who}\n${text}`);
         const task = `The review did not agree after ${review.round} rounds. Tell the owner shortly what is agreed and what is not:`;
-        const report = await this.ask("pm", [this.context(), task, ...open].join("\n\n"), generation);
+        const report = await this.ask(LEAD, [this.context(), task, ...open].join("\n\n"), generation);
         if (report === undefined) return false;
         state.status = "round-limit";
         state.why = `Still concerns after ${review.round} rounds. Only you can pass this.`;
@@ -1171,12 +1103,11 @@ export class CommandRunner {
   /** Records that every reviewer accepted; for an Issue review, sets its label. Side effect: may run gh. Test: test/team-command-run.test.ts */
   private async passed(step: FlatStep & RoleStep): Promise<boolean> {
     const state = this.state!;
-    if (step.command === "implement" && step.roles.includes("qa")) state.qaPassed = true;
-    if (step.roles.includes("code-reviewer") && step.branch) {
+    if (this.tracksHead(step)) {
       state.codeReviewed = true;
       state.accepted = state.head;
     }
-    if (step.roles.includes("issue-reviewer") && state.issue) {
+    if (step.fresh && !step.branch && state.issue) {
       await this.deps.hub.setReady(this.deps.team.project.directory, state.issue);
       this.deps.engine.notice(`Issue #${state.issue} is now "ready-to-implement".`);
     }
@@ -1186,12 +1117,12 @@ export class CommandRunner {
   /** Who fixes the open concerns: the step's fixer, or each owner of a named part. Test: test/team-command-run.test.ts */
   private async fixers(step: FlatStep & RoleStep, review: Review, generation: number): Promise<string[] | undefined> {
     if (step.fixer !== "owner-of-part") return [step.fixer!];
-    const texts = Object.values(review.open).map(t => /\bAC-/i.test(t) ? t + "\nPart: QA Preparation" : t);
+    const texts = Object.values(review.open).map(t => /\bAC-/i.test(t) ? t + "\nPart: Acceptance criteria" : t);
     const unread = texts.filter((text) => !partsOf(text).length);
     let all = texts.join("\n");
     if (unread.length) {
       const task = `For each part these review concerns are about, write one line \`Part: name\` with a name from: ${PARTS.join(", ")}.`;
-      const assign = await this.ask("pm", [this.context(), task, ...unread].join("\n\n"), generation);
+      const assign = await this.ask(LEAD, [this.context(), task, ...unread].join("\n\n"), generation);
       if (assign === undefined) return undefined;
       all += `\n${assign}`;
     }
@@ -1200,7 +1131,8 @@ export class CommandRunner {
       this.wait("owner", "No section owner identified. Check the findings before retrying.");
       return undefined;
     }
-    return parts.map(part => PART_OWNER[part]);
+    // One role may own several parts; it fixes them in one turn.
+    return [...new Set(parts.map(part => PART_OWNER[part]))];
   }
 
   /** The fixers in turn; false when the command stops here. Test: test/team-command-run.test.ts */
@@ -1220,7 +1152,7 @@ export class CommandRunner {
       if (state.note) lines.push(`The owner answered your question: ${state.note}`);
       if (this.tracksHead(step)) lines.push("Fix blockers, test only changed code, reply to each finding, then push with `git push origin HEAD:" + state.work?.branch + "`. Report disagreement as Verdict: disagree.");
       else if (step.command === "implement") lines.push("Correct only your part and report. Never weaken tests. Commit without pushing.");
-      if (role === "pm") lines.push("Get the user's words before editing User requirement.");
+      if (step.fixer === "owner-of-part" && role === LEAD) lines.push("Get the user's words before editing Why or What.");
       const reply = await this.ask(role, lines.join("\n\n"), generation, this.workFolder(step));
       if (reply === undefined) return false;
       state.note = undefined;
@@ -1261,7 +1193,7 @@ export class CommandRunner {
   ): Promise<void> {
     const key = this.key(reviewer);
     if (step.fresh || step.all) delete this.state!.sessions[key];
-    const address = reviewer.role === "design-tester" && this.state!.reviewURL ? "\nBuilt app: " + this.state!.reviewURL : "";
+    const address = reviewer.role === "design" && this.state!.reviewURL ? "\nBuilt app: " + this.state!.reviewURL : "";
     const full = this.reviewRequest(step, review, false, true) + address;
     const request = this.reviewRequest(step, review, !!this.state!.sessions[key], true);
     const participant = { role: reviewer.role, choice: reviewer.choice! };
@@ -1269,7 +1201,6 @@ export class CommandRunner {
     const reply = await this.turn(participant, key, request, full, apart, index, review.round, generation, review.head);
     if (reply !== undefined) {
       if (needsOwner(reply)) review.blocked = reviewer.role + ": " + needsOwner(reply);
-      if (reviewer.role === "design-tester" && verdictOf(reply) !== "accept") review.design = reply;
       if (verdictOf(reply)) this.record(review, key, verdictOf(reply)!, reply);
     }
   }
@@ -1329,7 +1260,7 @@ export class CommandRunner {
       state.unavailable = state.unavailable.filter((u) => u !== label);
       if (answer.sessionId) state.sessions[key] = answer.sessionId;
       engine.audit("report", role ?? "participant", choice, answer.sessionId, verdictOf(answer.reply));
-      engine.say(role ?? "participant", answer.reply, choice);
+      engine.say(role ?? "participant", answer.reply, choice, answer.usage);
       said = said ? `${said}\n${answer.reply}` : answer.reply;
       if (verdictOf(answer.reply) || (state.review && needsOwner(answer.reply))) return said;
       if (answer.sessionId) asking = "End your reply with exactly `Verdict: accept` or `Verdict: concerns`.";

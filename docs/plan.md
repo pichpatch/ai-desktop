@@ -1,6 +1,6 @@
 # Plan: AI Desktop (macOS)
 
-Status: **approved 2026-12-08.** Role sessions, asking between roles and compaction were redone in [sessions.md](sessions.md), which says what of it is built; where they differ, sessions.md wins. Step 0 done. Step 1 prototype built but **open** until signing in from the app has been tried. Findings and sources: [research.md](research.md). Screens: [clickable mockup](https://claude.ai/artifact/7TC1DKPmGr36tiPqfwmwd9) (older than this plan; where they differ, the plan wins).
+Status: **approved 2026-12-08; cut to four roles on 2026-12-22** (`dev`, `design`, `qa`, `cybersecurity`, as in the dev-team skills; `dev` took over what `pm` did for the app). Role sessions, asking between roles and compaction were redone in [sessions.md](sessions.md), which says what of it is built; where they differ, sessions.md wins. Step 0 done. Step 1 prototype built but **open** until signing in from the app has been tried. Findings and sources: [research.md](research.md). Screens: [clickable mockup](https://claude.ai/artifact/7TC1DKPmGr36tiPqfwmwd9) (older than this plan; where they differ, the plan wins).
 
 ## 1. Goal
 
@@ -13,7 +13,7 @@ Keep working when one AI hits its limit: another AI picks up the same task from 
 **Accounts**
 
 - Four CLIs: `claude`, `codex`, `opencode`, `agy`. The app never reads, copies or stores a subscription token.
-- One global subscription login per CLI, plus any number of named API-key accounts, added in Settings. A model uses your sign-in or one account of its AI (for OpenCode, of its provider); an account run is paid per use and needs no sign-in. The `agy` picker suggests what `agy models` lists. **No account has been tried with a real key.**
+- One global subscription login per CLI, plus any number of named API-key accounts, added in Settings. A model uses your sign-in or one account of its AI (for OpenCode, of its provider); an account run is paid per use and needs no sign-in. A role's agents come from `claude`, `codex`, `opencode-go/` or `anthropic/` through OpenCode only (2026-12-22); `agy` is no longer offered for a role. **No account has been tried with a real key.**
 - Not installed: a button to the official site, then sign in, check, ready. Login is checked at app start, before a run and after a failed run.
 
 **Screens**
@@ -26,21 +26,14 @@ Keep working when one AI hits its limit: another AI picks up the same task from 
 - When the selected model fails or reaches its limit, choose Try again or Change models. The app waits for your choice.
 - Deleting a project or session moves its app data to the Trash. Your directory is not touched.
 
-**Default models** (a new session gets all 16 roles; its model lists are edited in the app)
+**Default models** (a new session gets the four roles; its model lists are edited in the app)
 
 | Default | Roles |
 | --- | --- |
-| OpenCode `opencode-go/deepseek-v4.1-flash` | `pm` |
-| Claude Opus | PO, Tech Lead, QA Lead |
-| Claude Fable | Issue Reviewer |
-| Claude Sonnet | Dev, DevOps |
-| Claude Haiku | Junior Dev |
-| Codex `gpt-6.3-astra` | Design Lead |
-| Codex `gpt-6.2-sol` | Cybersecurity |
-| Codex `gpt-6-luna` | Junior Design |
-| OpenCode Go HY4 Flash | Design, QA, Code Reviewer |
-| OpenCode Go MiniMax M3.1 Flash | Design Tester |
-| OpenCode Go DeepSeek V4.1 Flash, high effort | Junior QA |
+| Claude Sonnet | `dev` |
+| Codex `gpt-6.3-astra` | `design` |
+| OpenCode Go HY4 Flash | `qa` |
+| Codex `gpt-6.2-sol` | `cybersecurity` |
 
 ## 3. App framework: Electron
 
@@ -48,7 +41,7 @@ TypeScript only, with `node-pty` and `xterm.js` for the terminal pane. Tauri is 
 
 ## 4. Each CLI
 
-Flags come from `--help` and docs, and for `agy` from tiny real runs on 2026-12-10 (agy 1.5.27). One real run on 2026-12-08 (`pm` on OpenCode, `dev` on Claude, then Codex, with a faked limit) finished a task across the handoff, so the run flags and the main events work for those three. Resuming a Claude or Codex role session has not been tried in the app, and **no limit message has been seen**, so limit detection is best effort. An `agy` role call has run through the app's adapter; a resume, a compaction and a topic have run only against stand-ins.
+Flags come from `--help` and docs, and for `agy` from tiny real runs on 2026-12-10 (agy 1.5.27). One real run on 2026-12-08 (the `pm` of that time on OpenCode, `dev` on Claude, then Codex, with a faked limit) finished a task across the handoff, so the run flags and the main events work for those three. Resuming a Claude or Codex role session has not been tried in the app, and **no limit message has been seen**, so limit detection is best effort. An `agy` role call has run through the app's adapter; a resume, a compaction and a topic have run only against stand-ins.
 
 | CLI | Agent run (all permissions) | Login check | Sign in | Usage and limit |
 | --- | --- | --- | --- | --- |
@@ -87,10 +80,10 @@ Agents can open all of these files.
 
 **One call to a role**
 
-- Each role keeps its own saved CLI session. A call resumes it and sends only what is new since that role's last call. The process ends after the answer.
+- Each of the four roles keeps its own saved CLI session. A call resumes it and sends only what is new since that role's last call. The process ends after the answer.
 - A role's first call, and any call after a change of AI or model, a compression or deletion of the chat, or a lost session, starts a new session from the files: role file, project brief, conversation (compressed at a size limit), that role's own file, the new message.
 - `config.yaml` records each role's session id.
-- **Reviewers are the exception:** `code-reviewer` and `issue-reviewer` never get the conversation or another reviewer's report. They start with their role file, the project brief and their assignment, and resume that session only across the rounds of one command.
+- **A fresh review is the exception:** a review step with `fresh: true` (`/review-issue`, `/review-pr`) runs the role in a new session each round, with its role file and its assignment only: no conversation and no other reviewer's report.
 - Measured reuse on one resumed call (research.md section 9): Codex 99%, `agy` 82%, Claude 51%, OpenCode 39%. Recording these numbers per call is not built yet.
 
 **What a role run loads**
@@ -107,13 +100,13 @@ Step 2 compares one role call before and after. The saving is not measured yet.
 
 **Who talks to whom**
 
-- A message with no `@` goes to `pm` only. You can `@` any role.
-- An agent asks another by ending its reply with `@role: request`. The app reads this only from the agent's final reply, never from files or command output, shows it in the chat, runs that role and logs both sides.
-- `pm` may `@` any role but `devops`, which only you call. `dev`, `qa` and `design` may `@` their junior. Others report back: once the roles asked have answered, the role that asked runs again with their answers. At most 3 levels deep and 10 runs per message of yours, then the app asks you.
-- Main chat members: `pm`, plus `po`, `tech-lead`, `design-lead`, `qa-lead`, `devops`, `cybersecurity` when you or `pm` bring them in (by `@` or `team_ask`). Any other role answers once and does not join. Members stay for the feature.
-- Team discussion (`/discuss <topic>`): each member gives one view, then `pm` summarizes and asks you to decide. Those runs have no team tools and nothing they ask for runs. Not while a command is unfinished.
-- Brainstorm (when you say `brainstorm`): the app runs the models in the skills' participants table on the role for that topic, shows and logs them, and `pm` moderates until they agree.
-- Juniors are started with `@junior-dev`, `@junior-qa` or `@junior-design`, never as a sub-agent or CLI command of the senior's own, so they show in the app and use your models.
+- A message with no `@` goes to `dev`. You can `@` any role, or click one to talk to it directly.
+- An agent gives another role work by ending its reply with `@role: request`. The app reads this only from the agent's final reply, never from files or command output, shows it in the chat, runs that role and logs both sides.
+- Any role may `@` any other. Once the roles asked have answered, the role that asked runs again with their answers. At most 3 levels deep and 10 runs per message of yours, then the app asks you.
+- Main chat members: `dev`, plus each role you or another role bring in (by `@` or `team_ask`). Members stay for the feature.
+- Team discussion (`/discuss <topic>`): each member gives one view, then `dev` summarizes and asks you to decide. Those runs have no team tools and nothing they ask for runs. Not while a command is unfinished.
+- Brainstorm (`/brainstorm`): the models you choose discuss a topic, each on a role if you give one, and `dev` sums up each round until they agree.
+- `dev` also answers the app's own yes or no questions about a piece of work (does it change a screen, does it touch secrets).
 - A message to a busy role queues, with an Interrupt button: the run stops, your message runs next in a new session, and it is told what the stopped run changed.
 - One agent runs at a time per project folder (version 1 so far).
 
@@ -131,11 +124,10 @@ Step 2 compares one role call before and after. The saving is not measured yet.
 
 **Role skills**
 
-- Source: your dev-team skills folder (configurable). Each of the 16 roles has its own skill, with shared rules under `shared/`.
-- The app builds one file per role: the role's skill plus the shared skills it loads. Links to other roles become role names. Shared links are followed recursively. CLI workflows are excluded.
-- `devops` also has a health-check script and example files, which are copied beside its role file.
-- A short app section at the end overrides how the host works: you are this role, ask other roles with `@` (juniors too), report in the skills' own report format, and end with the lines the app reads (`@role:`, `Verdict:`, `Part:`, `Needs owner:`, `Issue: #N`, `PR: #N`). No `pentest` role file is built.
-- The dev-team installer adds "load the `pm` skill" to each CLI's global instructions. Role runs keep those, so the app's first message names the role.
+- Source: your dev-team skills folder (configurable): one standalone skill per role, with no shared rules and no links outside its folder.
+- The app builds one file per role: the role's skill, with links to other roles as role names.
+- A short app section at the end overrides how the host works: you are this role, give other roles work with `@` and ask them questions with `team_ask`, report in the skills' own report format, and end with the lines the app reads (`@role:`, `Verdict:`, `Part:`, `Needs owner:`, `Issue: #N`, `PR: #N`). No `pentest` role file is built.
+- The dev-team installer only links the four skill folders and edits no instructions file. The app's first message still names the role.
 
 **Workflow commands** (agreed in [Issue #2](https://github.com/pichpatch/ai-desktop/issues/2), which holds the full rules)
 
@@ -143,10 +135,10 @@ Only your own message starts a command. Each command is a readable file of steps
 
 | Command | What runs |
 | --- | --- |
-| `/issue` | PM confirms the request and creates or resumes a draft. PO, Design Lead, Tech Lead, Cybersecurity and QA Lead write their own sections before the review choice. |
-| `/review-issue` | One fresh reviewer checks the body. Owners fix findings. QA Lead owns AC lines. A ready verdict on the current body sets `ready-to-implement`. |
-| `/implement` | A ready Issue becomes `in-progress`. For a brief without an Issue, PM confirms the requirement and QA Lead opens the draft with acceptance criteria. Design finishes UI first. QA prepares cases before Dev builds. QA checks the change and publishes the draft, then review starts. |
-| `/review-pr` | Code Reviewer always joins. Security joins for SEC requirements or on request. Design Tester joins for screen changes. Design Lead decides on reported design findings. |
+| `/issue` | `dev` confirms the request and creates or resumes a draft from its own template, asking `design` and `cybersecurity` itself when needed. Then the review choice. |
+| `/review-issue` | A fresh `qa` checks the body and its AC lines. `dev` fixes findings. A ready verdict on the current body sets `ready-to-implement`. |
+| `/implement` | A ready Issue becomes `in-progress`. For a brief without an Issue, `dev` confirms the requirement and AC lines with you. `design` builds the components first when the work changes a screen. `dev` builds. `qa` tests and reviews; `dev` fixes. `cybersecurity` reviews sensitive work. Then `qa` pushes and opens the PR, ready for review. |
+| `/review-pr` | A second look at any PR: a fresh `qa` always, `cybersecurity` for SEC requirements or on request, `design` for screen changes. `dev` fixes every finding. |
 | `/brainstorm` | Chosen models discuss a topic until they agree. |
 | `/pentest` | Security reports findings as draft Issues. Start `/review-issue` separately. |
 
@@ -154,7 +146,7 @@ Only your own message starts a command. Each command is a readable file of steps
 
 - `commands.ts` validates YAML and expands nested commands. `command-run.ts` runs that snapshot and persists the current step in `command.yaml`. Local overrides continue to take precedence. Reset a customized command in Commands to adopt its new default.
 - A `role` review can use `fresh: true` and an `include` map for conditional reviewers. Every participating role uses its selected model in an independent checkout. Reviewers start together. Each new head requires fresh verdicts. Three total rounds is the limit.
-- A passing PR review changes a draft to ready for review. The following `ask` step offers Run full test or Skip full test. Approval is valid for one head only. The `once: true` QA step stops on interruption. Dev fixes failures and reruns only the failed cases, recording the note in the PR. The app never merges.
+- A passing `/review-pr` marks a PR that is still a draft ready for review. The following `ask` step offers Run full test or Skip full test. Approval is valid for one head only. The `once: true` `qa` step stops on interruption. Dev fixes failures and reruns only the failed cases, recording the note in the PR. The app never merges.
 - After a merge, `/implement merged #11` verifies PR 11, moves linked in-progress Issues to `waiting-to-deploy` and asks Dev for cleanup. Existing labels containing spaces need renaming in repositories that use them.
 - A stopped implementation can resume from the same feature with its Issue number. Forks and default-branch PRs are refused.
 - `/brainstorm` retains its participant picker and discussion rounds.
@@ -201,7 +193,7 @@ If step 2 fails, stop and rethink.
 | Full permissions: nothing in the app stops a destructive command or a push to the default branch | Your choice; skills control it. GitHub branch protection would enforce the push rule. |
 | A CLI does not report limits in a stable way | Match the error, and let you press "Switch" |
 | Resumed calls still reuse little of the cache (Claude, OpenCode) | Record per call; look into it in step 2 |
-| A small `pm` model writes `@` requests wrongly | Checked in step 2; change `pm`'s model if so |
+| A small model writes `@` requests wrongly | Checked in step 2; change that role's model if so |
 | Skills written for Claude Code behave differently in other CLIs | Checked in step 2 |
 | CLI updates change flags or output | One adapter per CLI, version check, tests against recorded output |
 | Logs hold whatever agents print, including secrets | Folder readable by you only; sign-in pane not recorded |

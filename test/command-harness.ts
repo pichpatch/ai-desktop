@@ -17,12 +17,15 @@ const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
 export const say = (reply: string): Answer => ({ reply, sessionId: "s1" });
-export const reviewing = (spec: RunSpec) => spec.role === "issue-reviewer";
-/** A team that writes the Issue, says no to pm's questions and accepts every review. */
+/** A run that is asked for a verdict: a review, by a role or by a fresh reviewer. */
+export const reviewing = (spec: RunSpec) => spec.prompt.includes("`Verdict: accept` or `Verdict: concerns`");
+/** A yes or no question of the app to the lead role. */
+export const judging = (spec: RunSpec) => spec.role === "dev" && /yes or no/.test(spec.prompt.split("## Your task now").at(-1)!);
+/** A team that writes the Issue, says no to the app's questions and accepts every review. */
 export const agreeable: Behave = (spec) => {
-  if (spec.role === "pm" && spec.prompt.includes("Confirm Purpose")) return say("Created.\nIssue: #7");
-  if (spec.role === "pm") return say("no");
-  return say(reviewing(spec) || spec.role === "design-tester" ? "Fine.\nVerdict: accept" : "Written.");
+  if (spec.role === "dev" && spec.prompt.includes("Confirm the requirement")) return say("Created.\nIssue: #7");
+  if (judging(spec)) return say("no");
+  return say(reviewing(spec) ? "Fine.\nVerdict: accept" : "Written.");
 };
 
 export function harness(
@@ -51,7 +54,7 @@ export function harness(
   const events: string[] = [];
   const notes: string[] = [];
   let labels = options.labels ?? ["draft"];
-  let body = options.body ?? "";
+  const body = options.body ?? "";
   const pr: Pr = { body: "Purpose: demo\nAC-1 works\nQA: passed", number: 11, branch: "", head: "aaaaaaa1", closes: [7], files: ["src/main.ts"], fork: false, draft: true, ...options.pr };
   const hub: Hub = {
     hasCommit: async () => !options.noCommit,
@@ -105,8 +108,6 @@ export function harness(
           const result = new Promise<RunResult>((resolve) => (end = resolve));
           return { result, stop: (why: StopWhy) => end({ stopped: why }) };
         }
-        const section = /write only the (PO|Design|Tech|Security|QA) section/.exec(spec.prompt)?.[1];
-        if (section && answer.reply) body += "\n## " + section + "\nCompleted\n";
         for (const update of answer.updates ?? []) onUpdate(update);
         return { result: Promise.resolve(answer), stop: () => {} };
       },

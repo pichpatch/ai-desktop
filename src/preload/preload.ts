@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 const api: DesktopApi = {
   status: () => ipcRenderer.invoke("status"),
@@ -24,6 +24,9 @@ const team: TeamApi = {
   createProject: (name, brief) => ipcRenderer.invoke("team-create-project", name, brief),
   createSession: (project) => ipcRenderer.invoke("team-create-session", project),
   openSession: (project, session) => ipcRenderer.invoke("team-open-session", project, session),
+  renameSession: (project, session, name) => ipcRenderer.invoke("team-rename-session", project, session, name),
+  deleteSession: (project, session) => ipcRenderer.invoke("team-delete-session", project, session),
+  forkSession: (project, session) => ipcRenderer.invoke("team-fork-session", project, session),
   send: (text) => ipcRenderer.invoke("team-send", text),
   act: (action, role) => ipcRenderer.invoke("team-act", action, role),
   command: (action) => ipcRenderer.invoke("team-command", action),
@@ -32,10 +35,14 @@ const team: TeamApi = {
   removeCommand: (name) => ipcRenderer.invoke("team-remove-command", name),
   setModels: (role, models) => ipcRenderer.invoke("team-set-models", role, models),
   chooseSkillsFolder: () => ipcRenderer.invoke("team-skills-folder"),
+  // Only a file you dropped has a path; anything else gives "".
+  pathForFile: (file) => webUtils.getPathForFile(file),
   settings: () => ipcRenderer.invoke("team-settings"),
   addAccount: (name, cli, key, provider) => ipcRenderer.invoke("team-add-account", name, cli, key, provider),
   removeAccount: (id) => ipcRenderer.invoke("team-remove-account", id),
   setDefaultModels: (role, models) => ipcRenderer.invoke("team-default-models", role, models),
+  saveRole: (name, skill, editing) => ipcRenderer.invoke("team-save-role", name, skill, editing),
+  removeRole: (name) => ipcRenderer.invoke("team-remove-role", name),
   setPluginShown: (key, shown) => ipcRenderer.invoke("team-plugin", key, shown),
   agyModels: () => ipcRenderer.invoke("team-agy-models"),
   onRunEnded: (listener) => {
@@ -43,6 +50,9 @@ const team: TeamApi = {
   },
   onChanged: (listener) => {
     ipcRenderer.on("team-changed", () => listener());
+  },
+  onLive: (listener) => {
+    ipcRenderer.on("team-live", (_event, runs) => listener(runs));
   },
 };
 

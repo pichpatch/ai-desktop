@@ -72,12 +72,7 @@ export const DEFAULTS: Record<string, string> = {
 about: Take an idea to a GitHub Issue
 takes: issue
 steps:
-  - {role: pm, do: "Confirm Purpose and Requirement with the user. Check for duplicates. Create a draft Issue from the template with User requirement and Pending: role in each other section, or resume the named draft. Record explicit skips as Skipped by the user. Start the handoff."}
-  - {role: po, do: write only the PO section}
-  - {role: design-lead, do: write only the Design section}
-  - {role: tech-lead, do: write only the Tech section}
-  - {role: cybersecurity, do: write only the Security section}
-  - {role: qa-lead, do: write only the QA section including AC- lines}
+  - {role: dev, do: "Confirm the requirement with the user. Check for duplicates. Create a draft Issue from your template with AC- lines, or resume the named draft. Ask design for the wireframe and cybersecurity for SEC- requirements when your skill says so."}
   - ask: Review it now?
     options: [{label: Review, then: continue}, {label: Keep draft, then: stop}]
   - {run: review-issue}
@@ -86,7 +81,7 @@ steps:
 about: Review the current Issue body with a fresh reviewer
 takes: issue
 steps:
-  - {role: issue-reviewer, fresh: true, review: true, fixer: owner-of-part, do: "Read the whole Issue body without comments. Post one comment. Propose incorrect or missing AC- lines under Part: QA Preparation. Never edit the Issue."}
+  - {role: qa, fresh: true, review: true, fixer: dev, do: "Read the whole Issue body without comments. Check that it can be built and that every AC- line can be tested. Post one comment with incorrect or missing AC- lines. Never edit the Issue."}
 `,
   implement: `name: implement
 about: Build a ready Issue or a confirmed brief
@@ -94,27 +89,23 @@ takes: issue
 requires_label: ready-to-implement
 otherwise: issue
 steps:
-  - {role: pm, when: no-issue, do: "Confirm purpose and requirement with the user before proceeding. Record the confirmed brief and concerns in the handoff. Never create an Issue."}
-  - {role: qa-lead, when: no-issue, do: "Write AC- lines. Request other leads only if needed. Create the draft PR with purpose, requirements, AC- lines and concerns. Use an initial empty commit if the branch has no changes. Return its number."}
-  - {role: design, when: ui, do: "Finish all UI and stories first. For a new page or layout request @design-tester and resolve blockers before reporting."}
-  - {role: design-lead, when: ui, review: true, fixer: design, do: "Approve every story and resolve design findings. Ask the user to approve new layouts."}
-  - {role: tech-lead, when: ui, do: write the UI test map}
-  - {role: qa, do: write test cases before implementation}
-  - {role: dev, do: "Build with tests and commit. Never push or open the PR. Request design approval for any missing component."}
-  - {role: qa, review: true, fixer: dev, do: "Test only the change with junior-qa for UI and validation. On recheck rerun failed cases only. Accept only when passed."}
-  - {role: qa, do: "Push and open the draft PR or update the existing draft with brief, AC- lines and QA result. Report the PR number."}
-  - {run: review-pr}
+  - {role: dev, when: no-issue, do: "Confirm the purpose, the requirement and the AC- lines with the user before building. Reply with the confirmed brief and its AC- lines. Never create an Issue."}
+  - {role: design, when: ui, do: "Build the components and stories this work needs first and commit them. Ask the user to approve a new layout. Never push."}
+  - {role: dev, do: "Build with tests and commit. Never push or open the PR. Ask design for any missing component."}
+  - {role: qa, review: true, fixer: dev, do: "Test and review only this change against its AC- lines. On recheck rerun the failed and affected cases only. Accept only when it passed."}
+  - {role: cybersecurity, when: sensitive, review: true, fixer: dev, do: "Review this change against its SEC- requirements. Accept only with no blocking finding."}
+  - {role: qa, do: "Run the push check, push the branch and open the PR ready for review, not as a draft, with the brief, the AC- lines with their results and your verdict. Report the PR number."}
 `,
   "review-pr": `name: review-pr
 about: Review together and offer one full test
 takes: pr
 steps:
-  - role: [code-reviewer, cybersecurity, design-tester]
-    include: {cybersecurity: security, design-tester: screen}
+  - role: [qa, cybersecurity, design]
+    include: {cybersecurity: security, design: screen}
     fresh: true
     review: true
     fixer: dev
-    do: "Review this PR in your own domain. Post one comment. Never merge."
+    do: "Review this PR in your own domain: qa tests the change and reviews the code, cybersecurity reviews its security, design reviews the changed screens. Post one comment. Never merge."
   - ask: Run the full test once on this reviewed commit?
     options: [{label: Run full test, then: continue}, {label: Skip full test, then: stop}]
   - {role: qa, once: true, do: "Run the full suite once. Comment the result on the PR. List failed cases and end with Verdict: concerns on failures or Verdict: accept on success."}

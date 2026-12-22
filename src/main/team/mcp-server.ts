@@ -12,7 +12,7 @@ export const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        to: { type: "string", description: "The role to ask, for example design-lead" },
+        to: { type: "string", description: "The role to ask, for example qa" },
         question: { type: "string", description: "The question, with why it matters and your two options" },
         refs: { type: "array", items: { type: "string" }, description: "file#section references" },
       },

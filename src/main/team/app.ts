@@ -14,7 +14,8 @@ import { commandList, loadCommands, parseCommand, removeCommand, saveCommand } f
 import { TeamBridge } from "./bridge";
 import { Availability, createLock, type Deps, Engine } from "./engine";
 import { hub, programRunner } from "./github";
-import { defaultModels, nameAccounts, ROLES } from "./roles";
+import { Meter } from "./meter";
+import { allRoles, defaultModels, LEAD, nameAccounts, nameRoles } from "./roles";
 import { type Handle, runCli, stopAllRuns } from "./runner";
 import { buildSkillIndex, listPlugins } from "./skill-index";
 import { buildSkills } from "./skills";
@@ -71,6 +72,7 @@ export class TeamApp {
   private path = "";
   private skillsError = "";
   private readonly accounts: Accounts;
+  private readonly meter: Meter;
   private agyList: string[] = [];
 
   /** Side effect: creates the app folder. Checked by: pnpm smoke:team. */
@@ -83,10 +85,14 @@ export class TeamApp {
     vault: Vault = NO_VAULT,
     /** A role run ended, so the usage may have changed. */
     private readonly ran: () => void = () => {},
+    /** A reply in progress grew. */
+    live: () => void = () => {},
   ) {
     this.store = new Store(root);
+    this.meter = new Meter(this.store, live, changed);
     this.accounts = new Accounts(this.store, vault);
     nameAccounts((id) => this.accounts.name(id));
+    nameRoles(() => this.store.customRoles());
     this.skillsError = this.buildRoles();
     // Until it listens, runs simply have no team tools.
     void this.bridge.listen().catch(() => {});
@@ -100,7 +106,7 @@ export class TeamApp {
   /** Writes the role files again; returns why it cannot, or "". Side effect: writes skills/. Checked by: pnpm smoke:team. */
   private buildRoles(): string {
     try {
-      buildSkills(this.store.skillsFolder(), this.skillsDir);
+      buildSkills(this.store.skillsFolder(), this.skillsDir, this.store.roleSkills());
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
@@ -167,8 +173,9 @@ export class TeamApp {
     const hidden = this.store.hiddenPlugins();
     return {
       accounts: this.accounts.list(),
-      roles: [...ROLES],
-      models: Object.fromEntries(ROLES.map((role) => [role, saved[role] ?? defaultModels(role)])),
+      roles: allRoles(),
+      customRoles: this.store.roleSkills(),
+      models: Object.fromEntries(allRoles().map((role) => [role, saved[role] ?? defaultModels(role)])),
       skillsFolder: this.store.skillsFolder(),
       plugins: listPlugins(this.userHome).map((p) => ({ ...p, shown: !hidden.includes(p.key) })),
     };
@@ -191,6 +198,30 @@ export class TeamApp {
   setDefaultModels(role: unknown, models: unknown): void {
     this.store.setDefaultModels(String(role), models);
     this.changed();
+  }
+
+  /** Saves a role of yours; returns why not, else "". Side effects: writes roles/ and the role files. Test: test/team-roles.test.ts */
+  saveRole(name: unknown, skill: unknown, editing: unknown): string {
+    const why = this.store.saveRole(String(name), String(skill), editing === true);
+    if (why) return why;
+    this.skillsError = this.buildRoles();
+    this.changed();
+    return "";
+  }
+
+  /** Removes a role of yours when nothing uses it; returns why not, else "". Side effect: removes files. Test: test/team-roles.test.ts */
+  removeRole(name: unknown): string {
+    const role = String(name);
+    if (!this.store.customRoles().includes(role)) return `There is no role of yours named ${role}.`;
+    if ([...this.engines.values()].some((engine) => engine.holds(role))) return `${role} still has work. Stop it first.`;
+    if ([...this.runners.values()].some((runner) => !["done", "stopped", undefined].includes(runner.view()?.status))) {
+      return "A command is not finished. Stop or close it first.";
+    }
+    for (const engine of this.engines.values()) engine.dropRole(role);
+    this.store.removeRole(role);
+    this.skillsError = this.buildRoles();
+    this.changed();
+    return "";
   }
 
   /** Side effects: writes settings.yaml and the skill index. Test: test/team-app.test.ts */
@@ -222,7 +253,7 @@ export class TeamApp {
       ready: (cli, choice) => this.ready(cli, choice),
       account: (choice) => (choice.account ? { name: this.accounts.name(choice.account), problem: this.accounts.problem(choice) } : undefined),
       api: (choice) => isPayAsYouGo(choice, this.verdicts.get(choice.cli)),
-      run: (spec, onUpdate) => this.run(spec, onUpdate),
+      run: (spec, onUpdate) => this.meter.track(sessionDir, spec, onUpdate, (update) => this.run(spec, update)),
       gitState,
       availability: this.availability,
       lock: this.lock,
@@ -306,12 +337,22 @@ export class TeamApp {
     this.changed();
   }
 
+  /** The replies in progress of the open feature. Checked by: pnpm smoke:team. */
+  live(): LiveRun[] {
+    return this.opened ? this.meter.running(this.store.sessionDir(this.opened.project, this.opened.session)) : [];
+  }
+
   /** Everything the window shows. Checked by: pnpm smoke:team. */
   view(): TeamView {
     let open: TeamView["open"];
     let sessionError = "";
     try {
-      if (this.opened) open = { ...this.opened, ...this.current().view(), command: this.runner().view() };
+      if (this.opened) {
+        const session = this.current().view();
+        const used = this.meter.usage(this.store.sessionDir(this.opened.project, this.opened.session));
+        const roles = session.roles.map((role) => ({ ...role, tokens: used[role.name] }));
+        open = { ...this.opened, ...session, roles, live: this.live(), command: this.runner().view() };
+      }
     } catch (error) {
       // A damaged session file must not take the project list with it.
       sessionError = error instanceof Error ? error.message : String(error);
@@ -319,7 +360,7 @@ export class TeamApp {
     const { skillsError } = this;
     const loaded = loadCommands(this.commandsDir);
     const commands: TeamView["commands"] = [...loaded.commands.values()].map(({ name, about }) => ({ name, about }));
-    commands.push({ name: "discuss", about: "Each member gives a view, then pm sums up" });
+    commands.push({ name: "discuss", about: `Each role in the chat gives a view, then ${LEAD} sums up` });
     for (const [name, refused] of loaded.refused) commands.push({ name, about: "", refused });
     const accounts = this.accounts.list();
     return { projects: this.store.projects(), skillsFolder: this.store.skillsFolder(), skillsError, sessionError, accounts, commands, open };
@@ -355,6 +396,50 @@ export class TeamApp {
     this.changed();
   }
 
+  /** Names a feature. Side effect: writes feature.yaml. Test: test/team-app.test.ts */
+  renameSession(project: unknown, session: unknown, name: unknown): void {
+    this.store.renameSession(String(project), String(session), String(name ?? ""));
+    this.changed();
+  }
+
+  /**
+   * Deletes a feature: the app's files for it, not the CLIs' transcripts, your repository or its
+   * `.AI` files. Refused while it runs something. Side effect: removes its folder. Test: test/team-app.test.ts
+   */
+  deleteSession(project: unknown, session: unknown): void {
+    const dir = this.store.sessionDir(String(project), String(session));
+    const engine = this.engines.get(dir);
+    const runner = this.runners.get(dir);
+    if (engine?.view().running || runner?.view()?.status === "running") throw new Error("This feature is running something. Stop it first.");
+    // Its timers end before its files go, so nothing writes into a folder that is gone.
+    runner?.shutdown();
+    engine?.shutdown();
+    this.runners.delete(dir);
+    this.engines.delete(dir);
+    if (this.opened?.project === String(project) && this.opened.session === String(session)) this.opened = undefined;
+    this.store.deleteSession(String(project), String(session));
+    this.changed();
+  }
+
+  /**
+   * A new feature with the models, chat members and conversation of another. The AI sessions are
+   * not shared: each role starts a new one from its skill, its `.AI` files and the copied
+   * conversation. Side effect: writes files. Test: test/team-app.test.ts
+   */
+  forkSession(project: unknown, session: unknown): void {
+    const from = this.store.sessionDir(String(project), String(session));
+    const found = this.store.projects().find((p) => p.id === String(project))!;
+    const { roles, members } = this.store.read<{ roles?: unknown; members?: unknown }>(join(from, "config.yaml"), {});
+    const chat = this.store.read<unknown[]>(join(from, "conversation.yaml"), []);
+    const fork = this.store.createSession(String(project));
+    const to = this.store.sessionDir(String(project), fork);
+    this.store.write(join(to, "config.yaml"), { ...(roles ? { roles } : {}), ...(members ? { members } : {}) });
+    if (chat.length) this.store.write(join(to, "conversation.yaml"), chat);
+    const name = found.titles[String(session)] || String(session).replace("session-", "Feature ");
+    this.store.renameSession(String(project), fork, `${name} (fork)`);
+    this.openSession(project, fork);
+  }
+
   /**
    * Your message to the open session: a command when it starts with "/", an answer when a
    * command asks, else a message to the roles. Side effect: starts runs. Checked by: pnpm smoke:team.
@@ -372,6 +457,12 @@ export class TeamApp {
       }
       return this.current().discuss(discussion[1] ?? "");
     }
+    // Your own `/compact` is the CLI's command, not the app's: it goes to the role as typed.
+    if (/^\/compact(\s|$)/.test(message)) {
+      const engine = this.current();
+      // Not waited for: the message box is free while the CLI works.
+      return void engine.typedCompact(message).catch((error) => engine.notice(`${message} failed: ${error instanceof Error ? error.message : String(error)}`));
+    }
     const command = /^\/([a-z0-9-]+)(?:\s+([\s\S]*))?$/.exec(message);
     if (command) this.current().endTalk();
     if (command) return this.runner().start(command[1], command[2]?.trim() ?? "");
@@ -383,6 +474,16 @@ export class TeamApp {
     const engine = this.current();
     if (action === "talk") return engine.talk(typeof role === "string" ? role : undefined);
     if (action === "compact-all") return engine.compactAll();
+    if (action === "setup-docs") {
+      // The role files are built first, so the layout is the skills folder's as it is now.
+      this.skillsError = this.buildRoles();
+      return engine.setupDocs();
+    }
+    if (action === "refresh-skill") {
+      if (typeof role !== "string") throw new Error("Which role?");
+      // Not waited for: the window shows the run.
+      return void engine.refreshSkill(role).catch((error) => engine.notice(`${role} was not refreshed: ${error instanceof Error ? error.message : String(error)}`));
+    }
     if (action === "compact" || action === "new") {
       if (typeof role !== "string") throw new Error("Which role?");
       if (action === "new") return engine.newSession(role);

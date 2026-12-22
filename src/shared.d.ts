@@ -71,6 +71,8 @@ interface AccountView {
 interface SettingsView {
   accounts: AccountView[];
   roles: string[];
+  /** Your own roles with their skills. */
+  customRoles: { name: string; skill: string }[];
   /** The models a new feature's roles get. */
   models: Record<string, ModelChoice[]>;
   skillsFolder: string;
@@ -104,12 +106,33 @@ interface RoleSessionView {
 interface RoleView {
   name: string;
   state: "free" | "working" | "blocked";
+  /** The primary agent first, then up to three fallbacks. */
   models: ModelView[];
+  /** Which of `models` the role runs on now: 0 unless the ones before it are not available. */
+  using: number;
   session?: RoleSessionView;
   /** What a new session would lose (open topics), or "". */
   loses?: string;
   /** In this feature's chat. */
   member?: boolean;
+  /** Tokens used in this feature. */
+  tokens?: TokenUse;
+}
+
+/** Tokens read (the prompt, cached parts included) and written (the reply). */
+interface TokenUse {
+  read: number;
+  write: number;
+}
+
+/** A run that has not ended, with its reply so far. */
+interface LiveRun {
+  id: number;
+  role: string;
+  model: string;
+  text: string;
+  /** Epoch milliseconds. */
+  startedAt: number;
 }
 
 /** A conversation between two roles, relayed by the app. */
@@ -130,6 +153,7 @@ interface ChatEntry {
   kind: "message" | "notice";
   model?: string;
   api?: boolean;
+  tokens?: TokenUse;
 }
 
 /** Something that waits for the owner. */
@@ -173,7 +197,7 @@ interface CommandView {
   tokens: string;
   /** Buttons of an `ask` step. */
   options: string[];
-  /** pm's yes or no answers, which you can change. */
+  /** The lead role's yes or no answers, which you can change. */
   answers: { key: string; yes: boolean }[];
   msg?: number;
   /** The role of the current step, for `Change models`. */
@@ -192,6 +216,7 @@ interface SessionView {
   interrupt?: { role: string; waiting: number };
   command?: CommandView;
   topics: TopicView[];
+  live?: LiveRun[];
 }
 
 interface ProjectView {
@@ -200,6 +225,8 @@ interface ProjectView {
   directory: string;
   brief: string;
   sessions: string[];
+  /** The features you named, by folder name; the others show as "Feature N". */
+  titles: Record<string, string>;
 }
 
 interface TeamView {
@@ -215,7 +242,7 @@ interface TeamView {
   open?: SessionView & { project: string; session: string };
 }
 
-type TeamAction = "talk" | "stop" | "switch" | "continue" | "retry" | "try-again" | "compact" | "compact-all" | "new" | "interrupt";
+type TeamAction = "talk" | "stop" | "switch" | "continue" | "retry" | "try-again" | "compact" | "compact-all" | "new" | "interrupt" | "refresh-skill" | "setup-docs";
 
 interface TeamApi {
   view(): Promise<TeamView>;
@@ -223,6 +250,12 @@ interface TeamApi {
   createProject(name: string, brief: string): Promise<void>;
   createSession(project: string): Promise<void>;
   openSession(project: string, session: string): Promise<void>;
+  /** An empty name gives the feature its number back. */
+  renameSession(project: string, session: string, name: string): Promise<void>;
+  /** Refused while the feature runs something. */
+  deleteSession(project: string, session: string): Promise<void>;
+  /** A new feature with the same models, chat members and conversation; its roles start new AI sessions. */
+  forkSession(project: string, session: string): Promise<void>;
   send(text: string): Promise<void>;
   /** `role` only for "try-again" from the roles panel. */
   act(action: TeamAction, role?: string): Promise<void>;
@@ -235,15 +268,23 @@ interface TeamApi {
   removeCommand(name: string): Promise<string>;
   setModels(role: string, models: ModelChoice[]): Promise<void>;
   chooseSkillsFolder(): Promise<void>;
+  /** Where a dropped file or folder is on this Mac, "" when it has no path. */
+  pathForFile(file: File): string;
   settings(): Promise<SettingsView>;
   /** Returns why the account was not saved, else "". */
   addAccount(name: string, cli: AgentCli, key: string, provider: string): Promise<string>;
   removeAccount(id: string): Promise<void>;
   setDefaultModels(role: string, models: ModelChoice[]): Promise<void>;
   setPluginShown(key: string, shown: boolean): Promise<void>;
+  /** A new role of yours, or with `editing` its new skill; returns why it was not saved, else "". */
+  saveRole(name: string, skill: string, editing: boolean): Promise<string>;
+  /** Returns why the role was not removed, else "". */
+  removeRole(name: string): Promise<string>;
   /** The models `agy models` lists for your plan; none when it cannot be asked. */
   agyModels(): Promise<string[]>;
   /** A role run ended, so the usage may have changed. */
   onRunEnded(listener: () => void): void;
   onChanged(listener: () => void): void;
+  /** The replies in progress of the open feature, as they grow. */
+  onLive(listener: (runs: LiveRun[]) => void): void;
 }

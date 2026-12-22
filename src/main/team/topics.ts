@@ -100,8 +100,6 @@ export class Topics {
   mayAsk(from: string, to: string): string {
     if (!isRole(to)) return `There is no role named ${to}.`;
     if (from === to) return "A role cannot ask itself.";
-    if (to === "devops") return "Only the owner calls devops.";
-    if (to === "pm") return "Ask the owner's pm through your report, not as a topic.";
     return "";
   }
 

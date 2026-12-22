@@ -36,6 +36,21 @@ describe("project files", () => {
     expect(() => store.sessionDir(id, "session-9")).toThrow();
   });
 
+  it("names and deletes a feature, and numbers the next one after the highest left", () => {
+    const id = store.createProject("Named", "", root);
+    store.createSession(id);
+    store.createSession(id);
+    store.renameSession(id, "session-2", "  Login   page ");
+    expect(store.projects().find((p) => p.id === id)!.titles).toEqual({ "session-2": "Login page" });
+    store.renameSession(id, "session-2", "");
+    expect(store.projects().find((p) => p.id === id)!.titles).toEqual({});
+    store.deleteSession(id, "session-1");
+    expect(store.projects().find((p) => p.id === id)!.sessions).toEqual(["session-2"]);
+    expect(store.createSession(id)).toBe("session-3");
+    expect(() => store.deleteSession(id, "../..")).toThrow("Unknown session");
+    expect(() => store.renameSession(id, "session-9", "x")).toThrow("Unknown session");
+  });
+
   it("does not overwrite a file it cannot read", () => {
     const file = join(root, "broken.yaml");
     writeFileSync(file, "a: [");
@@ -52,16 +67,11 @@ function fakeSkills(): string {
     writeFileSync(join(source, path), text);
   };
   for (const role of [...ROLES, "pentest"]) {
-    write(`${role}/SKILL.md`, `---\nname: ${role}\n---\n\n# Skill of ${role}\n\nLoad [contract](../shared/contract/SKILL.md).\n`);
+    write(`${role}/SKILL.md`, `---\nname: ${role}\n---\n\n# Skill of ${role}\n\nRULES OF ${role}.\n`);
   }
-  write("dev/SKILL.md", "# Dev\n\nLoad [contract](../shared/contract/SKILL.md). Ask [Junior](../junior-dev/SKILL.md) and " +
-    "[security](../cybersecurity/SKILL.md). See [docs](https://example.test/x).\n");
-  write("devops/SKILL.md", "# Devops\n\nRun [health](health.py).\n");
-  write("devops/health.py", "print()\n");
-  write("compact/SKILL.md", "# Compact\nKeep decisions.");
-  write("workflows/my-issue/SKILL.md", "CLI ONLY CONTENT");
-  write("shared/nested/SKILL.md", "Nested shared rules");
-  write("shared/contract/SKILL.md", "# Contract\n\nSHARED RULES. [nested](../nested/SKILL.md). [CLI](../../workflows/my-issue/SKILL.md). More in [brainstorm](brainstorm.md).\n");
+  write("dev/SKILL.md", "---\nname: dev\n---\n\n# Dev\n\nAsk [QA](../qa/SKILL.md) and [security](../cybersecurity/SKILL.md). " +
+    "See [docs](https://example.test/x) and [notes](notes.md).\n");
+  write("other/SKILL.md", "NOT A ROLE");
   return source;
 }
 
@@ -70,12 +80,35 @@ describe("role files (AC-30)", () => {
   buildSkills(fakeSkills(), out);
   const role = (name: string) => readFileSync(join(out, `${name}.md`), "utf8");
 
-  it("builds one file for each of the 16 roles and none for pentest", () => {
-    const files = readdirSync(out).filter((f) => f.endsWith(".md")).sort();
-    expect(role("compact")).toContain("Keep decisions.");
-    expect(role("pm")).toContain("Nested shared rules");
-    expect(role("pm")).not.toContain("CLI ONLY CONTENT");
-    expect(files).toEqual([...ROLES, "compact"].map((r) => `${r}.md`).sort());
+  it("builds one file for each of the four roles and none for pentest or another folder", () => {
+    const files = () => readdirSync(out).filter((f) => f.endsWith(".md")).sort();
+    expect([...ROLES]).toEqual(["dev", "design", "qa", "cybersecurity"]);
+    expect(files()).toEqual(ROLES.map((r) => `${r}.md`).sort());
+  });
+
+  it("gives every role the folder's document layout, and drops it when it is gone", () => {
+    const source = fakeSkills();
+    writeFileSync(join(source, "docs-layout.md"), "# Document layout\nDocs live in docs/.\n");
+    const built = join(root, "built-layout");
+    buildSkills(source, built, [{ name: "analyst", skill: "Analyse." }]);
+    for (const name of [...ROLES, "analyst"]) {
+      expect(readFileSync(join(built, `${name}.md`), "utf8")).toContain("Docs live in docs/.");
+    }
+    rmSync(join(source, "docs-layout.md"));
+    buildSkills(source, built);
+    expect(readdirSync(built)).not.toContain("docs-layout.md");
+  });
+
+  it("keeps a compaction skill when the folder has one, and drops it when it is gone", () => {
+    const source = fakeSkills();
+    mkdirSync(join(source, "compact"));
+    writeFileSync(join(source, "compact", "SKILL.md"), "# Compact\nKeep decisions.");
+    const built = join(root, "built-compact");
+    buildSkills(source, built);
+    expect(readFileSync(join(built, "compact.md"), "utf8")).toContain("Keep decisions.");
+    rmSync(join(source, "compact"), { recursive: true });
+    buildSkills(source, built);
+    expect(readdirSync(built)).not.toContain("compact.md");
   });
 
   it("points every role to the skill index and lets it read a listed skill (Issue #7)", () => {
@@ -85,20 +118,24 @@ describe("role files (AC-30)", () => {
     }
   });
 
-  it("holds the skill and its shared skills, with role links as role names", () => {
+  it("holds the role's own skill only, with role links as role names", () => {
     const dev = role("dev");
-    expect(dev).toContain("SHARED RULES");
-    expect(dev).toContain("`junior-dev`");
+    expect(dev).toContain("`qa`");
     expect(dev).toContain("`cybersecurity`");
     expect(dev).toContain("https://example.test/x");
-    expect(dev).not.toMatch(/SKILL\.md|\]\(\.\./);
-    expect(role("pm")).not.toContain("name: pm");
+    expect(dev).toContain("and notes.");
+    expect(dev).not.toMatch(/SKILL\.md|\]\(\.\.|notes\.md/);
+    expect(dev).not.toContain("name: dev");
+    expect(dev).not.toContain("RULES OF");
+    expect(role("qa")).toContain("RULES OF qa.");
+    expect(role("qa")).not.toContain("RULES OF cybersecurity");
   });
 
-  it("keeps cybersecurity separate and copies the devops files", () => {
-    expect(role("code-reviewer")).not.toContain("# Skill of cybersecurity");
-    expect(readFileSync(join(out, "devops", "health.py"), "utf8")).toBe("print()\n");
-    expect(role("devops")).toContain(join(out, "devops", "health.py"));
+  it("tells each role it may give work to the other three, and how a question differs", () => {
+    expect(role("qa")).toContain("You may ask: dev, design, cybersecurity.");
+    expect(role("dev")).toContain("You may ask: design, qa, cybersecurity.");
+    expect(role("dev")).toContain("it changes nothing");
+    expect(role("dev")).toContain("Only qa pushes a new branch and opens its PR, ready for review");
   });
 
   it("AC-30 ends each file with the app section that names every reply ending and overrides the skill", () => {

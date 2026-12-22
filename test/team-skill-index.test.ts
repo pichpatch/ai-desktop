@@ -21,6 +21,8 @@ function setup() {
   const personal = join(home, ".claude", "skills");
   skill(personal, "sentry-cli", "Use Sentry");
   skill(personal, "my-x", "old team skill");
+  // A role's own skill, installed for your user: its role file already holds it.
+  skill(personal, "qa", "the role skill");
   skill(join(root, "elsewhere"), "linked", "A linked skill");
   symlinkSync(join(root, "elsewhere", "linked"), join(personal, "linked"));
   const cache = join(home, ".claude", "plugins", "cache");
@@ -55,6 +57,7 @@ describe("skill index", () => {
     const index = readFileSync(join(out, "index.md"), "utf8");
     expect(index).toContain("linked, sentry-cli");
     for (const absent of ["my-x", "hidden", "stray", "do-not-copy"]) expect(index).not.toContain(absent);
+    expect(readFileSync(join(out, "index", "personal.md"), "utf8")).not.toContain("the role skill");
     const design = readFileSync(join(out, "index", "design.md"), "utf8");
     const line = design.split("\n").find((l) => l.startsWith("- draw ("))!;
     expect(line).toContain("SKILL.md): line one line two");

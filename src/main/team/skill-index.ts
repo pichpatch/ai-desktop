@@ -2,8 +2,9 @@
 // plugins. Roles read it only when they need something their role file does not cover. The app
 // writes it itself, with no model. docs/plan.md section 5.
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { parse } from "yaml";
+import { isRole } from "./roles";
 
 const NAME_MAX = 80;
 const ENTRY_MAX = 300;
@@ -119,7 +120,9 @@ export function buildSkillIndex(home: string, out: string, hidden: string[] = []
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const taken = new Set<string>();
   const lines: string[] = [];
-  for (const { name, skills } of [{ name: "personal", skills: skillsIn(join(home, ".claude", "skills")) }, ...plugins(home).filter((p) => !hidden.includes(p.key))]) {
+  // A role's own skill, installed for your user, is already in its role file.
+  const personal = skillsIn(join(home, ".claude", "skills")).filter((s) => !isRole(basename(dirname(s.path))));
+  for (const { name, skills } of [{ name: "personal", skills: personal }, ...plugins(home).filter((p) => !hidden.includes(p.key))]) {
     const base = slug(name);
     if (!base || !skills.length) continue;
     let group = base;
