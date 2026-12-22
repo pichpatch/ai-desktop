@@ -218,6 +218,49 @@ describe("the official skills", () => {
     expect(existsSync(whole)).toBe(false);
   });
 
+  it("leaves a skill you have as it is when its plugin is downloaded for another", async () => {
+    const files: Record<string, string> = {
+      "plugins/sec/skills/one/SKILL.md": "---\nname: one\n---\nONE OLD\n",
+      "plugins/sec/skills/two/SKILL.md": "---\nname: two\n---\nTWO\n",
+    };
+    const one = "anthropic/plugins__sec__skills__one";
+    const two = "anthropic/plugins__sec__skills__two";
+    const served = { ...files };
+    let during = () => {};
+    const stand = github(files, served);
+    const { catalog, folder } = made(async (url) => {
+      if (url.endsWith("skills/two/SKILL.md")) during();
+      return stand.get(url);
+    });
+    await catalog.list(false);
+    await catalog.install(one);
+    // As installed before whole plugins were downloaded, with the repository changed since.
+    rmSync(join(folder, "anthropic", "plugins", "sec", ".plugin.json"));
+    files["plugins/sec/skills/one/SKILL.md"] = served["plugins/sec/skills/one/SKILL.md"] = "---\nname: one\n---\nONE NEW\n";
+    await catalog.list(true);
+    during = () => catalog.edit(one, "---\nname: one\n---\nMINE, written during the download\n");
+    await catalog.install(two);
+    const skill = join(folder, "anthropic", "plugins", "sec", "skills", "one");
+    expect(readFileSync(join(skill, "SKILL.md"), "utf8")).toContain("ONE OLD");
+    expect(readFileSync(join(skill, ".edited.md"), "utf8")).toContain("MINE");
+  });
+
+  it("names your text, not the downloaded one, when a skill is too long to send", async () => {
+    const files: Record<string, string> = {};
+    for (const name of ["a", "b", "c"]) files[`skills/${name}/SKILL.md`] = `---\nname: ${name}\n---\nx\n`;
+    const { catalog, folder } = made(github(files).get);
+    await catalog.list(false);
+    for (const name of ["a", "b", "c"]) {
+      const id = `anthropic/skills__${name}`;
+      await catalog.install(id);
+      catalog.edit(id, `---\nname: ${name}\n---\nSee {BASE}/here. ${"y".repeat(39_000)}`);
+      catalog.apply(id, "qa", "any", true);
+    }
+    const sent = catalog.section("qa", "claude");
+    expect(sent).toContain(`Read ${join(folder, "anthropic", "skills", "c", ".edited.md")} when your task needs it.`);
+    expect(sent).toContain(`read \`{BASE}\` as \`${folder}\``);
+  });
+
   it("finds the roles' leftover bindings of a folder deleted by hand", async () => {
     const { catalog, folder } = made(github(FILES).get);
     await catalog.list(false);

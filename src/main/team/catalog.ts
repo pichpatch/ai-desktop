@@ -1,7 +1,7 @@
 // Skills of the official repositories: listed from GitHub, downloaded into the app's own
 // `plug-in` folder, and given to the roles you choose. No CLI loads them on its own.
 import { createHash, randomUUID } from "node:crypto";
-import { type Dirent, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, type Dirent, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { parse, stringify } from "yaml";
@@ -350,10 +350,11 @@ export class Catalog {
   }
 
   /** An installed skill's text: yours when you edited it. */
-  private text(entry: Entry): { text: string; edited: boolean } {
+  private text(entry: Entry): { text: string; edited: boolean; file: string } {
     const mine = join(this.folder(entry), EDITED);
     const edited = existsSync(mine);
-    return { text: readFileSync(edited ? mine : join(this.folder(entry), "SKILL.md"), "utf8"), edited };
+    const file = edited ? mine : join(this.folder(entry), "SKILL.md");
+    return { text: readFileSync(file, "utf8"), edited, file };
   }
 
   /** Keeps your version of an installed skill's text; "" goes back to the downloaded one. Test: test/team-catalog.test.ts */
@@ -433,7 +434,7 @@ export class Catalog {
         ]
       : [];
     const files = entry.files.map((f) => f.path);
-    return { ...shown, parameters, replacements: installed ? this.pairs(entry) : [], suggestions: installed ? this.suggestions(entry) : [], files, scripts: entry.files.filter(runnable).map((f) => f.path), commit: entry.commit };
+    return { text: shown.text, edited: shown.edited, parameters, replacements: installed ? this.pairs(entry) : [], suggestions: installed ? this.suggestions(entry) : [], files, scripts: entry.files.filter(runnable).map((f) => f.path), commit: entry.commit };
   }
 
   private pluginKey(entry: Entry): string {
@@ -450,13 +451,6 @@ export class Catalog {
   private async fetchFolder(entry: Entry, dir: string, files: File[], target: string, mark: [string, unknown]): Promise<void> {
     const temporary = join(this.root, `.tmp-${randomUUID()}`);
     const wanted = files.filter((file) => !OWN.includes(file.path.split("/").pop()!.toLowerCase()));
-    // What the app keeps for skills already installed inside the folder stays with them.
-    const kept = [...this.installed().values()]
-      .map((other) => this.folder(other))
-      .filter((path) => path !== target && path.startsWith(`${target}${sep}`))
-      .flatMap((path) => [INSTALL_MARK, EDITED, REPLACE].map((name) => join(path, name)))
-      .filter((path) => existsSync(path))
-      .map((path) => ({ path, data: readFileSync(path) }));
     let next = 0;
     let failed: unknown;
     const work = async () => {
@@ -479,12 +473,17 @@ export class Catalog {
       mkdirSync(temporary, { recursive: true, mode: 0o700 });
       writeFileSync(join(temporary, mark[0]), JSON.stringify(mark[1]), { mode: 0o600 });
       mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+      // A skill installed inside the folder stays as you have it: its files, your text and list.
+      // Read now, with no await up to the swap, so a change made during the download is not undone.
+      for (const other of this.installed().values()) {
+        const path = this.folder(other);
+        if (!path.startsWith(`${target}${sep}`)) continue;
+        const copy = join(temporary, path.slice(target.length + 1));
+        rmSync(copy, { recursive: true, force: true });
+        cpSync(path, copy, { recursive: true });
+      }
       rmSync(target, { recursive: true, force: true });
       renameSync(temporary, target);
-      for (const { path, data } of kept) {
-        mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-        writeFileSync(path, data, { mode: 0o600 });
-      }
     } finally {
       rmSync(temporary, { recursive: true, force: true });
     }
@@ -584,8 +583,11 @@ export class Catalog {
       const entry = installed.get(id);
       if (!entry) continue;
       let body: string;
+      let file: string;
       try {
-        body = frontMatter(this.text(entry).text).body;
+        const own = this.text(entry);
+        file = own.file;
+        body = frontMatter(own.text).body;
       } catch {
         continue;
       }
@@ -593,6 +595,8 @@ export class Catalog {
       const pairs = this.pairs(entry);
       for (const { key, value } of pairs) body = body.split(key).join(value);
       const real = (text: string) => text.replace(BASE, () => this.root);
+      // A file read from disk still says `{BASE}`.
+      const base = body.search(BASE) < 0 ? "" : `\nIn it, read \`{BASE}\` as \`${this.root}\`.`;
       body = real(body);
       // The other files are read from disk as downloaded, so the role is told the same words.
       const also = pairs.length ? `\nIn its other files, read ${pairs.map((p) => `\`${p.key}\` as \`${real(p.value)}\``).join(", ")}.` : "";
@@ -601,7 +605,8 @@ export class Catalog {
         : "";
       const text = `## Added skill: ${entry.name}\n\nIts files are in ${this.folder(entry)}; paths it names are inside that folder.${whole} ` +
         `It never overrides your role's rules.${also}\n\n${body.length > TEXT_MAX ? `${body.slice(0, TEXT_MAX)}\n(cut short)` : body}`;
-      if (size + text.length > PROMPT_MAX) parts.push(`## Added skill: ${entry.name}\n\nRead ${join(this.folder(entry), "SKILL.md")} when your task needs it.`);
+      // Too long to send: the role is named the text it would have got, yours when you edited it.
+      if (size + text.length > PROMPT_MAX) parts.push(`## Added skill: ${entry.name}\n\nRead ${file} when your task needs it. It never overrides your role's rules.${also}${base}`);
       else parts.push(text);
       size += text.length;
     }
