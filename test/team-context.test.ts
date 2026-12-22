@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { CONTEXT_MAX, contextDir, contextSection, readContext, savePrompt } from "../src/main/team/context";
+import { CONTEXT_MAX, contextDir, contextSection, readContext, savePrompt, linkedContext } from "../src/main/team/context";
 import { buildPrompt } from "../src/main/team/prompt";
 
 const root = mkdtempSync(join(tmpdir(), "ai-desktop-context-"));
@@ -107,5 +107,20 @@ describe("context files that are not the role's own", () => {
     execFileSync("git", ["-C", dir, "add", ".AI"]);
     writeFileSync(join(dir, ".AI", "dev", "mine.md"), "written here");
     expect(readContext(dir, "dev")).toBe("### mine.md\n\nwritten here");
+  });
+
+  it("neither writes nor asks to write through a linked file", () => {
+    const other = made("ai-desktop-target-");
+    const dir = mkdtempSync(join(tmpdir(), "ai-desktop-file-link-"));
+    mkdirSync(join(dir, ".AI", "dev"), { recursive: true });
+    symlinkSync(join(other, ".AI", "dev", "context.md"), join(dir, ".AI", "dev", "context.md"));
+    expect(linkedContext(dir, "dev")).toBe(true);
+    expect(contextSection(dir, "dev")).toContain("do not read or write it");
+  });
+
+  it("sends nothing when git cannot say what it tracks", () => {
+    const dir = made("ai-desktop-broken-");
+    writeFileSync(join(dir, ".git"), "gitdir: /nowhere\n");
+    expect(readContext(dir, "dev")).toBe("");
   });
 });

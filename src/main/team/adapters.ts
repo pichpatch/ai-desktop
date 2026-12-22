@@ -1,6 +1,7 @@
 // One adapter per CLI: the arguments of a role run, and what its JSON event lines mean. The
 // event shapes are from each CLI's documented output; limit messages have not been seen yet,
 // so limit detection is best effort.
+import { randomUUID } from "node:crypto";
 import type { Verdict } from "../clis";
 
 export interface RunSpec {
@@ -60,10 +61,23 @@ const AGY_CONSULTANT = JSON.stringify({
   permissions: { deny: ["write_file(*)", "command(*)", "unsandboxed(*)", "mcp(*)", "execute_url(*)"] },
 });
 
-/** A consulted OpenCode's own agent. Set in the environment, it beats the project's config. */
-const OPENCODE_CONSULTANT = JSON.stringify({
-  agent: { "ai-desktop-consultant": { mode: "primary", permission: { edit: "deny", bash: "deny", task: "deny" } } },
-});
+/**
+ * A consulted OpenCode's own agent, which may read and nothing else: whatever is not named is
+ * refused, MCP and custom tools with it. Its name is new each run, so no project config can have
+ * set rules for it. Test: test/team-parse.test.ts
+ */
+function opencodeConsultant(folders: string[]): { name: string; config: string } {
+  const name = `ai-desktop-consultant-${randomUUID()}`;
+  const permission = {
+    "*": "deny",
+    read: { "*": "allow", "*.env": "deny", "*.env.*": "deny", "*.env.example": "allow" },
+    grep: "allow",
+    glob: "allow",
+    list: "allow",
+    external_directory: { "*": "deny", ...Object.fromEntries(folders.map((folder) => [`${folder}/*`, "allow"])) },
+  };
+  return { name, config: JSON.stringify({ agent: { [name]: { mode: "primary", permission } } }) };
+}
 
 /**
  * The arguments and input of one role run, with all permissions (the owner's decision). Skills
@@ -109,9 +123,10 @@ export function commandFor(spec: RunSpec): { args: string[]; stdin: string; env?
   const args = ["run", "--format", "json", "--dir", spec.cwd, "-m", model, "--auto"];
   if (effort) args.push("--variant", effort);
   if (spec.sessionId) args.push("--session", spec.sessionId);
-  if (spec.readOnly) args.push("--agent", "ai-desktop-consultant");
+  const consultant = spec.readOnly ? opencodeConsultant(spec.extraDirs) : undefined;
+  if (consultant) args.push("--agent", consultant.name);
   // The prompt starts with words, never with "-".
-  return { args: [...args, spec.prompt], stdin: "", env: spec.readOnly ? { OPENCODE_CONFIG_CONTENT: OPENCODE_CONSULTANT } : undefined };
+  return { args: [...args, spec.prompt], stdin: "", env: consultant && { OPENCODE_CONFIG_CONTENT: consultant.config } };
 }
 
 /** The MCP server entry of the team tools for Claude's `--mcp-config`. Test: test/team-parse.test.ts */

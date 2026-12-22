@@ -166,7 +166,11 @@ describe("pay-as-you-go (AC-27)", () => {
 it("refuses a consulted OpenCode writing and running", () => {
   const spec = { role: "qa", choice: { cli: "opencode" as const, model: "m", effort: "" }, cwd: "/p", extraDirs: [], prompt: "hi" };
   const asked = commandFor({ ...spec, readOnly: true });
-  expect(asked.args).toContain("ai-desktop-consultant");
-  expect(asked.env?.OPENCODE_CONFIG_CONTENT).toContain('"edit":"deny","bash":"deny","task":"deny"');
+  const name = asked.args[asked.args.indexOf("--agent") + 1];
+  expect(name).toMatch(/^ai-desktop-consultant-/);
+  expect(commandFor({ ...spec, readOnly: true }).args).not.toContain(name);
+  const agent = JSON.parse(asked.env!.OPENCODE_CONFIG_CONTENT).agent[name];
+  expect(Object.keys(agent.permission)[0]).toBe("*");
+  expect(agent.permission["*"]).toBe("deny");
   expect(commandFor(spec).env).toBeUndefined();
 });

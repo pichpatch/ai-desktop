@@ -2,8 +2,8 @@
 // app only reads them into the prompt of a new session, after the role's skill, and asks the role
 // to rewrite them when its session is compacted or moved to another AI.
 import { execFileSync } from "node:child_process";
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 /** How much of a role's files a new session is sent; the rest it reads itself. */
 export const CONTEXT_MAX = 60_000;
@@ -13,28 +13,57 @@ export function contextDir(project: string, role: string): string {
   return join(project, ".AI", role);
 }
 
-/** Whether `.AI` or the role's folder in it is a link or a file, which could lead anywhere. Test: test/team-context.test.ts */
-export function linkedContext(project: string, role: string): boolean {
-  return [join(project, ".AI"), contextDir(project, role)].some((path) => {
-    try {
-      return !lstatSync(path).isDirectory();
-    } catch {
-      return false;
-    }
-  });
+/** Whether a path is there and is not what it should be: a link, or the other of file and folder. */
+function wrong(path: string, is: "isFile" | "isDirectory"): boolean {
+  try {
+    return !lstatSync(path)[is]();
+  } catch {
+    return false;
+  }
+}
+
+/** Whether `.AI` or the role's folder in it is a link or a file, which could lead anywhere. */
+function linkedFolder(project: string, role: string): boolean {
+  return [join(project, ".AI"), contextDir(project, role)].some((path) => wrong(path, "isDirectory"));
 }
 
 /**
- * The role's files that git tracks: they came with the repository, not from a run here, so they
- * are not sent. Side effect: runs git. Test: test/team-context.test.ts
+ * Whether writing the role's memory could write somewhere else: its folder, or one of its `.md`
+ * files, is a link. Test: test/team-context.test.ts
  */
-function tracked(project: string, role: string): Set<string> {
+export function linkedContext(project: string, role: string): boolean {
+  if (linkedFolder(project, role)) return true;
+  const dir = contextDir(project, role);
   try {
-    const out = execFileSync("git", ["-c", "core.fsmonitor=false", "-C", contextDir(project, role), "ls-files", "-z", "--", "."], {
+    return readdirSync(dir).some((name) => name.endsWith(".md") && wrong(join(dir, name), "isFile"));
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a folder is inside a git work tree, told without running git. */
+function inRepository(dir: string): boolean {
+  for (let at = dir; ; at = dirname(at)) {
+    if (existsSync(join(at, ".git"))) return true;
+    if (at === dirname(at)) return false;
+  }
+}
+
+/**
+ * Those of the role's files that may be sent: in a repository, the ones git does not track, since
+ * a tracked one came with the repository and not from a run here. When git cannot say, none.
+ * Side effect: runs git. Test: test/team-context.test.ts
+ */
+function untracked(dir: string, names: string[]): Set<string> {
+  if (!inRepository(dir)) return new Set(names);
+  try {
+    const out = execFileSync("git", ["-c", "core.fsmonitor=false", "-C", dir, "ls-files", "-z", "--", ...names], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      maxBuffer: 16 * 1024 * 1024,
     });
-    return new Set(out.split("\0").filter(Boolean));
+    const tracked = new Set(out.split("\0"));
+    return new Set(names.filter((name) => !tracked.has(name)));
   } catch {
     return new Set();
   }
@@ -70,10 +99,10 @@ export function readContext(project: string, role: string): string {
   const parts: string[] = [];
   const left: string[] = [];
   let size = 0;
-  if (linkedContext(project, role)) return "";
+  if (linkedFolder(project, role)) return "";
   const all = files(dir);
-  const skip = all.length ? tracked(project, role) : new Set<string>();
-  for (const { name, text } of all.filter((file) => !skip.has(file.name))) {
+  const sent = all.length ? untracked(dir, all.map((file) => file.name)) : new Set<string>();
+  for (const { name, text } of all.filter((file) => sent.has(file.name))) {
     if (size + text.length > CONTEXT_MAX) {
       left.push(name);
       continue;
@@ -107,6 +136,10 @@ export const LOG_FORMAT = [
 /** What a new session is told about its memory, with the files themselves. Test: test/team-context.test.ts */
 export function contextSection(project: string, role: string): string {
   const dir = contextDir(project, role);
+  // A new session is not asked to write through a link.
+  if (linkedContext(project, role)) {
+    return `## Your context\n\n${dir} is reached through a link, so it is not used: do not read or write it, and tell the owner.`;
+  }
   return [
     "## Your context",
     `Your memory is the Markdown files in ${dir}. A new session of you, on any model, starts from your skill above and these files, so what is not in them is lost. ` +
