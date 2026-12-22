@@ -89,13 +89,6 @@ function plugins(home: string): { key: string; name: string; skills: Skill[] }[]
     });
 }
 
-/** The enabled plugins that have skills, for the Settings screen. Test: test/team-skill-index.test.ts */
-export function listPlugins(home: string): { key: string; name: string }[] {
-  return plugins(home)
-    .filter((p) => p.skills.length)
-    .map(({ key, name }) => ({ key, name }));
-}
-
 /** One skill as one line: name and path first, so a cut shortens only the description. Test: test/team-skill-index.test.ts */
 function entryLines({ name, about, path }: Skill): string[] {
   const head = `- ${name} (${path})`;

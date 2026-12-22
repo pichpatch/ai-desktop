@@ -1,6 +1,6 @@
 // The project's documents: each role has a folder you chose. What a turn wrote outside its own,
 // left unlisted or broke is reported.
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const PROBLEMS_MAX = 5;
@@ -29,9 +29,37 @@ export function documentsFolder(project: string, chosen: string): { folder: stri
     return { why: "That folder cannot be read." };
   }
   const first = path.split("/")[0].toLowerCase();
-  if (!path || first === ".." || isAbsolute(path)) return { why: "Choose a folder inside the project folder." };
+  if (!path || first === ".." || isAbsolute(path)) return { why: "Choose a folder inside the project folder, not the project folder itself." };
   if (first === ".git" || first === ".ai") return { why: `${path} holds working files, not documents. Choose another folder.` };
   return { folder: path };
+}
+
+/**
+ * The folder offered for a role: the one its Documents part names as the default ("otherwise use
+ * `docs/qa/`"), else `docs/{role}`. Test: test/team-docs.test.ts
+ */
+export function defaultFolder(role: string, docs: string): string {
+  const named = /otherwise use `([A-Za-z0-9_-][A-Za-z0-9_./-]*?)\/?`/.exec(docs)?.[1];
+  return named && !named.split("/").includes("..") ? named : `docs/${role}`;
+}
+
+/**
+ * Makes a documents folder inside the project, or says why not. A link on the way that leads out
+ * of the project is refused before anything is made. Side effect: makes folders. Test: test/team-docs.test.ts
+ */
+export function createFolder(project: string, folder: string): { folder: string } | { why: string } {
+  if (!existsSync(project)) return { why: `The project folder ${project} is not there.` };
+  let existing = join(project, folder);
+  while (!existsSync(existing)) existing = dirname(existing);
+  if (existing !== join(project) && "why" in documentsFolder(project, existing)) {
+    return { why: `${folder} leads outside the project's documents. Choose another folder.` };
+  }
+  try {
+    mkdirSync(join(project, folder), { recursive: true });
+  } catch {
+    return { why: `${folder} could not be made.` };
+  }
+  return documentsFolder(project, join(project, folder));
 }
 
 /** Whether an index in the file's folder, or in one above it up to `top`, names it. */

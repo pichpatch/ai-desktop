@@ -276,18 +276,6 @@ export class Store {
     this.writeDocsFolders(project, { ...this.docsFolders(project), [role]: folder });
   }
 
-  /** The plugins left out of the skill index. Test: test/team-accounts.test.ts */
-  hiddenPlugins(): string[] {
-    const saved = this.setting("hiddenPlugins");
-    return (Array.isArray(saved) ? saved : []).filter((v) => typeof v === "string");
-  }
-
-  /** Side effect: writes settings.yaml. Test: test/team-accounts.test.ts */
-  setPluginShown(key: string, shown: boolean): void {
-    const others = this.hiddenPlugins().filter((k) => k !== key);
-    this.setSetting("hiddenPlugins", shown ? others : [...others, key]);
-  }
-
   /** Makes a project folder and returns its name. Side effect: writes project.yaml. Test: test/team-files.test.ts */
   createProject(name: string, brief: string, directory: string): string {
     const base = slug(name);

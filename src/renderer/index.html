@@ -140,11 +140,6 @@
         <section id="settings-index" hidden>
           <h1>Skill index</h1>
           <p class="small">Skills from the official repositories of Anthropic and OpenAI. Install downloads one into ~/.ai-desktop/plug-in; no AI loads it on its own. Open a skill to read it and give it to a role.</p>
-          <details id="cli-plugins">
-            <summary>Already installed in your CLIs</summary>
-            <p class="small">Claude Code plugins on this Mac. A tick lets roles see that plugin's skills in their list of other skills; it installs nothing.</p>
-            <ul id="plugins"></ul>
-          </details>
           <div class="line">
             <input id="skill-search" type="search" placeholder="Search name or description" aria-label="Search skills" />
             <select id="skill-made" aria-label="Made for">
@@ -152,10 +147,16 @@
               <option value="Claude">Made for Claude</option>
               <option value="Codex">Made for Codex</option>
             </select>
+            <select id="skill-status" aria-label="Status">
+              <option value="">Status: any</option>
+              <option value="installed">Installed</option>
+              <option value="not">Not installed</option>
+            </select>
             <button id="skill-refresh" type="button">Refresh list</button>
           </div>
           <p id="skill-note" class="small" role="status"></p>
           <p id="skill-error" class="warning" role="alert"></p>
+          <div id="skill-list">
           <table id="skill-table">
             <thead>
               <tr>
@@ -170,11 +171,32 @@
             </thead>
             <tbody id="skill-rows"></tbody>
           </table>
+          </div>
           <dialog id="skill-detail" aria-labelledby="skill-title">
             <div class="line"><h2 id="skill-title"></h2><button id="skill-close" type="button">Close</button></div>
             <p id="skill-files" class="small"></p>
             <p id="skill-warning" class="warning"></p>
+            <div class="line"><span id="skill-plugin" class="small"></span><button id="skill-plugin-get" type="button" hidden>Download the whole plugin</button></div>
             <pre id="skill-text"></pre>
+            <div id="skill-editor" hidden>
+              <textarea id="skill-edit" rows="14" spellcheck="false" aria-label="Skill text" maxlength="100000"></textarea>
+              <p class="small">Write {BASE} in the text for the app's plug-in folder; the role is sent the real path.</p>
+              <ul id="skill-parameters" class="small"></ul>
+              <div class="line">
+                <button id="skill-save" type="button">Save text</button>
+                <button id="skill-reset" type="button">Reset to original</button>
+                <span id="skill-edited" class="small"></span>
+              </div>
+              <fieldset id="skill-pairs">
+                <legend>Replace list</legend>
+                <p class="small">Each key in the text is replaced by its value when a role gets the skill, from the top, and then {BASE}. Apply saves the list.</p>
+                <ol id="skill-pair-rows"></ol>
+                <div id="skill-suggestions" class="line small"></div>
+                <div class="line">
+                  <button id="skill-pair-add" type="button">Add</button>
+                </div>
+              </fieldset>
+            </div>
             <form id="skill-apply">
               <fieldset><legend>Apply to these roles</legend><div id="skill-roles" class="line"></div></fieldset>
               <div class="line">
@@ -186,7 +208,8 @@
                   <option>opencode</option>
                   <option>agy</option>
                 </select>
-                <button type="submit">Apply</button>
+                <button type="submit" title="Saves your changes to the text and the list, and gives the skill to the ticked roles">Apply</button>
+                <span id="skill-saved" class="small" role="status"></span>
               </div>
             </form>
             <p id="skill-apply-error" class="warning" role="alert"></p>

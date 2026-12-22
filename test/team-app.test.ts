@@ -174,7 +174,7 @@ describe("accounts and settings in the app (Issue #8)", () => {
     expect(dev.state).toBe("blocked");
   });
 
-  it("AC-07 takes an unticked plugin out of the skill index at once", () => {
+  it("AC-07 lists an installed plugin in the skill index", () => {
     const root = mkdtempSync(join(tmpdir(), "ai-desktop-plugins-"));
     const home = join(root, "home");
     const install = join(home, ".claude", "plugins", "cache", "design");
@@ -191,12 +191,6 @@ describe("accounts and settings in the app (Issue #8)", () => {
     const team = new TeamApp(join(root, "app"), () => {}, () => {}, home);
     made.push({ team, root });
     const files = () => readdirSync(join(root, "app", "skills", "index"));
-    expect(team.settings().plugins).toEqual([{ key: "design@m", name: "design", shown: true }]);
-    expect(files()).toEqual(["design.md"]);
-    team.setPluginShown("design@m", false);
-    expect(files()).toEqual([]);
-    expect(team.settings().plugins[0].shown).toBe(false);
-    team.setPluginShown("design@m", true);
     expect(files()).toEqual(["design.md"]);
   });
 });

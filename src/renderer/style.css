@@ -222,7 +222,7 @@ button[aria-current="true"] { border-color: var(--green); }
 #view-settings #role-menu li { padding: 1px 0; border: 0; }
 #view-settings ul, #view-settings ol { flex: none; margin: 8px 0; overflow: visible; }
 #view-settings li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; }
-.line { display: flex; flex-wrap: wrap; gap: 6px; }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
 #compact-all { white-space: nowrap; font-size: 12px; padding-inline: 8px; }
 
@@ -233,9 +233,13 @@ aside { position: relative; }
 #view-team.resizing { transition: none; }
 
 /* The Skill index table and the skill that is open above it. */
-#view-settings #settings-index { max-width: none; }
+#view-settings #settings-index { max-width: none; padding-bottom: 48px; }
+/* The search and the filter stay put: only the list below them scrolls. */
+#view-settings #settings-index:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+#skill-list { flex: 1; min-height: 160px; overflow: auto; margin-top: 8px; }
+#skill-table thead th { position: sticky; top: 0; z-index: 1; background: var(--bg); box-shadow: inset 0 -1px var(--line); }
 #skill-search { flex: 1; max-width: 360px; }
-#skill-table { width: 100%; border-collapse: collapse; margin: 8px 0 24px; table-layout: fixed; }
+#skill-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 #skill-table th, #skill-table td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; font-size: 12px; }
 #skill-table th button { background: transparent; border: 0; padding: 0; font-weight: 600; }
 #skill-table th[aria-sort="ascending"] button::after { content: " ↑"; }
@@ -256,13 +260,26 @@ aside { position: relative; }
 @media (prefers-reduced-motion: reduce) { .bone { animation: none; } }
 #skill-detail { width: min(720px, 90vw); max-height: 88vh; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
 #skill-detail::backdrop { background: rgb(0 0 0 / 60%); }
-#skill-apply[hidden] { display: none; }
+#skill-plugin-get[hidden], #skill-apply[hidden], #skill-editor[hidden], #skill-text[hidden] { display: none; }
+#skill-edit { width: 100%; box-sizing: border-box; height: 34vh; resize: vertical; font: 12px/1.5 Menlo, monospace; }
+#skill-parameters { list-style: none; padding: 0; margin: 4px 0 8px; overflow-wrap: anywhere; user-select: text; }
+#skill-detail #skill-parameters li { border: 0; padding: 1px 0; }
+#skill-pairs { border: 1px solid var(--line); border-radius: 6px; margin: 8px 0; }
+#skill-pair-rows { padding: 0; margin: 4px 0 8px; list-style: none; }
+#skill-detail #skill-pair-rows li { display: flex; align-items: center; gap: 6px; border: 0; padding: 2px 0; }
+#skill-pair-rows input { min-width: 0; font: 12px Menlo, monospace; }
+#skill-pair-rows input.pair-key { flex: 1; }
+#skill-pair-rows input.pair-value { flex: 2; }
+#skill-suggestions { margin-bottom: 8px; }
+#skill-suggestions button { font: 11px Menlo, monospace; border-radius: 999px; }
 #skill-apply fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 8px; }
 #skill-roles label { display: flex; gap: 4px; align-items: center; }
-#cli-plugins { margin: 8px 0; }
 #skill-detail h2 { flex: 1; margin: 0; }
 #skill-text { max-height: 34vh; overflow: auto; white-space: pre-wrap; font-size: 12px; }
-#skill-detail ul.tags { list-style: none; padding: 0; margin: 8px 0 0; }
-#skill-detail ul.tags { display: flex; flex-wrap: wrap; gap: 6px; }
-#skill-detail ul.tags li { border: 1px solid var(--line); border-radius: 12px; padding: 2px 8px; }
-.tag { display: inline-block; border: 1px solid var(--line); border-radius: 10px; padding: 0 6px; margin: 0 4px 4px 0; }
+#skill-detail ul.tags { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 10px 0 0; }
+/* One chip each: the name, then a round × inside it. */
+#skill-detail ul.tags li { display: inline-flex; align-items: center; gap: 4px; padding: 1px 2px 1px 10px; border: 1px solid var(--line); border-radius: 999px; background: #2a2f38; font-size: 12px; }
+#skill-detail ul.tags button { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; font-size: 15px; line-height: 1; opacity: 0.7; }
+#skill-detail ul.tags button:hover, #skill-detail ul.tags button:focus-visible { background: #444b57; opacity: 1; }
+#skill-detail ul.tags li.small { background: transparent; border: 0; padding: 0; }
+.tag { display: inline-block; border: 1px solid var(--line); border-radius: 999px; background: #2a2f38; padding: 2px 8px; margin: 0 4px 4px 0; white-space: nowrap; font-size: 11px; }

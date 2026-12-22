@@ -212,3 +212,40 @@ it("ends a role's sessions when a skill is given to it or taken away", async () 
   team.applySkill("any/skill", "dev", "any", true);
   expect(config().sessions.dev).toBeUndefined();
 });
+
+it("takes a skill deleted outside the app from its roles when the index is next read", async () => {
+  const { team, config } = make();
+  const catalog = team.catalog as any;
+  let bound = true;
+  catalog.orphans = () => (bound ? ["any/skill"] : []);
+  catalog.rolesOf = () => ["dev"];
+  catalog.unbind = () => (bound = false);
+  catalog.list = async () => ({ skills: [], why: "" });
+  await team.send("hello");
+  await until(() => !team.view().open!.running && !!config().sessions.dev);
+  await team.listSkills(false);
+  expect(bound).toBe(false);
+  expect(config().sessions.dev).toBeUndefined();
+});
+
+it("asks before making a role's folder, and makes it on yes", async () => {
+  const { team, prompts, root } = make();
+  const asked: string[] = [];
+  let answer: "create" | "cancel" = "cancel";
+  (team as any).chooseFolder = async () => undefined;
+  (team as any).askCreate = async (message: string, folder: string) => {
+    asked.push(`${message} ${folder}`);
+    return answer;
+  };
+  team.createSession("demo");
+  await team.send("hello");
+  await until(() => !!team.view().open!.waiting);
+  expect(prompts).toEqual([]);
+  expect(existsSync(join(root, "docs", "dev"))).toBe(false);
+  answer = "create";
+  team.act("retry");
+  await until(() => prompts.length === 1 && !team.view().open!.running);
+  expect(asked[0]).toBe("dev needs a folder for its documents in Demo. docs/dev");
+  expect(existsSync(join(root, "docs", "dev"))).toBe(true);
+  expect(prompts[0]).toContain("Your documents folder: `docs/dev/`.");
+});

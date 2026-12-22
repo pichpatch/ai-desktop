@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { Catalog, type Get } from "./catalog";
-import { documentsFolder } from "./docs";
+import { createFolder, defaultFolder, documentsFolder } from "./docs";
 import { findCli, type Verdict } from "../clis";
 import { childEnv, findBinary, searchPath } from "../env";
 import type { Vault } from "../opencode-usage";
@@ -19,7 +19,7 @@ import { hub, programRunner } from "./github";
 import { Meter } from "./meter";
 import { allRoles, defaultModels, LEAD, nameAccounts, nameRoles, ROLES } from "./roles";
 import { type Handle, runCli, stopAllRuns } from "./runner";
-import { buildSkillIndex, listPlugins } from "./skill-index";
+import { buildSkillIndex } from "./skill-index";
 import { buildSkills, readRole } from "./skills";
 import { Store } from "./store";
 
@@ -101,9 +101,13 @@ export class TeamApp {
     private readonly chooseFolder?: (title: string, start: string) => Promise<string | undefined>,
     /** Reads the official skill repositories. */
     get: Get = download,
+    /** Asks whether to make a role's documents folder; without it the folder dialog opens at once. */
+    private readonly askCreate?: (message: string, folder: string) => Promise<"create" | "choose" | "cancel">,
   ) {
     this.store = new Store(root);
     this.catalog = new Catalog(join(root, "plug-in"), get);
+    // A skill that moved has new paths, so the roles that have it start new.
+    for (const id of this.catalog.migrate()) for (const role of this.catalog.rolesOf(id)) this.store.endSessions(role);
     this.meter = new Meter(this.store, live, changed);
     this.accounts = new Accounts(this.store, vault);
     nameAccounts((id) => this.accounts.name(id));
@@ -134,7 +138,7 @@ export class TeamApp {
       return error instanceof Error ? error.message : String(error);
     }
     try {
-      buildSkillIndex(this.userHome, this.skillsDir, this.store.hiddenPlugins());
+      buildSkillIndex(this.userHome, this.skillsDir);
     } catch {
       // The index is a help only; roles work without it.
     }
@@ -193,14 +197,12 @@ export class TeamApp {
   /** What the Settings screen shows. Test: test/team-app.test.ts */
   settings(): SettingsView {
     const saved = this.store.defaultModels();
-    const hidden = this.store.hiddenPlugins();
     return {
       accounts: this.accounts.list(),
       roles: allRoles(),
       roleTexts: this.store.roleTexts().map((role) => ({ ...role, builtIn: (ROLES as readonly string[]).includes(role.name) })),
       models: Object.fromEntries(allRoles().map((role) => [role, saved[role] ?? defaultModels(role)])),
       skillsFolder: this.store.skillsFolder(),
-      plugins: listPlugins(this.userHome).map((p) => ({ ...p, shown: !hidden.includes(p.key) })),
     };
   }
 
@@ -297,6 +299,25 @@ export class TeamApp {
     return chosen ? this.setDocsFolder(project, String(role), chosen) : "";
   }
 
+  /** Gets a role its documents folder before its first run; returns why it still cannot run, else "". */
+  private async needDocuments(project: string, role: string): Promise<string> {
+    if (this.store.docsFolders(project)[role]) return "";
+    const found = this.store.projects().find((p) => p.id === project)!;
+    const folder = defaultFolder(role, this.store.role(role)?.docs ?? "");
+    const answer = this.askCreate
+      ? await this.askCreate(`${role} needs a folder for its documents in ${found.name}.`, folder)
+      : "choose";
+    if (answer === "create") {
+      const made = createFolder(found.directory, folder);
+      if ("why" in made) return made.why;
+      this.store.setDocsFolder(project, role, made.folder);
+      this.changed();
+      return "";
+    }
+    const chosen = answer === "choose" ? await this.chooseFolder!(`Choose the documents folder of ${role} in ${found.name}`, found.directory) : undefined;
+    return chosen ? this.setDocsFolder(project, role, chosen) : "it has no documents folder. Press Retry to make or choose one.";
+  }
+
   /** What a role is told about this project's document folders. */
   private documentsSection(project: string, role: string): string {
     const folders = this.store.docsFolders(project);
@@ -346,17 +367,32 @@ export class TeamApp {
     this.changeSkills([String(role)], () => this.catalog.apply(String(id), String(role), String(ai), on === true));
   }
 
+  /**
+   * The Skill index. A skill whose folder was deleted outside the app is first taken from its
+   * roles, as Uninstall would; one with work keeps it until a later look. Side effects: network,
+   * writes plug-in/, ends sessions. Test: test/team-catalog.test.ts
+   */
+  listSkills(refresh: boolean): Promise<CatalogView> {
+    for (const id of this.catalog.orphans()) {
+      const roles = this.catalog.rolesOf(id);
+      if (!roles.some((role) => this.busy(role))) this.changeSkills(roles, () => this.catalog.unbind(id));
+    }
+    return this.catalog.list(refresh);
+  }
+
+  /** Saves your version of a skill, "" for the original. Side effects: writes plug-in/, ends the sessions of roles that have it. */
+  editSkill(id: unknown, text: unknown): void {
+    this.changeSkills(this.catalog.rolesOf(String(id)), () => this.catalog.edit(String(id), String(text ?? "")));
+  }
+
+  /** Saves a skill's replace list. Side effects: writes plug-in/, ends the sessions of roles that have it. */
+  replaceInSkill(id: unknown, list: unknown): void {
+    this.changeSkills(this.catalog.rolesOf(String(id)), () => this.catalog.replace(String(id), list));
+  }
+
   /** Removes a skill from the app and from every role. Side effects: removes files, ends those roles' sessions. Test: test/team-catalog.test.ts */
   uninstallSkill(id: unknown): void {
     this.changeSkills(this.catalog.rolesOf(String(id)), () => this.catalog.uninstall(String(id)));
-  }
-
-  /** Side effects: writes settings.yaml and the skill index. Test: test/team-app.test.ts */
-  setPluginShown(key: unknown, shown: unknown): void {
-    if (typeof key !== "string" || !listPlugins(this.userHome).some((p) => p.key === key)) return;
-    this.store.setPluginShown(key, shown === true);
-    this.skillsError = this.buildRoles();
-    this.changed();
   }
 
   /** The session's engine, made on first use. Side effect: writes its config. Checked by: pnpm smoke:team. */
@@ -380,12 +416,7 @@ export class TeamApp {
       },
       documentsNote: (role) => this.documentsSection(project, role),
       documentFolders: () => this.store.docsFolders(project),
-      needDocuments: this.chooseFolder && (async (role) => {
-        if (this.store.docsFolders(project)[role]) return "";
-        const chosen = await this.chooseFolder!(`Choose the documents folder of ${role} in ${found.name}`, found.directory);
-        if (!chosen) return `it has no documents folder. Press Retry to choose one.`;
-        return this.setDocsFolder(project, role, chosen);
-      }),
+      needDocuments: this.chooseFolder && ((role) => this.needDocuments(project, role)),
       ready: (cli, choice) => this.ready(cli, choice),
       account: (choice) => (choice.account ? { name: this.accounts.name(choice.account), problem: this.accounts.problem(choice) } : undefined),
       api: (choice) => isPayAsYouGo(choice, this.verdicts.get(choice.cli)),

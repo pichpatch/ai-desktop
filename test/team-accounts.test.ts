@@ -148,13 +148,9 @@ describe("settings (AC-06)", () => {
     const { store, root } = make();
     writeFileSync(
       join(root, "settings.yaml"),
-      stringify({ models: { dev: [{ cli: "sh", model: "x", effort: "" }], qa: [{ cli: "agy", model: "g", effort: "" }, { cli: "codex", model: "g", effort: "" }], root: [] }, hiddenPlugins: ["a@b", 4] }),
+      stringify({ models: { dev: [{ cli: "sh", model: "x", effort: "" }], qa: [{ cli: "agy", model: "g", effort: "" }, { cli: "codex", model: "g", effort: "" }], root: [] } }),
     );
     expect(store.defaultModels()).toEqual({ qa: [{ cli: "codex", model: "g", effort: "" }] });
-    expect(store.hiddenPlugins()).toEqual(["a@b"]);
-    store.setPluginShown("c@d", false);
-    store.setPluginShown("a@b", true);
-    expect(store.hiddenPlugins()).toEqual(["c@d"]);
     expect(store.createProject("accounts", "", root)).toBe("accounts-2");
   });
 });
