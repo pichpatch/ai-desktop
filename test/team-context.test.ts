@@ -1,4 +1,5 @@
 // A role's context files: what is read from `.AI/{role}/`, and where it stands in a prompt.
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -79,5 +80,32 @@ describe("a prompt with context", () => {
     expect(prompt).not.toContain("## Your context");
     expect(prompt).not.toContain("WE USE SQLITE");
     expect(prompt).toContain("TASK");
+  });
+});
+
+describe("context files that are not the role's own", () => {
+  const made = (name: string) => {
+    const dir = mkdtempSync(join(tmpdir(), name));
+    mkdirSync(join(dir, ".AI", "dev"), { recursive: true });
+    writeFileSync(join(dir, ".AI", "dev", "context.md"), "secret");
+    return dir;
+  };
+
+  it("reads nothing through a linked folder", () => {
+    const other = made("ai-desktop-other-");
+    for (const link of [".AI", join(".AI", "dev")]) {
+      const dir = mkdtempSync(join(tmpdir(), "ai-desktop-linked-"));
+      if (link !== ".AI") mkdirSync(join(dir, ".AI"));
+      symlinkSync(join(other, link), join(dir, link));
+      expect(readContext(dir, "dev")).toBe("");
+    }
+  });
+
+  it("does not send files that came with the repository", () => {
+    const dir = made("ai-desktop-tracked-");
+    execFileSync("git", ["-C", dir, "init", "-q"]);
+    execFileSync("git", ["-C", dir, "add", ".AI"]);
+    writeFileSync(join(dir, ".AI", "dev", "mine.md"), "written here");
+    expect(readContext(dir, "dev")).toBe("### mine.md\n\nwritten here");
   });
 });

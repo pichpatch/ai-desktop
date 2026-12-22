@@ -162,3 +162,11 @@ describe("pay-as-you-go (AC-27)", () => {
     expect(isPayAsYouGo(codex, undefined)).toBe(false);
   });
 });
+
+it("refuses a consulted OpenCode writing and running", () => {
+  const spec = { role: "qa", choice: { cli: "opencode" as const, model: "m", effort: "" }, cwd: "/p", extraDirs: [], prompt: "hi" };
+  const asked = commandFor({ ...spec, readOnly: true });
+  expect(asked.args).toContain("ai-desktop-consultant");
+  expect(asked.env?.OPENCODE_CONFIG_CONTENT).toContain('"edit":"deny","bash":"deny","task":"deny"');
+  expect(commandFor(spec).env).toBeUndefined();
+});

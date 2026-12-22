@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import type { RunSpec, TeamTools, Update } from "./adapters";
 import type { TeamBridge } from "./bridge";
 import type { CompactResult } from "./compaction";
-import { contextDir, readContext, savePrompt } from "./context";
+import { contextDir, linkedContext, readContext, savePrompt } from "./context";
 import { teamLines } from "./mentions";
 import { buildPrompt, TEAM_LINES } from "./prompt";
 import { choiceKey, choiceLabel } from "./roles";
@@ -381,6 +381,7 @@ export class Turns {
     const choice = ctx.choice(role);
     if (!record || !choice || record.key !== choiceKey(choice)) return { ok: false, error: "it has no session to compact" };
     const directory = ctx.project.directory;
+    if (linkedContext(directory, role)) return { ok: false, error: `${contextDir(directory, role)} is reached through a link` };
     const saved = await this.once({ role, kind: "compact", sessionId: record.id, prompt: savePrompt(directory, role, ctx.compactInstruction()) });
     if (saved.error || !saved.reply) return { ok: false, error: saved.error ?? "it did not answer" };
     if (!readContext(directory, role)) return { ok: false, error: `it wrote no file in ${contextDir(directory, role)}` };

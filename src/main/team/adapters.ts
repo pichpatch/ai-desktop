@@ -60,11 +60,16 @@ const AGY_CONSULTANT = JSON.stringify({
   permissions: { deny: ["write_file(*)", "command(*)", "unsandboxed(*)", "mcp(*)", "execute_url(*)"] },
 });
 
+/** A consulted OpenCode's own agent. Set in the environment, it beats the project's config. */
+const OPENCODE_CONSULTANT = JSON.stringify({
+  agent: { "ai-desktop-consultant": { mode: "primary", permission: { edit: "deny", bash: "deny", task: "deny" } } },
+});
+
 /**
  * The arguments and input of one role run, with all permissions (the owner's decision). Skills
  * and MCP servers are off for Claude; global instructions and hooks stay. Test: test/team-parse.test.ts
  */
-export function commandFor(spec: RunSpec): { args: string[]; stdin: string } {
+export function commandFor(spec: RunSpec): { args: string[]; stdin: string; env?: Record<string, string> } {
   const { cli, model, effort } = spec.choice;
   const addDirs = spec.extraDirs.flatMap((dir) => ["--add-dir", dir]);
   if (cli === "claude") {
@@ -104,8 +109,9 @@ export function commandFor(spec: RunSpec): { args: string[]; stdin: string } {
   const args = ["run", "--format", "json", "--dir", spec.cwd, "-m", model, "--auto"];
   if (effort) args.push("--variant", effort);
   if (spec.sessionId) args.push("--session", spec.sessionId);
+  if (spec.readOnly) args.push("--agent", "ai-desktop-consultant");
   // The prompt starts with words, never with "-".
-  return { args: [...args, spec.prompt], stdin: "" };
+  return { args: [...args, spec.prompt], stdin: "", env: spec.readOnly ? { OPENCODE_CONFIG_CONTENT: OPENCODE_CONSULTANT } : undefined };
 }
 
 /** The MCP server entry of the team tools for Claude's `--mcp-config`. Test: test/team-parse.test.ts */

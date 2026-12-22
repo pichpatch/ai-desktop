@@ -1,6 +1,7 @@
 // A role's memory: the Markdown files in `{project}/.AI/{role}/`. The role writes them itself; the
 // app only reads them into the prompt of a new session, after the role's skill, and asks the role
 // to rewrite them when its session is compacted or moved to another AI.
+import { execFileSync } from "node:child_process";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -10,6 +11,33 @@ export const CONTEXT_MAX = 60_000;
 /** Where a role keeps its memory, in the project's own folder. Test: test/team-context.test.ts */
 export function contextDir(project: string, role: string): string {
   return join(project, ".AI", role);
+}
+
+/** Whether `.AI` or the role's folder in it is a link or a file, which could lead anywhere. Test: test/team-context.test.ts */
+export function linkedContext(project: string, role: string): boolean {
+  return [join(project, ".AI"), contextDir(project, role)].some((path) => {
+    try {
+      return !lstatSync(path).isDirectory();
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * The role's files that git tracks: they came with the repository, not from a run here, so they
+ * are not sent. Side effect: runs git. Test: test/team-context.test.ts
+ */
+function tracked(project: string, role: string): Set<string> {
+  try {
+    const out = execFileSync("git", ["-c", "core.fsmonitor=false", "-C", contextDir(project, role), "ls-files", "-z", "--", "."], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return new Set(out.split("\0").filter(Boolean));
+  } catch {
+    return new Set();
+  }
 }
 
 /** The role's `.md` files by name; a link or a folder is not read. Never throws. Test: test/team-context.test.ts */
@@ -42,7 +70,10 @@ export function readContext(project: string, role: string): string {
   const parts: string[] = [];
   const left: string[] = [];
   let size = 0;
-  for (const { name, text } of files(dir)) {
+  if (linkedContext(project, role)) return "";
+  const all = files(dir);
+  const skip = all.length ? tracked(project, role) : new Set<string>();
+  for (const { name, text } of all.filter((file) => !skip.has(file.name))) {
     if (size + text.length > CONTEXT_MAX) {
       left.push(name);
       continue;

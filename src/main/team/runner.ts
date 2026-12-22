@@ -57,8 +57,8 @@ export function stopAllRuns(): void {
  * best effort; a reworded or split-up key is not caught. Test: test/team-files.test.ts
  */
 export function runCli(binary: string, spec: RunSpec, env: NodeJS.ProcessEnv, onUpdate: (update: Update) => void, secret?: string): Handle {
-  const { args, stdin } = commandFor(spec);
-  const child = spawn(binary, args, { cwd: spec.cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
+  const { args, stdin, env: extra } = commandFor(spec);
+  const child = spawn(binary, args, { cwd: spec.cwd, env: { ...env, ...extra }, stdio: ["pipe", "pipe", "pipe"], detached: true });
   const run: { child: ChildProcess; why?: StopWhy } = { child };
   running.add(run);
   let force: ReturnType<typeof setTimeout> | undefined;

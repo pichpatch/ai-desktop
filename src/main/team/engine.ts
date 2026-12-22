@@ -14,7 +14,7 @@ import { allRoles, choiceKey, choiceLabel, contextWindow, defaultModels, isRole,
 import type { Handle, RunResult } from "./runner";
 import type { Store } from "./store";
 import { type Topic, type TopicHost, Topics } from "./topics";
-import { contextDir, readContext, savePrompt } from "./context";
+import { contextDir, linkedContext, readContext, savePrompt } from "./context";
 import { type SessionRecord, Turns } from "./turns";
 
 const MAX_LEVELS = 3;
@@ -868,6 +868,7 @@ export class Engine {
           this.compactor.forget(role);
         } else if (record && (old.cli !== next.cli || old.account !== next.account)) {
           const cwd = this.deps.project.directory;
+          if (linkedContext(cwd, role)) throw new Error(`${contextDir(cwd, role)} is reached through a link. Kept the current model.`);
           this.audit("continue", role, old, record.id);
           // The other AI cannot resume this session: the role puts what it knows into its context files.
           const saved = await this.deps.run({ role, choice: old, cwd, extraDirs: [], sessionId: record.id, prompt: savePrompt(cwd, role, this.compactInstruction()) }, () => {}).result;
