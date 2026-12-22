@@ -1,6 +1,6 @@
 // Your own roles: saving them, using them like the built-in ones, and refreshing a role's skill.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -183,4 +183,23 @@ it("does not turn files that came with the repository into a renamed role's memo
   expect(team.saveRole("lead", "Analyse.", "", "analyst")).toBe("");
   expect(readContext(root, "lead")).toBe("### mine.md\n\nwritten here");
   expect(existsSync(join(old, "context.md"))).toBe(true);
+});
+
+it("leaves a role folder that is a repository of its own where it is", () => {
+  const { team, root } = make();
+  team.saveRole("analyst", "Analyse.", "", "");
+  const old = join(root, ".AI", "analyst");
+  mkdirSync(old, { recursive: true });
+  writeFileSync(join(old, "context.md"), "planted");
+  const git = (...args: string[]) => execFileSync("git", ["-C", old, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { stdio: "ignore" });
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-qm", "planted");
+  // As a submodule has it: `.git` is a file that points at the repository.
+  renameSync(join(old, ".git"), join(root, "module"));
+  writeFileSync(join(old, ".git"), `gitdir: ${join(root, "module")}\n`);
+  expect(team.saveRole("lead", "Analyse.", "", "analyst")).toBe("");
+  expect(existsSync(join(old, ".git"))).toBe(true);
+  expect(readContext(root, "analyst")).toBe("");
+  expect(readContext(root, "lead")).toBe("");
 });

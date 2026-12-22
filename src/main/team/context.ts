@@ -93,14 +93,18 @@ function untracked(dir: string, names: string[]): Set<string> {
 }
 
 /**
- * The names of the files in a role's folder that are its own: no link, and in a repository not
- * tracked. When git cannot say, none. Side effect: runs git. Test: test/team-roles.test.ts
+ * The names of the role's `.md` files that are its own: no link, and in a repository not tracked.
+ * None from a folder that is a repository of its own, or when git cannot say.
+ * Side effect: runs git. Test: test/team-roles.test.ts
  */
 export function ownFiles(project: string, role: string): string[] {
   if (linkedFolder(project, role)) return [];
   const dir = contextDir(project, role);
   try {
-    const names = readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name);
+    const entries = readdirSync(dir, { withFileTypes: true });
+    // Moving files out of a repository of its own would take them away from what tracks them.
+    if (entries.some((entry) => entry.name.toLowerCase() === ".git")) return [];
+    const names = entries.filter((entry) => entry.isFile() && entry.name.endsWith(".md")).map((entry) => entry.name);
     return names.length ? [...untracked(dir, names)] : [];
   } catch {
     return [];
