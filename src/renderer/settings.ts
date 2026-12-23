@@ -187,8 +187,8 @@ function drawSync(changes: SyncChange[]): void {
   byId("sync-panel").hidden = false;
   byId("sync-apply").hidden = !changes.length;
   byId("sync-note").textContent = changes.length
-    ? "These roles differ from the skills folder. Replacing one loses your own edits to it. Lines with - are the app's and go; lines with + come in."
-    : "The built-in roles already match the skills folder.";
+    ? "These roles and commands differ from the skills folder. Replacing one loses your own edits to it. Lines with - are the app's and go; lines with + come in."
+    : "The built-in roles and the commands already match the skills folder.";
   byId("sync-list").replaceChildren(
     ...changes.map(({ role, parts }) => {
       const row = element("li", "");
@@ -199,7 +199,7 @@ function drawSync(changes: SyncChange[]): void {
       const label = element("label", "");
       label.append(tick, ` ${role}`);
       const details = element("details", "");
-      details.append(element("summary", "small", parts.map((p) => (p.part === "docs" ? "Documents" : "Skill")).join(" and ")));
+      details.append(element("summary", "small", parts.map((p) => ({ docs: "Documents", skill: "Skill", command: "Command" })[p.part]).join(" and ")));
       for (const part of parts) details.append(element("pre", "", changedLines(part.before, part.after)));
       row.append(label, details);
       return row;

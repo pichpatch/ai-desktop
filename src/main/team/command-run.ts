@@ -343,7 +343,8 @@ export class CommandRunner {
       if (step.kind === "discuss" && step.who === "chosen" && this.candidates().length < 2) return "Register at least 2 different models.";
     }
     const aboutIssue = command.takes === "topic" && /^#?\d{1,7}$/.test(input);
-    if (command.takes === "issue" || command.takes === "pr" || aboutIssue) return hub.missing(team.project.directory);
+    // A branch and its PR need git and GitHub as much as an Issue does.
+    if (command.takes === "issue" || command.takes === "pr" || aboutIssue || steps.some((step) => step.branch)) return hub.missing(team.project.directory);
     return "";
   }
 
@@ -534,7 +535,8 @@ export class CommandRunner {
       state.work = { path, branch: pr.branch, own: false };
       state.issue ??= pr.closes[0];
     } else {
-      const branch = "ai-desktop/" + (state.issue ? "issue-" + state.issue : "brief") + "-" + state.run.slice(0, 6);
+      const what = state.issue ? "issue-" + state.issue : state.name === "implement" ? "brief" : state.name;
+      const branch = "ai-desktop/" + what + "-" + state.run.slice(0, 6);
       await hub.newBranch(directory, path, branch);
       if (!this.current(generation)) return void hub.removeIfClean(directory, path).catch(() => {}), false;
       state.work = { path, branch, own: true };
@@ -803,7 +805,8 @@ export class CommandRunner {
     const state = this.state!;
     const lines = [`Command /${state.name}.`];
     if (state.issue) lines.push(`The Issue is #${state.issue} of this project's GitHub repository.`);
-    else if (state.takes !== "pr") lines.push(`The owner's request: ${state.input}`);
+    else if (state.takes !== "pr" && state.input) lines.push(`The owner's request: ${state.input}`);
+    else if (state.takes === "none") lines.push("The owner's request names nothing more.");
     const branch = state.steps[state.at]?.branch;
     if (branch && state.pr) lines.push(`The pull request is #${state.pr}.`);
     if (branch && model && state.pr) lines.push(`Your checkout is at its head; read the change with \`gh pr diff ${state.pr}\`.`);

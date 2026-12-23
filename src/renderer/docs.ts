@@ -42,11 +42,11 @@ function drawDocTree(): void {
   };
   tree.replaceChildren();
   const readme = (path: string) => (/(^|\/)readme\.md$/i.test(path) ? 0 : 1);
-  const found = docFiles.filter((d) => `${d.title} ${d.summary} ${d.path}`.toLowerCase().includes(wanted));
+  const found = docFiles.filter((d) => `${d.title} ${d.summary} ${d.path} ${d.feature} ${d.code.join(" ")}`.toLowerCase().includes(wanted));
   const within = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
   for (const doc of found.sort((a, b) => within(a.path).localeCompare(within(b.path)) || readme(a.path) - readme(b.path) || a.path.localeCompare(b.path))) {
     const pick = button(doc.title, () => void request(() => showDoc(doc.path)));
-    pick.title = [doc.path, doc.summary].filter(Boolean).join("\n");
+    pick.title = [doc.path, doc.summary, doc.feature && `feature: ${doc.feature}`].filter(Boolean).join("\n");
     pick.dataset.path = doc.path;
     pick.setAttribute("aria-current", String(doc.path === docShown));
     if (!doc.templated) pick.append(element("span", "badge", " no template"));
@@ -69,8 +69,17 @@ async function showDoc(path: string): Promise<void> {
   const doc = docFiles.find((d) => d.path === path);
   docShown = path;
   const head = element("div", "doc-head");
-  head.append(element("div", "small", [path, doc?.owner, doc?.updated].filter(Boolean).join(" · ")));
+  const checked = doc?.verified && `checked at ${doc.verified}`;
+  head.append(element("div", "small", [path, doc?.owner, doc?.feature, doc?.updated, checked].filter(Boolean).join(" · ")));
   if (doc?.summary) head.append(element("div", "doc-summary", doc.summary));
+  // The same feature in the other roles' folders, and the code the document describes.
+  const others = docFiles.filter((d) => doc?.feature && d.feature === doc.feature && d.path !== path);
+  if (others.length) {
+    const row = element("div", "small", "Same feature: ");
+    for (const other of others) row.append(button(other.owner ? `${other.owner}: ${other.title}` : other.title, () => void request(() => showDoc(other.path))), " ");
+    head.append(row);
+  }
+  if (doc?.code.length) head.append(element("div", "small", `Code: ${doc.code.join(", ")}`));
   // The template block is shown above, not as text.
   const body = renderMarkdown(text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, ""));
   // A link to another document of the project opens it here.

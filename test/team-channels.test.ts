@@ -152,13 +152,13 @@ describe("the project's chat and documents", () => {
     const root = temp();
     mkdirSync(join(root, "docs"));
     mkdirSync(join(root, "node_modules"));
-    writeFileSync(join(root, "docs", "a.md"), "---\ntitle: Login\nsummary: How you sign in\nowner: dev\n---\n# x\n");
+    writeFileSync(join(root, "docs", "a.md"), "---\ntitle: Login\nsummary: How you sign in\nowner: dev\nfeature: sign-in\nverified: 7a4546f\ncode: src/auth.ts, src/login.tsx\n---\n# x\n");
     writeFileSync(join(root, "docs", "b.md"), "# Just a heading\n");
     writeFileSync(join(root, "node_modules", "c.md"), "# no\n");
     writeFileSync(join(root, "secret.txt"), "x");
     expect(projectDocs(root)).toEqual([
-      { path: "docs/a.md", title: "Login", summary: "How you sign in", owner: "dev", updated: "", templated: true },
-      { path: "docs/b.md", title: "Just a heading", summary: "", owner: "", updated: "", templated: false },
+      { path: "docs/a.md", title: "Login", summary: "How you sign in", owner: "dev", updated: "", feature: "sign-in", verified: "7a4546f", code: ["src/auth.ts", "src/login.tsx"], templated: true },
+      { path: "docs/b.md", title: "Just a heading", summary: "", owner: "", updated: "", feature: "", verified: "", code: [], templated: false },
     ]);
     expect(readDocument(root, "docs/b.md")).toContain("Just a heading");
     expect(() => readDocument(root, "secret.txt")).toThrow();

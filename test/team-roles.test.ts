@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
 import { TeamApp } from "../src/main/team/app";
+import { DEFAULTS } from "../src/main/team/commands";
 import { readContext } from "../src/main/team/context";
 import { ownerTargets } from "../src/main/team/mentions";
 import { allRoles, nameRoles, ROLES } from "../src/main/team/roles";
@@ -120,6 +121,30 @@ it("keeps its own copy of a built-in role, until Sync replaces the ones you chos
   expect(skillOf("qa")).toBe("# qa\nNEW QA");
   expect(skillOf("dev")).toBe("# dev");
   expect(skillOf("design")).toBe("My design.");
+});
+
+it("takes the commands of the skills folder with Sync: a changed one, a new one, and none that is refused", () => {
+  const { team, root, app } = make();
+  const put = (name: string, text: string) => {
+    mkdirSync(join(root, "skills", name), { recursive: true });
+    writeFileSync(join(root, "skills", name, "command.yaml"), text);
+  };
+  const text = (name: string) => team.commandFiles().find((c) => c.name === name)?.text;
+  put("pentest", text("pentest")!);
+  put("brainstorm", "name: brainstorm\nabout: Mine\ntakes: topic\nsteps:\n  - {discuss: chosen, do: talk}\n");
+  put("tidy", "name: tidy\nabout: Tidy up\nsteps:\n  - {role: dev, do: tidy}\n");
+  put("broken", "name: broken\nabout: x\nsteps:\n  - {role: nobody, do: x}\n");
+  const commands = () => team.syncChanges().map((c) => c.role).filter((name) => name.startsWith("/"));
+  // The one that already matches the app's is not offered.
+  expect(commands()).toEqual(["/brainstorm", "/broken", "/tidy"]);
+  expect(() => team.sync(["/brainstorm", "/tidy", "/broken"])).toThrow('/broken was not taken: line 4: unknown role "nobody"');
+  expect(text("brainstorm")).toContain("about: Mine");
+  expect(text("tidy")).toContain("Tidy up");
+  expect(commands()).toEqual(["/broken"]);
+  // Back to the app's default: your file goes, so it is not a custom command any more.
+  put("brainstorm", DEFAULTS.brainstorm);
+  team.sync(["/brainstorm"]);
+  expect(existsSync(join(app, "commands", "brainstorm.yaml"))).toBe(false);
 });
 
 it("renames your role with its memory and documents folder, which keeps its name", async () => {

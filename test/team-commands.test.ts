@@ -14,7 +14,7 @@ describe("command files (AC-10, IT-06)", () => {
   it("reads the defaults, with review-issue's steps inside issue", () => {
     const { commands, refused } = loadCommands(temp());
     expect([...refused]).toEqual([]);
-    expect([...commands.keys()]).toEqual(["issue", "review-issue", "implement", "review-pr", "brainstorm", "pentest"]);
+    expect([...commands.keys()]).toEqual(["issue", "review-issue", "implement", "review-pr", "brainstorm", "my-doc", "pentest"]);
     expect(flatten("implement", commands).map((s) => (s.kind === "role" ? s.roles[0] : s.kind))).toEqual([
       "dev", "design", "dev", "qa", "cybersecurity", "qa",
     ]);
@@ -23,7 +23,7 @@ describe("command files (AC-10, IT-06)", () => {
       "dev", "ask", "qa",
     ]);
     expect(steps.at(-1)).toMatchObject({ command: "review-issue", all: false, fresh: true, review: true, fixer: "dev", rounds: 3 });
-    expect(Object.keys(DEFAULTS)).toEqual(["issue", "review-issue", "implement", "review-pr", "brainstorm", "pentest"]);
+    expect(Object.keys(DEFAULTS)).toEqual(["issue", "review-issue", "implement", "review-pr", "brainstorm", "my-doc", "pentest"]);
   });
 
   it.each([
@@ -39,6 +39,17 @@ describe("command files (AC-10, IT-06)", () => {
     expect(() => parseCommand(file(steps))).toThrow(message);
   });
 
+  it("marks every step of a command with `branch: true` as branch work", () => {
+    const { commands } = loadCommands(temp());
+    const steps = flatten("my-doc", commands);
+    expect(steps.map((s) => (s.kind === "role" ? s.roles.join(" ") : s.kind))).toEqual([
+      "design", "dev", "cybersecurity", "qa", "design dev cybersecurity qa", "qa",
+    ]);
+    expect(steps.every((s) => s.branch)).toBe(true);
+    expect(parseCommand(file("  - {role: dev, do: x}")).branch).toBeUndefined();
+    expect(() => parseCommand("name: mine\nabout: a\nbranch: yes please\nsteps:\n  - {role: dev, do: x}")).toThrow("line 3: branch must be true or false");
+  });
+
   it("refuses unknown top keys and a name that is not the file's", () => {
     expect(() => parseCommand("name: mine\nabout: a\nexec: ls\nsteps: []")).toThrow('line 3: unknown key "exec"');
     expect(() => parseCommand(file("  - {run: issue}"), "other")).toThrow('name must be "other"');
@@ -50,7 +61,7 @@ describe("command files (AC-10, IT-06)", () => {
     writeFileSync(join(folder, "b.yaml"), file("  - {run: a}", "b"));
     writeFileSync(join(folder, "gone.yaml"), file("  - {run: nothing}", "gone"));
     const { commands, refused } = loadCommands(folder);
-    expect([...commands.keys()]).toEqual(["issue", "review-issue", "implement", "review-pr", "brainstorm", "pentest"]);
+    expect([...commands.keys()]).toEqual(["issue", "review-issue", "implement", "review-pr", "brainstorm", "my-doc", "pentest"]);
     expect(refused.get("a")).toMatch(/^line 4: /);
     expect(refused.get("gone")).toContain('there is no command "nothing"');
 
@@ -69,7 +80,7 @@ describe("command files (AC-10, IT-06)", () => {
     const { commands, refused } = loadCommands(folder);
     expect(commands.has("review-issue")).toBe(false);
     // issue runs review-issue and implement switches to issue, so neither can be used.
-    expect([...commands.keys()]).toEqual(["review-pr", "brainstorm", "pentest"]);
+    expect([...commands.keys()]).toEqual(["review-pr", "brainstorm", "my-doc", "pentest"]);
     expect(refused.size).toBe(3);
   });
 });
@@ -87,7 +98,7 @@ describe("the Commands screen (AC-26)", () => {
     removeCommand(folder, "both");
     removeCommand(folder, "mine");
     expect(listed()).toMatchObject({ brainstorm: "true false" });
-    expect(Object.keys(listed())).toHaveLength(6);
+    expect(Object.keys(listed())).toHaveLength(7);
   });
 });
 

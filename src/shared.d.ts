@@ -67,10 +67,10 @@ interface AccountView {
   provider?: string;
 }
 
-/** A role whose app copy differs from the skills folder's. */
+/** A role, or a command as `/name`, whose app copy differs from the skills folder's. */
 interface SyncChange {
   role: string;
-  parts: { part: "skill" | "docs"; before: string; after: string }[];
+  parts: { part: "skill" | "docs" | "command"; before: string; after: string }[];
 }
 
 /** A skill of an official repository, as the Skill index lists it. */
@@ -216,6 +216,12 @@ interface DocFile {
   summary: string;
   owner: string;
   updated: string;
+  /** The product feature it belongs to, the same name in every role's folder; "" when it names none. */
+  feature: string;
+  /** The commit it was last checked against. */
+  verified: string;
+  /** The files it describes, from the project root. */
+  code: string[];
   /** Has the document template's title and summary. */
   templated: boolean;
 }

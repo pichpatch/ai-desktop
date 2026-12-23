@@ -41,6 +41,8 @@ function skillsIn(folder: string, inside?: string): Skill[] {
     const path = join(folder, entry, "SKILL.md");
     // A folder name can hold any character; one that could break its line is skipped.
     if (LEFT_OUT.test(entry) || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(path)) return [];
+    // A team command's skill: only your own message starts a command, so no role is pointed to it.
+    if (existsSync(join(folder, entry, "command.yaml"))) return [];
     try {
       // statSync follows links: most personal skills are links.
       if (realpathSync(path).includes("/skills/workflows/") || !statSync(path).isFile() || (inside && !realpathSync(path).startsWith(inside))) return [];
