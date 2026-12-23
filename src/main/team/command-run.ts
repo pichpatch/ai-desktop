@@ -2,10 +2,11 @@
 // ceiling. The app's own code decides; models only write, review and answer yes or no (Issue #2).
 // Everything needed to go on after a quit is in command.yaml.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, lstatSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { type Command, type DiscussStep, type FlatStep, flatten, loadCommands, type RoleStep, type Takes, type When } from "./commands";
 import { consult } from "./consult";
+import { inRepository } from "./context";
 import { assignedRoles, chosenModels, distinctModels, letter, loopbackOnly, type Participant, targetOf } from "./discuss";
 import { isPending, needsOwner, numberOf, PART_OWNER, PARTS, partsOf, verdictOf, yesOrNo } from "./endings";
 import type { Deps, Engine, Tokens } from "./engine";
@@ -658,7 +659,8 @@ export class CommandRunner {
     const file = join(directory, ".gitignore");
     const git = (...args: string[]): string | undefined => {
       try {
-        return execFileSync("git", ["-C", directory, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 });
+        // The project's git settings must not make git run a program.
+        return execFileSync("git", ["-c", "core.fsmonitor=false", "-C", directory, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 });
       } catch {
         return undefined;
       }
@@ -670,8 +672,11 @@ export class CommandRunner {
     };
     try {
       if (link(file) || link(join(directory, ".pentest"))) return stop(".gitignore or .pentest is a link");
-      const repository = git("rev-parse", "--is-inside-work-tree")?.trim() === "true";
-      const ignored = () => !repository || git("check-ignore", "-q", "--no-index", ".pentest/probe") !== undefined;
+      // Told without git, so a git that fails or times out stops the test instead of passing it.
+      const repository = inRepository(directory);
+      // The folder itself must be excluded: git takes nothing back from below an excluded folder.
+      mkdirSync(join(directory, ".pentest"), { recursive: true });
+      const ignored = () => !repository || git("check-ignore", "-q", "--no-index", ".pentest") !== undefined;
       const text = existsSync(file) ? readFileSync(file, "utf8") : "";
       // Added at the end, where it wins over an earlier rule that takes the folder back.
       if (!text.split(/\r?\n/).some((line) => /^\/?\.pentest\/?\s*$/.test(line)) || !ignored()) {

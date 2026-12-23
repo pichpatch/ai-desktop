@@ -43,7 +43,7 @@ export function linkedContext(project: string, role: string): boolean {
 }
 
 /** Whether a folder is inside a git work tree, told without running git. */
-function inRepository(dir: string): boolean {
+export function inRepository(dir: string): boolean {
   for (let at = dir; ; at = dirname(at)) {
     if (existsSync(join(at, ".git"))) return true;
     if (at === dirname(at)) return false;

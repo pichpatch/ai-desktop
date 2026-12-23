@@ -211,13 +211,24 @@ describe("/pentest (AC-25)", () => {
     await type(h, "pentest", "localhost");
     expect(h.calls.length).toBeGreaterThan(0);
     expect(readFileSync(join(h.root, ".gitignore"), "utf8")).toBe(".pentest/\n!.pentest/\n.pentest/\n");
-    mkdirSync(join(h.root, ".pentest"));
     writeFileSync(join(h.root, ".pentest", "finding.md"), "x");
     git("add", "-f", ".pentest/finding.md");
     const before = h.calls.length;
     await type(h, "pentest", "localhost");
     expect(h.calls).toHaveLength(before);
     expect(h.chat()).toContain("already tracked by git");
+  });
+
+  it("SEC-3 a repository git cannot read, or a rule for only some files, is not taken as ignored", async () => {
+    const broken = harness(agreeInRound2);
+    writeFileSync(join(broken.root, ".git"), "gitdir: /nowhere\n");
+    await type(broken, "pentest", "localhost");
+    expect(broken.calls).toEqual([]);
+    const partial = harness(agreeInRound2);
+    execFileSync("git", ["-C", partial.root, "init", "-q"]);
+    writeFileSync(join(partial.root, ".gitignore"), ".pentest/\n!.pentest/\n!.pentest/*.md\n");
+    await type(partial, "pentest", "localhost");
+    expect(readFileSync(join(partial.root, ".gitignore"), "utf8").endsWith(".pentest/\n")).toBe(true);
   });
 
   it("SEC-3 a .test name that resolves to this machine starts at once", async () => {
