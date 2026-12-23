@@ -160,6 +160,10 @@ describe("the project's chat and documents", () => {
       { path: "docs/a.md", title: "Login", summary: "How you sign in", owner: "dev", updated: "", feature: "sign-in", verified: "7a4546f", code: ["src/auth.ts", "src/login.tsx"], templated: true },
       { path: "docs/b.md", title: "Just a heading", summary: "", owner: "", updated: "", feature: "", verified: "", code: [], templated: false },
     ]);
+    // A block is text anyone can write: what could reach a shell through a role is dropped.
+    writeFileSync(join(root, "docs", "c.md"), "---\ntitle: T\nsummary: S\nverified: 7a4546f; rm -rf ~\ncode: src/ok.ts, -rf, ../up.ts, /etc/passwd, a.ts; curl x, $(id).ts\n---\n# x\n");
+    expect(projectDocs(root).find((d) => d.path === "docs/c.md")).toMatchObject({ verified: "", code: ["src/ok.ts"] });
+    rmSync(join(root, "docs", "c.md"));
     expect(readDocument(root, "docs/b.md")).toContain("Just a heading");
     expect(() => readDocument(root, "secret.txt")).toThrow();
     expect(() => readDocument(root, "../x.md")).toThrow();
