@@ -43,6 +43,16 @@ export const TEAM_LINES = [
   'team_ask may add "refs" (a list of file#section). team_outcome\'s status is decided, rejected or needs-user, and it may add "changes", "follow_up", "assumptions" and "overturns" (topic numbers). Each line is one JSON object. Write one only when you mean it.',
 ].join("\n");
 
+/** Sent with each of your messages, so a resumed session has it too. */
+const ANSWERING = [
+  "## How to answer the owner",
+  "These rules win over the length of your report format. Endings the app reads stay as they are.",
+  "- Keep the reply to about 10 lines: the result first, then only what the owner must know. Put details in your documents and name the file.",
+  "- Ask at most one question in a reply, the most important one; the others wait for its answer.",
+  "- If another role's question to the owner is still unanswered in the conversation, do not ask yours yet: say in one line that you have one waiting.",
+  "- Give a question's choices as A and B (and C), the recommended one first, each saying what will happen.",
+].join("\n");
+
 /** The newest messages that fit, oldest first, without the app's notices. Test: test/team-engine.test.ts */
 function conversation(chat: ChatEntry[], file: string): string {
   const lines = chat.filter((e) => e.kind === "message").map((e) => `[${e.from}] ${e.text}`);
@@ -101,6 +111,7 @@ export function buildPrompt(input: PromptInput): string {
   if (input.interrupted) parts.push(interruptedText(input.interrupted));
   const names: Record<string, string> = { you: "the owner", command: "a command the owner started", app: "the app" };
   const from = names[input.from] ?? input.from;
+  if (input.from === "you") parts.push(ANSWERING);
   parts.push(`## Your task now, from ${from}\n\n${input.request}`);
   return parts.join("\n\n");
 }

@@ -1,5 +1,6 @@
+import { lookup as dnsLookup } from "node:dns/promises";
 // What a discussion command reads from you: which models take part, and whether a pentest
-// target is on this machine (Issue #2, SEC-3). Pure functions; nothing is looked up.
+// target is on this machine (Issue #2, SEC-3). Pure functions, except loopbackOnly, which looks a name up.
 import { choiceKey, isRole } from "./roles";
 
 export interface Participant {
@@ -49,7 +50,7 @@ export function assignedRoles(reply: string, participants: Participant[]): Parti
  * A pentest target as typed: one host or URL. `local` only for this machine's own names, so any
  * other, private network addresses included, needs your yes. Test: test/team-discuss.test.ts
  */
-export function targetOf(input: string): { target: string; local: boolean } | undefined {
+export function targetOf(input: string): { target: string; local: boolean; host: string; named: boolean } | undefined {
   const target = input.trim();
   // One word of URL characters: no spaces, and no "@" or "\" that could hide the real host.
   if (!/^[A-Za-z0-9._~:/?#[\]%&=+-]{1,500}$/.test(target)) return undefined;
@@ -67,6 +68,31 @@ export function targetOf(input: string): { target: string; local: boolean } | un
   if (!host) return undefined;
   // Classified as typed: a spelling that the parser turns into another host is not local.
   const written = url.slice(url.indexOf("://") + 3).split(/[/?#]/)[0].replace(/:\d{0,5}$/, "").toLowerCase();
-  const own = ["localhost", "127.0.0.1", "[::1]"].includes(host) || /^([a-z0-9-]+\.)+(localhost|test)$/.test(host);
-  return { target, local: own && written === host };
+  const fixed = ["127.0.0.1", "[::1]"].includes(host);
+  // localhost, *.localhost and *.test are only names: a hosts file can point them anywhere, so they are
+  // on this machine only when they resolve here (loopbackOnly).
+  const named = host === "localhost" || /^([a-z0-9-]+\.)+(localhost|test)$/.test(host);
+  return { target, local: (fixed || named) && written === host, host, named };
+}
+
+type Lookup = (host: string) => Promise<{ address: string }[]>;
+const systemLookup: Lookup = (host) => dnsLookup(host, { all: true, verbatim: true });
+
+/**
+ * Whether every address a name resolves to is this machine's loopback, so a hosts-file or DNS entry
+ * for shop.test that points elsewhere is not treated as local. Fails closed: no answer in 3 s, an error or no address is false.
+ * Test: test/team-discuss.test.ts
+ */
+export async function loopbackOnly(host: string, lookup: Lookup = systemLookup): Promise<boolean> {
+  const loopback = (address: string) => /^127\./.test(address) || address === "::1";
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("timeout")), 3000)));
+  try {
+    const found = await Promise.race([lookup(host), late]);
+    return found.length > 0 && found.every((a) => loopback(a.address));
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }

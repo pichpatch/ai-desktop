@@ -1,10 +1,10 @@
 // /brainstorm and /pentest with a fake CLI: no real model is used and nothing is tested for real.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { RunSpec } from "../src/main/team/adapters";
 import { saveCommand } from "../src/main/team/commands";
-import { assignedRoles, chosenModels, distinctModels, targetOf } from "../src/main/team/discuss";
+import { assignedRoles, chosenModels, distinctModels, loopbackOnly, targetOf } from "../src/main/team/discuss";
 import { type Behave, harness, press, say, type } from "./command-harness";
 
 const MODELS: ModelChoice[] = [
@@ -42,6 +42,26 @@ describe("what you type", () => {
     "SEC-3 %s is on this machine",
     (target) => expect(targetOf(target)).toMatchObject({ local: true }),
   );
+  it.each([
+    ["shop.test", true],
+    ["a.b.localhost", true],
+    ["localhost", true],
+    ["http://localhost:3000/x", true],
+    ["127.0.0.1:8080", false],
+    ["[::1]:80", false],
+  ])("SEC-3 %s is a name that must be looked up: %s", (target, named) => expect(targetOf(target as string)?.named).toBe(named));
+  it.each([
+    [["127.0.0.1"], true],
+    [["127.0.0.1", "::1"], true],
+    [["127.8.9.10"], true],
+    [["127.0.0.1", "93.184.216.34"], false],
+    [["10.0.0.5"], false],
+    [[], false],
+  ])("SEC-3 a name resolving to %j is on this machine: %s", async (addresses, local) =>
+    expect(await loopbackOnly("shop.test", async () => (addresses as string[]).map((address) => ({ address })))).toBe(local),
+  );
+  it("SEC-3 a name that cannot be looked up is not on this machine", async () =>
+    expect(await loopbackOnly("shop.test", async () => Promise.reject(new Error("ENOTFOUND")))).toBe(false));
   it.each([
     "shop.example.com",
     "http://192.168.1.10",
@@ -149,12 +169,42 @@ describe("/pentest (AC-25)", () => {
     expect(h.calls).toEqual([]);
   });
 
-  it("reports draft Issues without an embedded review", async () => {
+  it("writes findings in the git-ignored .pentest folder, never in an Issue", async () => {
     const h = harness(agreeInRound2);
     await type(h, "pentest", "localhost");
     expect(h.roles()).toEqual(["cybersecurity"]);
-    expect(h.calls[0].prompt).toContain("/review-issue");
-    expect(h.calls[0].prompt).toContain("draft Issues");
+    expect(h.calls[0].prompt).toContain(".pentest/");
+    expect(h.calls[0].prompt).toContain(".gitignore");
+    expect(h.calls[0].prompt).not.toContain("draft Issues");
+  });
+
+  it("SEC-3 a .test name that does not resolve to this machine waits for the yes naming it", async () => {
+    const h = harness(agreeInRound2, { resolveLocal: async () => false });
+    await type(h, "pentest", "shop.test");
+    expect(h.view()).toMatchObject({ status: "waiting", waits: "target" });
+    expect(h.calls).toEqual([]);
+  });
+
+  it("SEC-3 localhost that a hosts file points elsewhere waits for the yes naming it", async () => {
+    const h = harness(agreeInRound2, { resolveLocal: async () => false });
+    await type(h, "pentest", "localhost");
+    expect(h.view()).toMatchObject({ status: "waiting", waits: "target" });
+    expect(h.calls).toEqual([]);
+  });
+
+  it("SEC-3 the app adds .pentest/ to the project's .gitignore before the test, once", async () => {
+    const h = harness(agreeInRound2);
+    writeFileSync(join(h.root, ".gitignore"), "node_modules/");
+    await type(h, "pentest", "localhost");
+    expect(readFileSync(join(h.root, ".gitignore"), "utf8")).toBe("node_modules/\n.pentest/\n");
+    await type(h, "pentest", "localhost");
+    expect(readFileSync(join(h.root, ".gitignore"), "utf8").match(/\.pentest\//g)).toHaveLength(1);
+  });
+
+  it("SEC-3 a .test name that resolves to this machine starts at once", async () => {
+    const h = harness(agreeInRound2, { resolveLocal: async () => true });
+    await type(h, "pentest", "shop.test");
+    expect(h.calls.length).toBeGreaterThan(0);
   });
 
   it("keeps the target confirmation however the pentest file is changed", async () => {

@@ -112,7 +112,7 @@ describe("reply endings", () => {
     expect(needsOwner("Needs owner: the price is yours to set")).toBe("the price is yours to set");
     expect(numberOf("Made it.\nIssue: #12", "Issue")).toBe(12);
     expect(numberOf("see Issue #12", "Issue")).toBeUndefined();
-    expect([yesOrNo("It has a login.\nyes"), yesOrNo("No."), yesOrNo("hard to say")]).toEqual([true, false, true]);
+    expect([yesOrNo("It has a login.\nyes"), yesOrNo("No."), yesOrNo("hard to say")]).toEqual([true, false, undefined]);
   });
 });
 

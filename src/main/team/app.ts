@@ -737,7 +737,6 @@ export class TeamApp {
     if (action === "stop") engine.stop(typeof role === "string" ? role : undefined);
     else if (action === "switch") engine.switchModel();
     else if (action === "interrupt") engine.interrupt(typeof role === "string" ? role : undefined);
-    else if (action === "continue") engine.proceed();
     else if (action === "retry") engine.retry();
     else if (action === "try-again") engine.tryAgain(typeof role === "string" ? role : undefined);
     else throw new Error("Unknown action");

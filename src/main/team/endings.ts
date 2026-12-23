@@ -66,8 +66,10 @@ export function numberOf(reply: string, key: "Issue" | "PR"): number | undefined
   return found ? Number(found[1]) : undefined;
 }
 
-/** The yes or no on the reply's last line; an unreadable answer counts as yes. Test: test/team-parse.test.ts */
-export function yesOrNo(reply: string): boolean {
+/** The yes or no on the reply's last line; undefined when it is neither, so the owner is asked instead of guessing. Test: test/team-parse.test.ts */
+export function yesOrNo(reply: string): boolean | undefined {
   const end = reply.trim().split("\n").at(-1) ?? "";
-  return !/^\W*no\b/i.test(end);
+  if (/^\W*no\b/i.test(end)) return false;
+  if (/^\W*yes\b/i.test(end)) return true;
+  return undefined;
 }

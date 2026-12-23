@@ -109,7 +109,8 @@ async function main() {
     failed.push(label);
   };
   const shot = async (name) => writeFileSync(join(out, name), (await window.webContents.capturePage()).toPNG());
-  const chat = "document.getElementById('chat').innerText";
+  // The chat and the thread panel beside it: replies are in the thread.
+  const chat = "(document.getElementById('chat').innerText + document.getElementById('thread-messages').innerText)";
   const send = (text) => page(`document.getElementById('message').value = ${JSON.stringify(text)}; document.getElementById('composer').requestSubmit()`);
 
   await page("document.getElementById('new-project').click(); document.getElementById('project-name').value = 'Demo'; document.getElementById('project-folder').click()");
@@ -137,19 +138,26 @@ async function main() {
   await until("document.getElementById('command-list').hidden", "no suggestion in the middle of a message");
   await typed("");
 
+  await page("document.getElementById('menu-thread').click()");
+  await until("!document.getElementById('panel-thread').hidden && !document.getElementById('thread-messages').children.length && document.getElementById('thread-form').hidden", "with no thread picked the panel is empty");
   await send("add a button");
+  await until("!!document.querySelector('#chat .thread-count')", "the message has a thread");
+  await page("document.querySelector('#chat .thread-count').click()");
   await until(`${chat}.includes('Done: the button is there.')`, "dev, qa and dev again answer");
   const text = await page(chat);
   for (const part of ["Button added.", "claude · claude-sonnet-5-5", "<b>add</b>"]) {
     if (!text.includes(part)) failed.push(`chat shows ${part}`);
   }
-  if (await page("document.querySelector('#chat b') !== null")) failed.push("agent text stays text");
+  if (await page("document.querySelector('#chat b, #thread-messages b') !== null")) failed.push("agent text stays text");
   await shot("team-chat.png");
-  await page("[...document.querySelectorAll('#chat a.link')].forEach((a) => a.click()); true");
+  await page("[...document.querySelectorAll('#thread-messages a.link')].forEach((a) => a.click()); true");
   await sleep(300);
   if (opened.join() !== "https://example.test/a_b,https://example.test/guide") failed.push(`links open in the browser: ${opened.join()}`);
-  if (!(await page("getComputedStyle(document.querySelector('#chat a.link')).color === 'rgb(108, 182, 255)' && !!document.getElementById('chat')"))) failed.push("a link is blue, and the window stays on its page");
+  if (!(await page("getComputedStyle(document.querySelector('#thread-messages a.link')).color === 'rgb(108, 182, 255)' && !!document.getElementById('chat')"))) failed.push("a link is blue, and the window stays on its page");
   await until(`${lines("claude")}.includes('5h 55%')`, "the header is read again after a run");
+  // The AI usage is in the Roles panel.
+  await page("document.getElementById('menu-roles').click()");
+  await sleep(300);
   window.webContents.focus();
   await page("document.querySelector('#usage [data-ai=claude]').focus()");
   await until("getComputedStyle(document.getElementById('usage-claude')).display === 'block' && document.getElementById('usage-claude').innerText.includes('5h: 55% left')", "focus opens the detail");
@@ -194,8 +202,22 @@ async function main() {
   await page("document.querySelector('#chat .thread-link').click()");
   await until(`!${bar}.includes('Private conversation') && ${chat}.includes('draw the page') && ${chat}.includes('add a button') && !${chat}.includes('only for qa')`, "a link opens the thread in the feature's chat");
   await until("[...document.querySelectorAll('#chat .reactions button')].some(b => b.textContent.startsWith('👀') && b.textContent.includes('design'))", "a role that only looked leaves its eyes");
-  if (!(await page("!!document.querySelector('#chat .entry.agent.in-thread')"))) failed.push("replies are in a thread");
+  if (await page("!!document.querySelector('#chat .entry.agent.in-thread')")) failed.push("replies are only in the thread");
+  // A thread opens on the right in place of Roles, and only one of the two is open.
+  await page("document.querySelector('#chat .thread-count').click()");
+  await until("!document.getElementById('panel-thread').hidden && document.getElementById('panel-roles').hidden && !!document.querySelector('#thread-messages .entry.agent.in-thread')", "a thread opens in the right panel");
+  await sleep(600);
+  if (!(await page("getComputedStyle(document.getElementById('panel-roles')).display === 'none' && document.getElementById('panel-thread').getBoundingClientRect().width === 440"))) failed.push("only the thread panel is drawn");
   await shot("team-threads.png");
+  await page("document.getElementById('menu-roles').click()");
+  await until("document.getElementById('panel-thread').hidden && !document.getElementById('panel-roles').hidden", "the menu goes back to Roles");
+  // Thread swaps Roles for the thread panel; closing it shows neither.
+  const drawn = (id) => `getComputedStyle(document.getElementById('${id}')).display !== 'none'`;
+  await page("document.getElementById('menu-thread').click()");
+  await until(`${drawn("panel-thread")} && !(${drawn("panel-roles")}) && !!document.querySelector('#thread-messages .entry')`, "Thread replaces Roles and shows a thread");
+  await page("document.getElementById('toggle-thread').click()");
+  await until("['panel-roles', 'panel-thread'].every((id) => document.getElementById(id).inert) && document.getElementById('view-team').classList.contains('no-right')", "closing hides both");
+  await page("document.getElementById('menu-roles').click()");
   // The project's own chat and its documents.
   writeFileSync(join(project, "README.md"), "---\ntitle: Demo guide\nsummary: Where to start\n---\n# Demo\nSee [the plan](docs/plan.md).\n");
   writeFileSync(join(project, "docs", "plan.md"), "# The plan\n");
@@ -208,6 +230,7 @@ async function main() {
   await shot("team-docs.png");
   await page("document.querySelector('#projects .sessions button').click()");
   await until("!document.getElementById('page-chat').hidden && document.getElementById('channel-name').textContent.startsWith('#Feature')", "back to the feature");
+  await page("document.querySelector('#chat .thread-count').click(); true");
   if (!(await page("(() => { const who = document.querySelector('.entry.agent .who'); return getComputedStyle(who).color === 'rgb(250, 204, 21)' && getComputedStyle(who.querySelector('.time')).color !== 'rgb(250, 204, 21)'; })()"))) failed.push("a role's name line is yellow and its time is not");
   await press("Stop");
   await until(`!${bar}.includes('design is working') || !${bar}.includes('qa is working')`, "one role stops alone");
@@ -400,6 +423,8 @@ async function main() {
   if (!(await page("document.querySelector('.project-head button')?.textContent === '+'"))) failed.push("+ is beside the project name");
   await menu(0, "Fork");
   await until(`${rows}.length === 2 && ${rows}[1].textContent === 'Feature 1 (fork)' && ${rows}[1].getAttribute('aria-current') === 'true'`, "a fork is made and opened");
+  await until("!!document.querySelector('#chat .thread-count')", "the fork has the thread");
+  await page("document.querySelector('#chat .thread-count').click(); true");
   await until(`${chat}.includes('Button added.')`, "the fork has the conversation");
   await menu(1, "Rename");
   await page("{ const box = document.querySelector('.feature-rename'); box.value = 'Login page'; box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); } true");
@@ -413,13 +438,16 @@ async function main() {
   const edge = (id, side) => `document.getElementById('${id}').getBoundingClientRect().${side}`;
   await click("toggle-projects");
   await until(`${edge("panel-projects", "right")} <= 0 && document.getElementById('panel-projects').inert`, "the projects panel hides");
+  await click("menu-roles");
+  if (await page("document.getElementById('panel-roles').hidden")) await click("menu-roles");
+  await sleep(300);
   await click("toggle-roles");
-  await until(`${edge("panel-roles", "left")} >= window.innerWidth && !document.getElementById('show-roles').hidden`, "the roles panel hides");
-  if (!(await page("['show-projects', 'show-roles'].every((id) => { const e = document.getElementById(id); return !e.hidden && getComputedStyle(e).opacity < 1 && e.getBoundingClientRect().width > 0; })"))) failed.push("faint edge buttons bring the panels back");
+  await until(`${edge("panel-roles", "left")} >= ${edge("right-menu", "left")} && document.getElementById('menu-roles').getAttribute('aria-expanded') === 'false'`, "the roles panel hides");
+  if (!(await page("['show-projects'].every((id) => { const e = document.getElementById(id); return !e.hidden && getComputedStyle(e).opacity < 1 && e.getBoundingClientRect().width > 0; })"))) failed.push("a faint edge button brings the projects back");
   await shot("team-panels-hidden.png");
   await click("show-projects");
-  await click("show-roles");
-  await until(`${edge("panel-projects", "left")} === 0 && Math.round(${edge("panel-roles", "right")}) === window.innerWidth && !document.getElementById('panel-roles').inert`, "both panels come back");
+  await click("menu-roles");
+  await until(`${edge("panel-projects", "left")} === 0 && Math.round(${edge("panel-roles", "right")}) === Math.round(${edge("right-menu", "left")}) && !document.getElementById('panel-roles').inert`, "both panels come back");
   if (!(await page("getComputedStyle(document.getElementById('view-team')).transitionDuration === '0.2s'"))) failed.push("the slide takes 200ms");
   // One button in the top bar: Settings opens in the centre, between the two panels, and closes again.
   await click("tab-settings");

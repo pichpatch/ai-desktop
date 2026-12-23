@@ -1,11 +1,11 @@
 // Runs one command in a session: its steps, review rounds, questions to the owner and the run
 // ceiling. The app's own code decides; models only write, review and answer yes or no (Issue #2).
 // Everything needed to go on after a quit is in command.yaml.
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { type Command, type DiscussStep, type FlatStep, flatten, loadCommands, type RoleStep, type Takes, type When } from "./commands";
 import { consult } from "./consult";
-import { assignedRoles, chosenModels, distinctModels, letter, type Participant, targetOf } from "./discuss";
+import { assignedRoles, chosenModels, distinctModels, letter, loopbackOnly, type Participant, targetOf } from "./discuss";
 import { isPending, needsOwner, numberOf, PART_OWNER, PARTS, partsOf, verdictOf, yesOrNo } from "./endings";
 import type { Deps, Engine, Tokens } from "./engine";
 import type { Hub } from "./github";
@@ -71,7 +71,9 @@ interface State {
   /** Why it waits, in the app's own words or the role's `Needs owner:` line. */
   why: string;
   /** What kind of answer a waiting command needs. */
-  waits?: "input" | "number" | "pr" | "owner" | "ask" | "ceiling" | "target" | "participants";
+  waits?: "input" | "number" | "pr" | "owner" | "ask" | "ceiling" | "target" | "participants" | "yesno";
+  /** The condition the lead's reply left unclear, which the owner answers with yes or no. */
+  unclear?: When;
   /** The pentest target you allowed. */
   allowed?: string;
   /** The models you chose for a brainstorm. */
@@ -125,6 +127,8 @@ export interface RunnerDeps {
   /** Tells the owner when the app is not in front; fixed words only. */
   notify(text: string): void;
   newId(): string;
+  /** Whether a *.test or *.localhost name resolves only to this machine; the system lookup when not given. */
+  resolveLocal?: (host: string) => Promise<boolean>;
 }
 
 const ENDED: CommandStatus[] = ["done", "stopped"];
@@ -143,6 +147,7 @@ function sound(state: State, folder: string): boolean {
     typeof state.run === "string" &&
     /^[A-Za-z0-9-]+$/.test(state.run) &&
     STATUSES.includes(state.status) &&
+    (state.unclear === undefined || Object.hasOwn(QUESTIONS, state.unclear)) &&
     Array.isArray(state.steps) &&
     state.steps.every((s) => ["role", "ask", "discuss"].includes(s?.kind) && Array.isArray(s.conditions) && roleStep(s)) &&
     Array.isArray(state.skipped) &&
@@ -399,7 +404,9 @@ export class CommandRunner {
       }
       // Before any model runs on a target, it is on this machine or you said yes to it.
       const next = state.steps[state.at];
-      if (next && (state.takes === "target" || (next.kind === "discuss" && next.who === "cybersecurity")) && !this.targetAllowed()) return;
+      if (next && (state.takes === "target" || (next.kind === "discuss" && next.who === "cybersecurity")) && !(await this.targetAllowed())) return;
+      // The lookup took time: a stop or a restart in between ends this pass.
+      if (!this.current(generation) || state.status !== "running") return;
       if (state.gate && state.at === state.gate.at) {
         if (!(await this.gate()) || !this.current(generation)) return;
         continue;
@@ -614,7 +621,7 @@ export class CommandRunner {
   }
 
   /** Whether the target is local or you typed a yes naming it; else the command waits (SEC-3). Test: test/team-discuss.test.ts */
-  private targetAllowed(): boolean {
+  private async targetAllowed(): Promise<boolean> {
     const state = this.state!;
     const found = targetOf(state.input);
     if (!found) {
@@ -622,7 +629,8 @@ export class CommandRunner {
       this.wait("input", "Name one target: a host or URL, with no spaces.");
       return false;
     }
-    if (found.local || state.allowed === found.target) return true;
+    const local = found.local && (!found.named || (await (this.deps.resolveLocal ?? loopbackOnly)(found.host)));
+    if (local || state.allowed === found.target) return this.ignorePentest();
     this.wait("target", `${found.target} is not on this machine. To test it, type: yes ${found.target}`);
     return false;
   }
@@ -635,6 +643,25 @@ export class CommandRunner {
   /** Every model registered to any role, once. Test: test/team-discuss.test.ts */
   private candidates(): ModelChoice[] {
     return distinctModels(allRoles().map((role) => this.deps.engine.models(role)));
+  }
+
+  /**
+   * Makes sure the project's .gitignore has `.pentest/` before a pentest runs: its findings show how to attack
+   * the application and must never be committed (SEC-3). Returns true; a file that cannot be written stops the command.
+   * Test: test/team-discuss.test.ts
+   */
+  private ignorePentest(): boolean {
+    if (this.state!.takes !== "target") return true;
+    const file = join(this.deps.team.project.directory, ".gitignore");
+    try {
+      const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+      if (text.split(/\r?\n/).some((line) => /^\/?\.pentest\/?\s*$/.test(line))) return true;
+      appendFileSync(file, `${text && !text.endsWith("\n") ? "\n" : ""}.pentest/\n`);
+      return true;
+    } catch {
+      this.end("stopped", "Cannot add .pentest/ to the project's .gitignore, so the pentest does not run.");
+      return false;
+    }
   }
 
   /** Who takes part: all models of the step's role, or the ones you choose. Undefined when it waits. Test: test/team-discuss.test.ts */
@@ -787,7 +814,9 @@ export class CommandRunner {
         }
         const reply = await this.ask(LEAD, `${this.context()}\n\n${question}`, generation);
         if (reply === undefined) return undefined;
-        state.answers[condition] = yesOrNo(reply);
+        const answer = yesOrNo(reply);
+        if (answer === undefined) return this.askOwner(condition);
+        state.answers[condition] = answer;
         this.save();
       }
       if (!state.answers[condition]) return true;
@@ -1008,12 +1037,14 @@ export class CommandRunner {
             return false;
           }
           state.answers.security = /\bSEC-\d/i.test(spec) || /\bsecurity\b|cybersecurity/i.test(state.input);
-          if (step.include && Object.values(step.include).includes("screen")) {
+          if (step.include && Object.values(step.include).includes("screen") && state.answers.screen === undefined) {
             const answer = await this.ask(LEAD, this.context(false, true) + "\nChanged files:\n" + pr.files.join("\n") +
               "\nDoes this PR change a screen? If yes give the built app address on a URL: line. End with yes or no.", generation);
             if (answer === undefined) return false;
-            state.answers.screen = yesOrNo(answer);
             state.reviewURL = /^URL:\s*(https?:\/\/\S+)/mi.exec(answer)?.[1];
+            const screen = yesOrNo(answer);
+            if (screen === undefined) return this.askOwner("screen") ?? false;
+            state.answers.screen = screen;
           }
         }
         if (!this.current(generation)) return false;
@@ -1335,6 +1366,13 @@ export class CommandRunner {
     this.halt("waiting for the owner");
   }
 
+  /** Waits for the owner's yes or no when the lead's answer to a condition could not be read; undefined so the caller stops. */
+  private askOwner(condition: When): undefined {
+    this.state!.unclear = condition;
+    this.wait("yesno", `${QUESTIONS[condition]} dev's answer could not be read as yes or no. Type yes or no.`);
+    return undefined;
+  }
+
   /** Logs, tells the owner and saves after the command stopped going on by itself. */
   private halt(reason: string): void {
     this.log("command.stop", { reason });
@@ -1388,7 +1426,7 @@ export class CommandRunner {
   message(text: string): boolean {
     const state = this.state;
     const waits = state?.status === "waiting" && !text.startsWith("@") ? state.waits : undefined;
-    const typed = ["input", "number", "pr", "owner", "target", "participants"];
+    const typed = ["input", "number", "pr", "owner", "target", "participants", "yesno"];
     if (!state || !waits || !typed.includes(waits)) return false;
     this.deps.engine.owner(text);
     if (waits === "target") {
@@ -1398,6 +1436,17 @@ export class CommandRunner {
         return true;
       }
       state.allowed = state.input;
+      this.resume();
+      return true;
+    }
+    if (waits === "yesno") {
+      const answer = yesOrNo(text);
+      if (answer === undefined || !state.unclear) {
+        this.deps.engine.notice("Type yes or no. Or Stop.");
+        return true;
+      }
+      state.answers[state.unclear] = answer;
+      delete state.unclear;
       this.resume();
       return true;
     }

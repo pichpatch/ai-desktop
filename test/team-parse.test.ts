@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { commandFor, isPayAsYouGo, readEvent, type RunSpec } from "../src/main/team/adapters";
 import { parseOpencode } from "../src/main/clis";
 import { agentRequests, ownerTargets } from "../src/main/team/mentions";
+import { yesOrNo } from "../src/main/team/endings";
 
 describe("mentions", () => {
   it("reads the roles at the start of your message only", () => {
@@ -174,4 +175,15 @@ it("refuses a consulted OpenCode writing and running", () => {
   expect(agent.permission["*"]).toBe("deny");
   expect(agent.permission.grep).toBe("deny");
   expect(commandFor(spec).env).toBeUndefined();
+});
+
+describe("yesOrNo", () => {
+  it.each([
+    ["Fine.\nyes", true],
+    ["Fine.\n**No.**", false],
+    ["Yes, it does", true],
+    ["no", false],
+    ["Maybe, it depends.", undefined],
+    ["", undefined],
+  ])("reads %j as %s", (reply, answer) => expect(yesOrNo(reply as string)).toBe(answer));
 });

@@ -259,7 +259,7 @@ interface ChatEntry {
 
 /** Something that waits for the owner. */
 interface Waiting {
-  kind: "limit" | "no-model" | "interrupted" | "problem";
+  kind: "no-model" | "interrupted" | "problem";
   role: string;
   text: string;
   /** The request it belongs to. */
@@ -288,7 +288,7 @@ interface CommandView {
   pr?: number;
   status: CommandStatus;
   why: string;
-  waits?: "input" | "number" | "pr" | "owner" | "ask" | "ceiling" | "target" | "participants";
+  waits?: "input" | "number" | "pr" | "owner" | "ask" | "ceiling" | "target" | "participants" | "yesno";
   /** Its role call waits for a model, the run limit or Retry. */
   blocked: boolean;
   steps: { label: string; state: "done" | "current" | "waiting" | "skipped" }[];

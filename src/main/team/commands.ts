@@ -143,10 +143,10 @@ steps:
   - {role: qa, do: "${DOC_SCOPE} Check all the documents folders the same way, and that this branch changed only documents. Change nothing in another role's folder. Then run the push check, push the branch and open the PR ready for review, not as a draft, with the scope, what each role rewrote, what is still Unknown and what is still wrong with its owner. Report the PR number."}
 `,
   pentest: `name: pentest
-about: Record security findings in draft Issues
+about: Record security findings in the git-ignored .pentest folder
 takes: target
 steps:
-  - {role: cybersecurity, do: "Report confirmed findings as draft Issues without secrets or personal data. Give the user the links and suggest /review-issue for each. Do not review or implement fixes."}
+  - {role: cybersecurity, do: "First make sure the project's .gitignore has a .pentest/ line, adding it if missing. Write each confirmed finding, with how to reproduce it, in .pentest/ in the project folder, one file per finding, never in an Issue, a PR, a commit or any other file: it shows how to attack the application. No secrets or personal data. Give the user the file names. Do not review or implement fixes."}
 `,
 };
 
