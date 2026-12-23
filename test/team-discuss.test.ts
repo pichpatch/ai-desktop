@@ -1,4 +1,5 @@
 // /brainstorm and /pentest with a fake CLI: no real model is used and nothing is tested for real.
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -199,6 +200,24 @@ describe("/pentest (AC-25)", () => {
     expect(readFileSync(join(h.root, ".gitignore"), "utf8")).toBe("node_modules/\n.pentest/\n");
     await type(h, "pentest", "localhost");
     expect(readFileSync(join(h.root, ".gitignore"), "utf8").match(/\.pentest\//g)).toHaveLength(1);
+  });
+
+  it("SEC-3 git must really ignore .pentest, or the test does not run", async () => {
+    const h = harness(agreeInRound2);
+    const git = (...args: string[]) => execFileSync("git", ["-C", h.root, ...args], { stdio: "ignore" });
+    git("init", "-q");
+    // A later rule takes the folder back, so the line alone is not enough.
+    writeFileSync(join(h.root, ".gitignore"), ".pentest/\n!.pentest/\n");
+    await type(h, "pentest", "localhost");
+    expect(h.calls.length).toBeGreaterThan(0);
+    expect(readFileSync(join(h.root, ".gitignore"), "utf8")).toBe(".pentest/\n!.pentest/\n.pentest/\n");
+    mkdirSync(join(h.root, ".pentest"));
+    writeFileSync(join(h.root, ".pentest", "finding.md"), "x");
+    git("add", "-f", ".pentest/finding.md");
+    const before = h.calls.length;
+    await type(h, "pentest", "localhost");
+    expect(h.calls).toHaveLength(before);
+    expect(h.chat()).toContain("already tracked by git");
   });
 
   it("SEC-3 a .test name that resolves to this machine starts at once", async () => {

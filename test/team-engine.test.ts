@@ -121,6 +121,17 @@ describe("routing (AC-01, AC-02)", () => {
     expect(h.notices().join("\n")).toContain("asked again 5 times");
   });
 
+  it("stops a message at 50 runs across roles, without waiting for you", async () => {
+    // Everyone asks two others, which fans out far past what one call's own limits stop.
+    const others: Record<string, string> = { dev: "@qa: a\n@design: b", qa: "@design: c\n@dev: d", design: "@qa: e\n@dev: f" };
+    const h = harness((spec) => say(others[spec.role] ?? "ok"));
+    h.engine.send("fan out");
+    await h.engine.settled();
+    expect(h.calls).toHaveLength(50);
+    expect(h.engine.view().waiting).toBeUndefined();
+    expect(h.notices().join("\n")).toContain("reached 50 runs");
+  });
+
   it("AC-02 never goes past 3 levels", async () => {
     const h = harness((spec) => say(spec.role === "dev" ? "@qa: a" : spec.role === "qa" ? "@design: b" : "@qa: c"));
     h.engine.send("deep");

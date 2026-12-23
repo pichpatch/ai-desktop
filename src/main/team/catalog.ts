@@ -514,6 +514,8 @@ export class Catalog {
         const at = listing.entries.find((e) => e.id === id);
         const files = listing.plugins[this.pluginKey(entry)];
         if (!at || !files) throw new Error("The repository no longer has this plugin.");
+        // Reading the list again may have found a newer commit than the one you read.
+        if (read && !installed && read !== at.commit) throw new Error("The skill changed since you read it. Read it again, then install.");
         if (!this.fits(files, PLUGIN_FILES_MAX, PLUGIN_BYTES_MAX)) throw new Error("This skill's plugin is too large to install.");
         await this.fetchFolder(at, dir, files, join(this.root, ...this.pluginKey(entry).split("/")), [PLUGIN_MARK, { commit: at.commit }]);
         if (!installed) entry = at;

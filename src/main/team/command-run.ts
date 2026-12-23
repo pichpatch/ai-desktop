@@ -1,7 +1,8 @@
 // Runs one command in a session: its steps, review rounds, questions to the owner and the run
 // ceiling. The app's own code decides; models only write, review and answer yes or no (Issue #2).
 // Everything needed to go on after a quit is in command.yaml.
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, lstatSync, readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { type Command, type DiscussStep, type FlatStep, flatten, loadCommands, type RoleStep, type Takes, type When } from "./commands";
 import { consult } from "./consult";
@@ -647,20 +648,40 @@ export class CommandRunner {
 
   /**
    * Makes sure the project's .gitignore has `.pentest/` before a pentest runs: its findings show how to attack
-   * the application and must never be committed (SEC-3). Returns true; a file that cannot be written stops the command.
+   * the application and must never be committed (SEC-3). In a git project git itself must say the folder is
+   * ignored and holds nothing tracked. Returns true; otherwise the command stops.
    * Test: test/team-discuss.test.ts
    */
   private ignorePentest(): boolean {
     if (this.state!.takes !== "target") return true;
-    const file = join(this.deps.team.project.directory, ".gitignore");
+    const directory = this.deps.team.project.directory;
+    const file = join(directory, ".gitignore");
+    const git = (...args: string[]): string | undefined => {
+      try {
+        return execFileSync("git", ["-C", directory, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 });
+      } catch {
+        return undefined;
+      }
+    };
+    const link = (path: string) => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+    const stop = (why: string) => {
+      this.end("stopped", `${why}, so the pentest does not run.`);
+      return false;
+    };
     try {
+      if (link(file) || link(join(directory, ".pentest"))) return stop(".gitignore or .pentest is a link");
+      const repository = git("rev-parse", "--is-inside-work-tree")?.trim() === "true";
+      const ignored = () => !repository || git("check-ignore", "-q", "--no-index", ".pentest/probe") !== undefined;
       const text = existsSync(file) ? readFileSync(file, "utf8") : "";
-      if (text.split(/\r?\n/).some((line) => /^\/?\.pentest\/?\s*$/.test(line))) return true;
-      appendFileSync(file, `${text && !text.endsWith("\n") ? "\n" : ""}.pentest/\n`);
+      // Added at the end, where it wins over an earlier rule that takes the folder back.
+      if (!text.split(/\r?\n/).some((line) => /^\/?\.pentest\/?\s*$/.test(line)) || !ignored()) {
+        appendFileSync(file, `${text && !text.endsWith("\n") ? "\n" : ""}.pentest/\n`);
+      }
+      if (!ignored()) return stop("git does not ignore .pentest/");
+      if (repository && git("ls-files", "--", ".pentest") !== "") return stop("Files in .pentest/ are already tracked by git");
       return true;
     } catch {
-      this.end("stopped", "Cannot add .pentest/ to the project's .gitignore, so the pentest does not run.");
-      return false;
+      return stop("Cannot add .pentest/ to the project's .gitignore");
     }
   }
 

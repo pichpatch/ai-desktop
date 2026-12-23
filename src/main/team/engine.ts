@@ -21,6 +21,8 @@ import { type SessionRecord, Turns } from "./turns";
 const MAX_LEVELS = 3;
 /** How many times one call may ask again after its answers; the levels alone do not stop that. */
 const MAX_ROUNDS = 5;
+/** All the replies one of your messages may lead to; past it the rest is dropped, without asking you. */
+const MAX_RUNS = 50;
 const RETRY_AFTER_MS = 15 * 60_000;
 const REPORT =
   "The roles you asked have answered; their replies are above. Continue your task. " +
@@ -168,6 +170,8 @@ const BLOCKED: Waiting["kind"][] = ["no-model", "interrupted", "problem"];
 interface Queue {
   next: number;
   jobs: Job[];
+  /** Replies so far, by the message they come from. */
+  counts: Record<string, number>;
   /** The calls with a run going. */
   running: number[];
 }
@@ -373,9 +377,12 @@ export class Engine {
       if (job.about !== undefined && !place(job.about)) delete job.about;
       if (job.dm !== undefined && !isRole(String(job.dm))) delete job.dm;
     }
+    const counts = Object.fromEntries(
+      Object.entries(saved.counts ?? {}).filter(([msg, n]) => Number.isInteger(n) && n >= 0 && jobs.some((j) => String(j.msg) === msg)),
+    );
     // A queue saved before roles worked side by side holds one number.
     const running = [saved.running].flat().filter((id): id is number => Number.isInteger(id));
-    return { next, jobs, running };
+    return { next, jobs, counts, running };
   }
 
   /** A model's context window: what it said the last time it ran, else what is assumed. Test: test/team-roles.test.ts */
@@ -929,6 +936,7 @@ export class Engine {
   /** Takes one call off the queue; what else its message asked for stays. */
   private leave(job: Job): void {
     this.queue.jobs = this.queue.jobs.filter((j) => j !== job);
+    if (!this.queue.jobs.some((j) => j.msg === job.msg)) delete this.queue.counts[job.msg];
     this.save();
     this.deps.changed();
     this.settle(job.msg);
@@ -1098,6 +1106,7 @@ export class Engine {
   private drop(msg: number): void {
     if (this.queue.jobs.some(j => j.msg === msg && j.question)) this.direct = undefined;
     this.queue.jobs = this.queue.jobs.filter((j) => j.msg !== msg);
+    delete this.queue.counts[msg];
     this.save();
     this.deps.changed();
     this.replies.delete(msg);
@@ -1180,6 +1189,16 @@ export class Engine {
 
   /** One queued call: the run, and what its outcome means. Test: test/team-engine.test.ts */
   private async step(job: Job): Promise<void> {
+    // A command has its own ceiling, and a role that only looks is not counted.
+    if (!job.look && !job.command) {
+      const used = this.queue.counts[job.msg] ?? 0;
+      const going = [...this.active.values()].filter((a) => a.job.msg === job.msg && !a.job.look).length;
+      if (used + going >= MAX_RUNS) {
+        this.queue.running = this.queue.running.filter((id) => id !== job.id);
+        this.notice(`This message reached ${MAX_RUNS} runs, so ${job.role}'s turn was not run. Send it yourself if you want it.`);
+        return this.leave(job);
+      }
+    }
     const active: Active = { job };
     this.active.set(job.role, active);
     let outcome: Outcome;
@@ -1251,6 +1270,7 @@ export class Engine {
     }
     if (reaction) this.react(job.about ?? -1, reaction, role, false);
     if (job.thread !== undefined) this.join(role);
+    this.queue.counts[job.msg] = (this.queue.counts[job.msg] ?? 0) + 1;
     // The one who asked reads the answer too; nobody else is told.
     const asker = job.report ? job.asked?.from : isRole(job.from) ? job.from : job.discussion && role !== LEAD ? LEAD : undefined;
     const place = { ...(job.thread === undefined ? {} : { thread: job.thread }), ...(job.dm ? { dm: job.dm } : {}) };
@@ -1319,6 +1339,7 @@ export class Engine {
     }
     const at = this.queue.jobs.indexOf(job);
     if (at >= 0) this.queue.jobs.splice(at, 1, ...next);
+    if (!this.queue.jobs.some((j) => j.msg === job.msg)) delete this.queue.counts[job.msg];
     this.save();
     this.settle(job.msg);
   }
