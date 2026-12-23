@@ -21,7 +21,7 @@ Runs one command in a feature session, step by step, until it is done, stopped, 
 - [commands.md](commands.md): `flatten`, `loadCommands` and the step types.
 - [chats.md](chats.md): the `Engine` queue that runs a role's request (`request`, `result`, `resume`, `cancel`), notices, and the step bar.
 - [clis-and-accounts.md](clis-and-accounts.md): `deps.run`, `deps.ready`, availability marks and fallbacks.
-- [skill-index.md](skill-index.md): role files (`deps.skills.roleFile`), `LEAD` (= `dev`), `allRoles`.
+- [skill-index.md](skill-index.md): role files (`deps.skills.roleFile`), `BUILDER` (= `dev`, the role a command asks its own questions), `allRoles`.
 - The owner's `git` and `gh` (signed in, GitHub remote). The app never reads a token.
 
 ## Where the code is

@@ -23,7 +23,7 @@ The owner talks to the whole team or to one role in one place, sees who is answe
 
 - BR-1: Each feature has a chat; each project has a **project chat** for the project and its documents. Every role reads both.
 - BR-2: `@role` words at the start of a message name who must answer; suggestions appear as you type.
-- BR-3: Without a name, `dev` answers unless it is clearly another role's task; the others react with 👀 or reply `not related`.
+- BR-3: Without a name, `design` answers first unless it is clearly another role's task; the others react with 👀 or reply `not related`.
 - BR-4: Answers go in a thread under the owner's message; **Reply in thread** continues with the roles in it.
 - BR-5: A private chat with one role is per feature and only that role reads it; it links to the threads that role replied in.
 - BR-6: A role gives another role work only through `@role: request` lines at the end of its final reply; at most 3 levels deep, one call asks again at most 5 times, and one owner message leads to at most 50 runs; the app never asks the owner to continue.

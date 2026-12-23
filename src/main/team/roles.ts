@@ -5,10 +5,16 @@ import { ACCOUNT_ID } from "./accounts";
 export const ROLES = ["dev", "design", "qa", "cybersecurity"] as const;
 
 /**
- * The role a message with no `@role` goes to, and the one the app asks its own questions: a yes or
- * no about the work, a summary of a discussion or of a review that did not agree.
+ * The first tier: the role a chat message with no `@role` goes to. It answers, or asks the others,
+ * and it sums up a `/discuss`.
  */
-export const LEAD = "dev";
+export const LEAD = "design";
+
+/**
+ * The role a command asks its own questions about the work: a yes or no about the change, a summary
+ * of a discussion or of a review that did not agree. The command files give `dev` the brief and the fixes.
+ */
+export const BUILDER = "dev";
 
 let custom = (): string[] => [];
 

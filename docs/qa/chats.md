@@ -17,7 +17,7 @@ Business rules: [../business/chats.md](../business/chats.md). AC numbers are loc
 | AC | BR | Given | When | Then |
 | --- | --- | --- | --- | --- |
 | AC-01 | BR-1 | A project with a feature and four roles | Owner sends in the feature chat, then opens **project chat** | Every role reads both chats; project chat is one per project and cannot be deleted |
-| AC-02 | BR-2, BR-3 | Feature chat with suggestions open | Owner types `@`, chooses a role, or sends a message with no `@` | `@` suggests the four roles in a virtualized list, Arrow/Enter and Tab complete; unnamed message calls every role, `dev` or the clearly owning role answers, the others react with 👀 or reply `not related` |
+| AC-02 | BR-2, BR-3 | Feature chat with suggestions open | Owner types `@`, chooses a role, or sends a message with no `@` | `@` suggests the four roles in a virtualized list, Arrow/Enter and Tab complete; unnamed message calls every role, `design` or the clearly owning role answers, the others react with 👀 or reply `not related` |
 | AC-03 | BR-4 | Owner's message in feature chat, then **Reply in thread** | Roles answer, owner replies in the thread | Answers appear in a thread under the owner's message; the thread reply goes only to the roles in the thread |
 | AC-04 | BR-5 | Owner picks a role in the Roles list | Owner sends in that private chat, then clicks a thread link or **Show all roles** | Only that role reads the private chat; it links to the feature and project threads that role replied in; the feature chat is not shown there |
 | AC-05 | BR-6 | A role's final reply ends with `@role: request` | App reads the final reply | Requested role runs, then the asker runs again with the answer, both logged; at most 3 levels deep and 5 asks per call |

@@ -46,7 +46,7 @@ Roles can also get sub-agents, a short index of your other installed skills, and
 
 ## How it works
 
-**Roles.** `ROLES` is `dev`, `design`, `qa`, `cybersecurity`; `LEAD` is `dev`. Your own roles are the `*.md` files in `~/.ai-desktop/roles/` whose name passes `customName` (`/^[a-z][a-z-]{0,29}$/` and not a taken name such as `you`, `app`, `index`, `config`). `allRoles` is the built-in roles, then yours. A role may call any role but itself (`mayCall`).
+**Roles.** `ROLES` is `dev`, `design`, `qa`, `cybersecurity`; `LEAD` is `design`: an unnamed chat message goes to it first. `BUILDER` is `dev`: a command asks it its own questions. Your own roles are the `*.md` files in `~/.ai-desktop/roles/` whose name passes `customName` (`/^[a-z][a-z-]{0,29}$/` and not a taken name such as `you`, `app`, `index`, `config`). `allRoles` is the built-in roles, then yours. A role may call any role but itself (`mayCall`).
 Default models: `design` codex `gpt-6.3-astra`, `cybersecurity` codex `gpt-6.2-sol`, `qa` opencode `opencode-go/hy4-flash`, every other role claude `claude-sonnet-5-5`. A role has a primary and at most three fallbacks (`MAX_MODELS` 4). Settings can override these per role in `settings.yaml: models`.
 
 **The app's copy.** On start, `TeamApp.buildRoles` copies each built-in role once from the skills folder with `readRole`. After that the copy in `~/.ai-desktop/roles/` is the truth; you edit it in Settings, and only Sync takes the folder's text again. `readRole` reads `{role}/SKILL.md` (Skill) and `{role}/docs.md` (Documents), strips front matter, and appends every other `.md` in the role folder, sorted, as `## File: {name}`. When `docs.md` exists, the skill's own `## Documents` section is dropped. Links are not followed: a link to another role's `SKILL.md` becomes `` `role` ``, any other local link becomes its words.
@@ -97,7 +97,7 @@ flowchart LR
 - A model passed to a CLI cannot start with `-`; OpenCode only `opencode-go/` or `anthropic/`; a bad account id becomes `invalid` -> `roles.ts:validChoice`.
 - At most 8 sub-agents; name `/^[a-z][a-z0-9-]{0,29}$/`, unique; `when` at most 300 and instructions at most 4,000 characters -> `sub-agents.ts:subAgentList`.
 - Codex sub-agent TOML strings are JSON-escaped -> `sub-agents.ts:codexAgentFile`.
-- Skill index: only plugin install paths that resolve inside `~/.claude/plugins`, user scope, not disabled; no line with control characters; `my-*`, `_shared`, `workflows` and command skills left out -> `skill-index.ts:plugins`, `skill-index.ts:skillsIn`.
+- Skill index: only plugin install paths that resolve inside `~/.claude/plugins`, user scope, not disabled; no line with control characters; `my-*`, `_shared`, `workflows`, `launcher` (the PM of a plain CLI session) and command skills left out -> `skill-index.ts:plugins`, `skill-index.ts:skillsIn`.
 - Changing a role's skills ends its sessions and is refused while it has work -> `app.ts:TeamApp.changeSkills`.
 
 ## Data

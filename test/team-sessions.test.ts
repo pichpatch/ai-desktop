@@ -100,7 +100,7 @@ describe("a discussion has no team tools (Issue #7)", () => {
     h.engine.discuss("which database?");
     await h.engine.settled();
     await flush();
-    expect(h.roles()).toEqual(["qa", "dev"]);
+    expect(h.roles()).toEqual(["qa", "design"]);
     expect(h.calls.map((c) => c.team)).toEqual([undefined, undefined]);
     expect(tried).toEqual([{ error: "no tools" }, { error: "no tools" }]);
     expect(h.engine.view().topics).toEqual([]);
@@ -292,20 +292,20 @@ describe("compaction", () => {
   });
 
   it("sends your own /compact to the role's CLI session as typed, and leaves its context files alone", async () => {
-    const h = await harness(async (spec) => (spec.prompt.startsWith("/compact") ? { reply: "", compacted: { pre: 450_000, post: 100_000 }, sessionId: "dev-1" } : compacting(spec)), { dev: claude() });
+    const h = await harness(async (spec) => (spec.prompt.startsWith("/compact") ? { reply: "", compacted: { pre: 450_000, post: 100_000 }, sessionId: "design-1" } : compacting(spec)), { design: claude() });
     await h.engine.typedCompact("/compact");
     expect(h.calls).toHaveLength(0);
     expect(h.engine.view().chat.at(-1)!.text).toContain("it has no session yet");
-    h.engine.send("@dev work");
+    h.engine.send("@design work");
     await h.engine.settled();
     await h.engine.typedCompact("/compact keep the API notes");
     const sent = h.calls.at(-1)!;
-    expect(sent).toMatchObject({ prompt: "/compact keep the API notes", sessionId: "dev-1", slash: true });
+    expect(sent).toMatchObject({ prompt: "/compact keep the API notes", sessionId: "design-1", slash: true });
     expect(h.calls.some(saving)).toBe(false);
-    expect(h.role("dev").session).toMatchObject({ percent: 10 });
-    h.engine.send("@dev more");
+    expect(h.role("design").session).toMatchObject({ percent: 10 });
+    h.engine.send("@design more");
     await h.engine.settled();
-    expect(h.calls.at(-1)!.sessionId).toBe("dev-1");
+    expect(h.calls.at(-1)!.sessionId).toBe("design-1");
   });
 
   it("uses the compaction skill when there is one", async () => {
@@ -539,13 +539,13 @@ describe("a topic that does not finish", () => {
 describe("chat members through the team tools (Issue #7)", () => {
   it("AC-01 adds the role another role asks by team_ask", async () => {
     const h = await harness(async (spec, tool) => {
-      if (spec.role === "qa" && spec.prompt.endsWith("plan it")) await tool("team_ask", { to: "design", question: "q" });
+      if (spec.role === "qa" && spec.prompt.endsWith("plan it")) await tool("team_ask", { to: "dev", question: "q" });
       return ok("ok", spec.role);
-    }, { qa: claude(), design: claude() });
-    expect(h.role("design").member).toBe(false);
+    }, { qa: claude(), dev: claude() });
+    expect(h.role("dev").member).toBe(false);
     h.engine.send("@qa plan it");
     await h.engine.settled();
     await h.engine.topicsSettled();
-    expect(h.role("design").member).toBe(true);
+    expect(h.role("dev").member).toBe(true);
   });
 });

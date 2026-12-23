@@ -102,7 +102,7 @@ it("removes a role with its sessions, and keeps its .AI files", async () => {
 it("keeps the window a model says, and works the percent out with it", async () => {
   const { team, app } = make();
   (team as any).run = () => ({ result: Promise.resolve({ reply: "ok", sessionId: "s", context: 100_000, window: 400_000 }), stop: () => {} });
-  await team.send("hello");
+  await team.send("@dev hello");
   const dev = () => team.view().open!.roles.find((r) => r.name === "dev")!;
   await until(() => dev().session?.percent === 25 && !team.view().open!.running.length);
   expect(parse(readFileSync(join(app, "windows.yaml"), "utf8"))).toEqual({ "claude-sonnet-5-5": 400_000 });
@@ -178,7 +178,7 @@ it("asks for a role's documents folder before its first run, and tells it every 
   };
   // The feature that is open was made before there was a way to ask.
   team.createSession("demo");
-  await team.send("hello");
+  await team.send("@dev hello");
   await until(() => !!team.view().open!.waiting);
   expect(team.view().open!.waiting!.text).toContain("no documents folder");
   expect(prompts).toEqual([]);
@@ -192,7 +192,7 @@ it("asks for a role's documents folder before its first run, and tells it every 
   // A session that goes on is told the folders as they are now.
   mkdirSync(join(root, "docs", "new"), { recursive: true });
   team.setDocsFolder("demo", "dev", join(root, "docs", "new"));
-  await team.send("again");
+  await team.send("@dev again");
   await until(() => prompts.length === 2);
   expect(prompts[1]).toContain("Your documents folder: `docs/new/`.");
 });
@@ -233,7 +233,7 @@ it("leaves a role folder that is a repository of its own where it is", () => {
 it("ends a role's sessions when a skill is given to it or taken away", async () => {
   const { team, config } = make();
   (team.catalog as any).apply = () => {};
-  await team.send("hello");
+  await team.send("@dev hello");
   await until(() => !team.view().open!.running.length && !!config().sessions.dev);
   team.applySkill("any/skill", "dev", "any", true);
   expect(config().sessions.dev).toBeUndefined();
@@ -247,7 +247,7 @@ it("takes a skill deleted outside the app from its roles when the index is next 
   catalog.rolesOf = () => ["dev"];
   catalog.unbind = () => (bound = false);
   catalog.list = async () => ({ skills: [], why: "" });
-  await team.send("hello");
+  await team.send("@dev hello");
   await until(() => !team.view().open!.running.length && !!config().sessions.dev);
   await team.listSkills(false);
   expect(bound).toBe(false);
@@ -264,7 +264,7 @@ it("asks before making a role's folder, and makes it on yes", async () => {
     return answer;
   };
   team.createSession("demo");
-  await team.send("hello");
+  await team.send("@dev hello");
   await until(() => !!team.view().open!.waiting);
   expect(prompts).toEqual([]);
   expect(existsSync(join(root, "docs", "dev"))).toBe(false);

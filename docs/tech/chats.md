@@ -23,7 +23,7 @@ Each feature has a chat, and each project has one project chat. Every role reads
 - [team-memory.md](team-memory.md): context files, compaction, `Compactor`.
 - [chats-questions.md](chats-questions.md): the `team_ask`/`team_done`/`team_outcome` tools and topics.
 - [commands.md](commands.md): commands that queue role calls and read reply endings.
-- Roles and defaults: `src/main/team/roles.ts` (`LEAD` is `dev`, `mayCall`, `MAX_MODELS` = 4).
+- Roles and defaults: `src/main/team/roles.ts` (`LEAD` is `design`, the first tier of a chat; `BUILDER` is `dev`, which a command asks; `mayCall`, `MAX_MODELS` = 4).
 - Files under `~/.ai-desktop/` (or `AI_DESKTOP_HOME`), see Data.
 
 ## Where the code is

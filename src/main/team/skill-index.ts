@@ -9,8 +9,9 @@ import { isRole } from "./roles";
 const NAME_MAX = 80;
 const ENTRY_MAX = 300;
 const LINE_NAMES_MAX = 200;
-// Your delivery-team skills: the role files already hold what roles need of them.
-const LEFT_OUT = /^(my-|_shared$|pm-cli$|issue-review$|pr-review$|workflows$)/;
+// Your delivery-team skills: the role files already hold what roles need of them. `launcher` is the
+// PM of a plain CLI session; in the app the chat routes, so no role is pointed to it.
+const LEFT_OUT = /^(my-|_shared$|pm-cli$|launcher$|issue-review$|pr-review$|workflows$)/;
 
 interface Skill {
   name: string;
