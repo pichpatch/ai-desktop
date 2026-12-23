@@ -37,6 +37,8 @@ let dragged = -1;
 const chatBox = byId("chat");
 const barBox = byId("bar");
 const message = byId<HTMLTextAreaElement>("message");
+const threadList = byId("thread-messages");
+const threadBox = byId<HTMLTextAreaElement>("thread-message");
 const projectForm = byId<HTMLFormElement>("project-form");
 const projectPath = byId("project-path");
 /** A model without what the window added to it, for saving. */
@@ -203,13 +205,13 @@ function tokenText(tokens: TokenUse): HTMLElement {
   return node;
 }
 
-// The message you are replying under, in the open chat.
-let replyThread: number | undefined;
+// The thread the right panel shows, and the older one you picked; with none picked it follows the latest.
+let openedThread: number | undefined;
+let pickedThread: number | undefined;
 // The thread to show after the chat is drawn, and the question you were last moved to.
 let showThread: number | undefined;
 let chatShown = "";
 let askShown = "";
-
 /** Your reactions and the roles' on a message, a button to add one, and "Reply in thread". */
 function reactionRow(entry: ChatEntry, index: number): HTMLElement {
   const row = element("div", "reactions");
@@ -233,9 +235,8 @@ function reactionRow(entry: ChatEntry, index: number): HTMLElement {
   row.append(add, picker);
   if (entry.thread === undefined && !entry.dm) {
     const reply = button("Reply in thread", () => {
-      replyThread = index;
-      drawReplyTo();
-      message.focus();
+      openThread(index);
+      threadBox.focus();
     });
     reply.className = "reply";
     row.append(reply);
@@ -293,24 +294,18 @@ function drawChannelHead(view: TeamView): void {
       : "This feature. Every role reads it: @role must answer, the others react 👀 or reply in a thread.";
 }
 
-/** The line above the message box while you are replying under a message. */
-function drawReplyTo(): void {
-  const root = replyThread === undefined ? undefined : teamView?.open?.chat[replyThread];
-  if (!root) replyThread = undefined;
-  byId("reply-to").hidden = !root;
-  if (root) byId("reply-to-text").textContent = `Replying in the thread of ${root.from}: ${root.text.slice(0, 120)}`;
-}
-
-/** Another chat ends your thread reply; a role that asks you in a thread starts one, once. */
+/** Another chat empties the thread panel; a role that asks you in a thread opens it, once. */
 function followThread(view: TeamView): void {
   const open = view.open;
   const shown = JSON.stringify([open?.project, open?.session, open?.direct]);
   if (shown !== chatShown) {
     chatShown = shown;
-    replyThread = undefined;
+    pickedThread = undefined;
+    threadBox.value = "";
+    clearThread();
   }
   const asked = open?.askingThread === undefined || open.direct ? "" : JSON.stringify([shown, open.askingThread, open.asking]);
-  if (asked && asked !== askShown) replyThread = open!.askingThread;
+  if (asked && asked !== askShown) openThread(open!.askingThread!);
   askShown = asked;
 }
 
@@ -348,6 +343,79 @@ function liveEntry(run: LiveRun): HTMLElement {
 const elapsed = (since: number): string => `${Math.max(0, Math.floor((Date.now() - since) / 1000))}s`;
 
 const atChatEnd = (): boolean => chatBox.scrollHeight - chatBox.scrollTop - chatBox.clientHeight < 40;
+
+/** Under a message with a thread: opens it in the right panel. */
+function threadButton(root: number, replies: number, working: string[]): HTMLElement {
+  const parts = [replies ? `${replies} ${replies === 1 ? "reply" : "replies"}` : "", working.length ? `${working.join(", ")} working` : ""];
+  const open = button(`💬 ${parts.filter(Boolean).join(" · ")}`, () => openThread(root));
+  open.className = "thread-count";
+  open.setAttribute("aria-controls", "panel-thread");
+  return open;
+}
+
+/** Shows one thread in the right panel, in place of whatever was there. */
+function openThread(root: number): void {
+  if (openedThread !== root) threadBox.value = "";
+  openedThread = root;
+  // Picking the latest one goes back to following it.
+  pickedThread = root === latestThread(teamView?.open) ? undefined : root;
+  setRight("thread");
+  if (teamView) drawThread(teamView);
+  threadList.scrollTop = threadList.scrollHeight;
+}
+
+/** The thread with the newest activity in the open chat: one being answered, else the last reply's. */
+function latestThread(open: TeamView["open"]): number | undefined {
+  if (!open || open.direct) return undefined;
+  const running = (open.live ?? []).flatMap((run) => (run.dm || run.thread === undefined ? [] : [run.thread]));
+  if (running.length) return Math.max(...running);
+  return [...open.chat].reverse().find((entry) => entry.thread !== undefined && !entry.dm && entry.kind !== "notice")?.thread;
+}
+
+/** There is no thread to show: the Thread panel stays where it is, empty. */
+function clearThread(): void {
+  openedThread = undefined;
+  threadNodes = new Map();
+  threadList.replaceChildren();
+  byId("thread-form").hidden = true;
+}
+
+let threadNodes = new Map<string, HTMLElement>();
+
+/** The right panel's thread: its message, the replies and what is being written. */
+function drawThread(view: TeamView): void {
+  const open = view.open;
+  // A reply you are writing keeps its thread, so it is not sent into a newer one.
+  const root = threadBox.value.trim() && openedThread !== undefined ? openedThread : (pickedThread ?? latestThread(open));
+  const moved = root !== openedThread;
+  openedThread = root;
+  if (openedThread === undefined || !open?.chat[openedThread]) return clearThread();
+  byId("thread-form").hidden = false;
+  const atEnd = threadList.scrollHeight - threadList.scrollTop - threadList.clientHeight < 40;
+  const kept = new Map<string, HTMLElement>();
+  const entries = open.chat
+    .map((entry, i) => ({ entry, i }))
+    .filter(({ entry, i }) => i === openedThread || (entry.thread === openedThread && !entry.dm))
+    .map(({ entry, i }) => {
+      const key = JSON.stringify([open.project, open.session, i, entry, new Date().toDateString()]);
+      const made = threadNodes.get(key) ?? chatEntry(entry, i);
+      kept.set(key, made);
+      return made;
+    });
+  for (const run of open.live ?? []) {
+    if (run.dm || run.thread !== openedThread) continue;
+    const made = liveEntry(run);
+    made.classList.add("in-thread");
+    entries.push(made);
+  }
+  threadNodes = kept;
+  const wanted = new Set<Element>(entries);
+  for (const old of [...threadList.children]) if (!wanted.has(old)) old.remove();
+  entries.forEach((entry, i) => {
+    if (threadList.children[i] !== entry) threadList.insertBefore(entry, threadList.children[i] ?? null);
+  });
+  if (atEnd || moved) threadList.scrollTop = threadList.scrollHeight;
+}
 
 /** The chat, keeping the reader's place unless they are at the end. */
 function drawChat(view: TeamView): void {
@@ -401,8 +469,14 @@ function drawChat(view: TeamView): void {
     for (const { entry, i } of shown) {
       if (entry.thread !== undefined && roots.has(entry.thread)) continue;
       entries.push(node(entry, i));
-      for (const reply of shown.filter((r) => r.entry.thread === i)) entries.push(node(reply.entry, reply.i));
-      entries.push(...runs.filter((run) => run.thread === i).map(live));
+      const count = shown.filter((r) => r.entry.thread === i && r.entry.kind !== "notice").length;
+      const working = runs.filter((run) => run.thread === i).map((run) => run.role);
+      if (count || working.length) {
+        const made = JSON.stringify([open!.project, open!.session, "thread", i, count, working]);
+        const link = shownEntries.get(made) ?? threadButton(i, count, working);
+        kept.set(made, link);
+        entries.push(link);
+      }
     }
     entries.push(...runs.filter((run) => run.thread === undefined || !roots.has(run.thread)).map(live));
   }
@@ -416,7 +490,9 @@ function drawChat(view: TeamView): void {
   });
   const target = showThread === undefined || only ? null : chatBox.querySelector(`[data-entry="${showThread}"]`);
   if (target) {
+    const root = showThread!;
     showThread = undefined;
+    openThread(root);
     target.scrollIntoView({ block: "start" });
   } else if (atEnd) chatBox.scrollTop = chatBox.scrollHeight;
 }
@@ -426,6 +502,7 @@ team.onLive((runs) => {
   const atEnd = atChatEnd();
   for (const run of runs) if (liveNodes.has(run.id)) liveEntry(run);
   if (atEnd) chatBox.scrollTop = chatBox.scrollHeight;
+  if (openedThread !== undefined && runs.some((run) => run.thread === openedThread)) threadList.scrollTop = threadList.scrollHeight;
 });
 
 /** The line above the message box: what is running, or what waits for you. */
@@ -447,7 +524,6 @@ function drawBar(view: TeamView): void {
     if (queued) parts.push(element("span", "", `${queued} queued`));
   } else if (waiting) {
     parts.push(element("span", "", waiting.text));
-    if (waiting.kind === "limit") parts.push(act("Continue", "continue"));
     if (waiting.kind === "interrupted" || waiting.kind === "problem") parts.push(act("Retry", "retry"));
     if (waiting.kind === "no-model") {
       parts.push(act("Try again", "try-again"), button("Change models", () => edit(waiting.role)));
@@ -460,15 +536,13 @@ function drawBar(view: TeamView): void {
   const target = command?.replyRole ?? view.open?.direct;
   message.placeholder = target
     ? "Reply to " + target
-    : replyThread !== undefined
-      ? "Reply in the thread, or @role"
-      : "Message every role, @role needs an answer, / for commands";
+    : "Message every role, @role needs an answer, / for commands";
   const asked = view.open?.askingThread;
-  if (asked !== undefined && !view.open?.direct && replyThread !== asked) {
+  if (asked !== undefined && !view.open?.direct && (openedThread !== asked || byId("panel-thread").hidden)) {
     const answer = button("Reply", () => {
-      replyThread = asked;
-      drawReplyTo();
-      message.focus();
+      openThread(asked);
+      threadBox.focus();
+      if (teamView) drawBar(teamView);
     });
     parts.push(element("span", "", `${view.open!.asking} asked you in a thread`), answer);
   }
@@ -749,6 +823,8 @@ function drawTopics(view: TeamView): void {
 /** Opens a role's model list, or with "" closes it. */
 function edit(role: string): void {
   editing = role;
+  // The models form is in the Roles panel.
+  if (role) showRoles();
   byId("docs-error").textContent = "";
   if (teamView) {
     drawRoles(teamView);
@@ -770,8 +846,8 @@ async function drawTeam(): Promise<void> {
     drawProjects(teamView);
     followThread(teamView);
     drawChannelHead(teamView);
-    drawReplyTo();
     drawChat(teamView);
+    drawThread(teamView);
     drawSteps(teamView);
     drawBar(teamView);
     drawSuggestions();
@@ -791,11 +867,6 @@ team.onChanged(() => {
   }, 50);
 });
 
-byId("reply-to-cancel").addEventListener("click", () => {
-  replyThread = undefined;
-  drawReplyTo();
-  message.focus();
-});
 byId("compact-all").addEventListener("click", () => void request(() => team.act("compact-all")));
 byId("docs-browse").addEventListener("click", () => {
   const role = editing;
@@ -827,14 +898,33 @@ function sendMessage(): void {
   const text = message.value;
   if (!teamView?.open || !text.trim()) return;
   void request(async () => {
-    await team.send(text, replyThread);
-    replyThread = undefined;
-    drawReplyTo();
+    await team.send(text);
     message.value = "";
     drawSuggestions();
     chatBox.scrollTop = chatBox.scrollHeight;
   });
 }
+
+/** Sends the thread's box; it is kept when sending fails. */
+function sendReply(): void {
+  const text = threadBox.value;
+  const root = openedThread;
+  if (root === undefined || !text.trim()) return;
+  void request(async () => {
+    await team.send(text, root);
+    threadBox.value = "";
+    threadList.scrollTop = threadList.scrollHeight;
+  });
+}
+byId("thread-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  sendReply();
+});
+threadBox.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  sendReply();
+});
 
 byId("composer").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -935,20 +1025,42 @@ byId("skills-error").addEventListener("click", () => {
 });
 byId("tab-general").addEventListener("click", () => showView("settings"));
 
-/** Shows or hides a side panel of the Team view and remembers it. */
-function setPanel(panel: "projects" | "roles", shown: boolean): void {
-  byId("view-team").classList.toggle(`no-${panel}`, !shown);
+/** Shows or hides the projects panel and remembers it. */
+function setProjects(shown: boolean): void {
+  byId("view-team").classList.toggle("no-projects", !shown);
   // A hidden panel takes no focus and is not read out.
-  byId(`panel-${panel}`).inert = !shown;
-  // The button that brings it back is in the top bar only while the panel is away.
-  byId(`show-${panel}`).hidden = shown;
-  localStorage.setItem(`panel-${panel}`, shown ? "shown" : "hidden");
+  byId("panel-projects").inert = !shown;
+  // The button that brings it back is there only while the panel is away.
+  byId("show-projects").hidden = shown;
+  localStorage.setItem("panel-projects", shown ? "shown" : "hidden");
 }
-for (const panel of ["projects", "roles"] as const) {
-  setPanel(panel, localStorage.getItem(`panel-${panel}`) !== "hidden");
-  byId(`toggle-${panel}`).addEventListener("click", () => setPanel(panel, false));
-  byId(`show-${panel}`).addEventListener("click", () => setPanel(panel, true));
+setProjects(localStorage.getItem("panel-projects") !== "hidden");
+byId("toggle-projects").addEventListener("click", () => setProjects(false));
+byId("show-projects").addEventListener("click", () => setProjects(true));
+
+/** The right side shows one panel at a time, or none. A closing panel stays drawn while it slides out. */
+function setRight(panel: "roles" | "thread" | undefined): void {
+  const view = byId("view-team");
+  view.classList.toggle("no-right", !panel);
+  if (panel) view.classList.toggle("thread-open", panel === "thread");
+  for (const name of ["roles", "thread"] as const) {
+    if (panel) byId(`panel-${name}`).hidden = name !== panel;
+    byId(`panel-${name}`).inert = name !== panel;
+    byId(`menu-${name}`).setAttribute("aria-expanded", String(name === panel));
+  }
 }
+
+/** Opens the Roles panel, or closes it, and remembers which. */
+function showRoles(shown = true): void {
+  localStorage.setItem("panel-roles", shown ? "shown" : "hidden");
+  setRight(shown ? "roles" : undefined);
+}
+setRight(localStorage.getItem("panel-roles") === "hidden" ? undefined : "roles");
+byId("toggle-roles").addEventListener("click", () => showRoles(false));
+byId("menu-roles").addEventListener("click", () => showRoles(byId("menu-roles").getAttribute("aria-expanded") !== "true"));
+byId("toggle-thread").addEventListener("click", () => setRight(undefined));
+byId("menu-thread").addEventListener("click", () => setRight(byId("menu-thread").getAttribute("aria-expanded") === "true" ? undefined : "thread"));
+clearThread();
 
 // Files dropped on the chat: their paths go into the message, one per line. The roles run with
 // full access to this Mac, so a path is all they need to read the file; nothing is copied.

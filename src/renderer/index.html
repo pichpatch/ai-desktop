@@ -12,7 +12,6 @@
   </head>
   <body>
     <button id="show-projects" type="button" class="edge left" aria-controls="panel-projects" title="Show projects" aria-label="Show projects" hidden>›</button>
-    <button id="show-roles" type="button" class="edge right" aria-controls="panel-roles" title="Show roles" aria-label="Show roles" hidden>‹</button>
     <div id="view-team" class="view">
       <aside id="panel-projects">
         <header><h1>Projects</h1><button id="new-project" type="button">New</button><button id="toggle-projects" type="button" class="panel-toggle" aria-controls="panel-projects" title="Hide projects" aria-label="Hide projects">‹</button></header>
@@ -36,7 +35,6 @@
         <div id="steps" role="status" hidden></div>
         <div id="bar" role="status" hidden></div>
         <ul id="command-list" hidden></ul>
-        <div id="reply-to" hidden><span id="reply-to-text"></span><button id="reply-to-cancel" type="button" title="Send to the chat instead of the thread" aria-label="Stop replying in the thread">✕</button></div>
         <form id="composer">
           <textarea id="message" rows="3" aria-label="Message" placeholder="Message dev, start with @role, or type / for commands"></textarea>
           <button type="submit">Send</button>
@@ -277,6 +275,18 @@
     </div>
         </div>
       </main>
+      <aside id="panel-thread" class="right" aria-label="Thread" hidden>
+        <header><button id="toggle-thread" type="button" class="panel-toggle" aria-controls="panel-thread" title="Close thread" aria-label="Close thread">›</button><h1>Thread</h1></header>
+        <div id="thread-messages" aria-live="polite"></div>
+        <form id="thread-form">
+          <textarea id="thread-message" rows="3" aria-label="Reply in thread" placeholder="Reply in the thread, or @role"></textarea>
+          <button type="submit">Send</button>
+        </form>
+      </aside>
+      <div id="right-menu" role="navigation" aria-label="Right panel">
+        <button id="menu-roles" type="button" aria-controls="panel-roles" aria-expanded="true" title="Roles"><span aria-hidden="true">👥</span>Roles</button>
+        <button id="menu-thread" type="button" aria-controls="panel-thread" aria-expanded="false" title="Thread"><span aria-hidden="true">💬</span>Thread</button>
+      </div>
       <aside id="panel-roles" class="right">
         <header><button id="toggle-roles" type="button" class="panel-toggle" aria-controls="panel-roles" title="Hide roles" aria-label="Hide roles">›</button><h1>Roles</h1><button id="compact-all" type="button" title="Every idle role rewrites its context files and starts a new session from them">Compact all</button></header>
         <ul id="roles"></ul>

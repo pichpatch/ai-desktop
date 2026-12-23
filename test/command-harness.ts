@@ -36,6 +36,8 @@ export function harness(
     found?: () => number | undefined;
     find?: () => Promise<undefined> | undefined;
     noCommit?: boolean;
+    /** Whether a name such as shop.test resolves to this machine. */
+    resolveLocal?: (host: string) => Promise<boolean>;
     ready?: () => boolean;
     labels?: string[];
     pr?: Partial<Pr>;
@@ -120,6 +122,7 @@ export function harness(
       commandsDir: join(root, "commands"),
       notify: (text) => notes.push(text),
       newId: () => `run-${++ids}`,
+      resolveLocal: options.resolveLocal ?? (async () => true),
     });
     return { engine, runner, deps };
   };

@@ -2,7 +2,7 @@
 // app only reads them into the prompt of a new session, after the role's skill, and asks the role
 // to rewrite them when its session is compacted or moved to another AI.
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { realpathSync, existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 /** How much of a role's files a new session is sent; the rest it reads itself. */
@@ -43,8 +43,9 @@ export function linkedContext(project: string, role: string): boolean {
 }
 
 /** Whether a folder is inside a git work tree, told without running git. */
-function inRepository(dir: string): boolean {
-  for (let at = dir; ; at = dirname(at)) {
+export function inRepository(dir: string): boolean {
+  // Git follows a linked folder to where it really is, so the search does too.
+  for (let at = existsSync(dir) ? realpathSync(dir) : dir; ; at = dirname(at)) {
     if (existsSync(join(at, ".git"))) return true;
     if (at === dirname(at)) return false;
   }

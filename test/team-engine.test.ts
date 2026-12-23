@@ -104,15 +104,32 @@ describe("routing (AC-01, AC-02)", () => {
     expect(h.notices()).toEqual([expect.stringContaining("no role named devops"), expect.stringContaining("qa may not ask qa")]);
   });
 
-  it("IT-01 AC-02 stops at 10 runs for one message and asks; Continue goes on", async () => {
+  it("asks for a short reply with one question on your messages, not on a role's request", async () => {
+    const h = harness((spec) => say(spec.role === "dev" ? "@qa: check" : "ok"));
+    h.engine.send("ship it");
+    await h.engine.settled();
+    expect(h.calls[0].prompt).toContain("Ask at most one question");
+    expect(h.calls.find((c) => c.role === "qa")!.prompt).not.toContain("How to answer the owner");
+  });
+
+  it("stops a role that keeps asking again, without waiting for you", async () => {
     const h = harness((spec) => say(spec.role === "dev" ? "@qa: again" : "done again"));
     h.engine.send("loop");
     await h.engine.settled();
-    expect(h.calls).toHaveLength(10);
-    expect(h.engine.view().waiting?.kind).toBe("limit");
-    h.engine.proceed();
+    expect(h.calls).toHaveLength(11);
+    expect(h.engine.view().waiting).toBeUndefined();
+    expect(h.notices().join("\n")).toContain("asked again 5 times");
+  });
+
+  it("stops a message at 50 runs across roles, without waiting for you", async () => {
+    // Everyone asks two others, which fans out far past what one call's own limits stop.
+    const others: Record<string, string> = { dev: "@qa: a\n@design: b", qa: "@design: c\n@dev: d", design: "@qa: e\n@dev: f" };
+    const h = harness((spec) => say(others[spec.role] ?? "ok"));
+    h.engine.send("fan out");
     await h.engine.settled();
-    expect(h.calls).toHaveLength(20);
+    expect(h.calls).toHaveLength(50);
+    expect(h.engine.view().waiting).toBeUndefined();
+    expect(h.notices().join("\n")).toContain("reached 50 runs");
   });
 
   it("AC-02 never goes past 3 levels", async () => {
@@ -123,13 +140,13 @@ describe("routing (AC-01, AC-02)", () => {
   });
 
   it("lets a new message run while another one is waiting for you", async () => {
-    const h = harness((spec) => say(spec.role === "dev" ? "@qa: again" : "ok"));
+    const h = harness((spec) => (spec.role === "qa" ? { limit: {} } : say(spec.role === "dev" ? "@qa: again" : "ok")));
     h.engine.send("loop");
     await h.engine.settled();
     h.engine.send("@design look");
     await h.engine.settled();
     expect(h.roles().at(-1)).toBe("design");
-    expect(h.engine.view().waiting?.kind).toBe("limit");
+    expect(h.engine.view().waiting?.kind).toBe("no-model");
     h.engine.stop();
     expect(h.engine.view().waiting).toBeUndefined();
   });
@@ -485,18 +502,17 @@ describe("review findings on PR #10", () => {
     expect(resumed.prompt).not.toContain("[dev] my own reply");
   });
 
-  it("keeps no run count or waiting reason that the app did not write", async () => {
+  it("keeps no waiting reason that the app did not write", async () => {
     const h = harness(() => say("ok"));
     const jobs = [
-      { id: 1, msg: 1, role: "design", from: "you", request: "draw", level: 1, blocked: "limit" },
+      { id: 1, msg: 1, role: "design", from: "you", request: "draw", level: 1, blocked: "no-model" },
       { id: 2, msg: 2, role: "dev", from: "you", request: "r", level: 1, blocked: "whatever" },
     ];
     const file = join(h.deps.sessionDir, "queue.yaml");
-    writeFileSync(file, stringify({ next: 3, jobs, counts: { 1: -1000, 2: 3, 9: 4 } }));
+    writeFileSync(file, stringify({ next: 3, jobs }));
     const again = new Engine(h.deps);
-    expect(again.view().waiting).toMatchObject({ kind: "limit", role: "design" });
+    expect(again.view().waiting).toMatchObject({ kind: "no-model", role: "design" });
     const saved = parse(readFileSync(file, "utf8"));
-    expect(saved.counts).toEqual({ 2: 3 });
     expect(saved.jobs[1].blocked).toBe("interrupted");
   });
 });

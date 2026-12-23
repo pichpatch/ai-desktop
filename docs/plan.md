@@ -102,7 +102,7 @@ Step 2 compares one role call before and after. The saving is not measured yet.
 
 - A message with no `@` goes to `dev`. You can `@` any role, or click one to talk to it directly.
 - An agent gives another role work by ending its reply with `@role: request`. The app reads this only from the agent's final reply, never from files or command output, shows it in the chat, runs that role and logs both sides.
-- Any role may `@` any other. Once the roles asked have answered, the role that asked runs again with their answers. At most 3 levels deep and 10 runs per message of yours, then the app asks you.
+- Any role may `@` any other. Once the roles asked have answered, the role that asked runs again with their answers. At most 3 levels deep, one call asks again at most 5 times, and one message leads to at most 50 runs.
 - Main chat members: `dev`, plus each role you or another role bring in (by `@` or `team_ask`). Members stay for the feature.
 - Team discussion (`/discuss <topic>`): each member gives one view, then `dev` summarizes and asks you to decide. Those runs have no team tools and nothing they ask for runs. Not while a command is unfinished.
 - Brainstorm (`/brainstorm`): the models you choose discuss a topic, each on a role if you give one, and `dev` sums up each round until they agree.

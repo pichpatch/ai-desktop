@@ -27,7 +27,7 @@ const folder = byId("folder");
 
 const terminal = new Terminal({
   fontFamily: "ui-monospace, Menlo, monospace",
-  fontSize: 13,
+  fontSize: 15,
   theme: { background: "#14161a" },
 });
 const fit = new FitAddon.FitAddon();

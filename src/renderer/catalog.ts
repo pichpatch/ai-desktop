@@ -19,6 +19,10 @@ let skillSort: { by: SkillSort; down: boolean } = { by: "name", down: false };
 let openSkill = "";
 /** The commit of the text shown for it. */
 let openCommit = "";
+// The commit of each skill whose text you have read, kept after its details close.
+const readCommits = new Map<string, string>();
+/** The commit of the text you read for a skill, so the main process refuses to install a newer one; none when it is not open. */
+const readCommit = (id: string): string | undefined => readCommits.get(id);
 /** The skill whose text is in the editor, and that text as saved. */
 let edited_ = { id: "", saved: "" };
 const skillEdit = byId<HTMLTextAreaElement>("skill-edit");
@@ -172,7 +176,7 @@ function drawSkills(): void {
           if (confirm(`Uninstall ${skill.name}? Its downloaded files and your changes to it are removed.${used}`)) void changeSkill(skill.id, () => team.uninstallSkill(skill.id));
         } else if (!skill.plugin || confirm(`Install ${skill.name}? This also downloads ${pluginNote(skill.plugin)}.`)) {
           // Once it is there, choose who gets it.
-          void changeSkill(skill.id, () => team.installSkill(skill.id)).then(() => {
+          void changeSkill(skill.id, () => team.installSkill(skill.id, readCommit(skill.id))).then(() => {
             if (catalog?.skills.find((s) => s.id === skill.id)?.installed) void showSkill(skill.id);
           });
         }
@@ -289,6 +293,7 @@ async function showSkill(id: string): Promise<void> {
     const preview = await team.skillPreview(id);
     if (openSkill !== id) return;
     openCommit = preview.commit;
+    if (preview.commit) readCommits.set(id, preview.commit);
     showText(skill, preview);
     byId("skill-files").textContent = `${preview.files.length} files from ${skill.source}`;
     byId("skill-warning").textContent = preview.scripts.length
@@ -347,7 +352,7 @@ skillDialog.addEventListener("cancel", (event) => {
 });
 byId("skill-plugin-get").addEventListener("click", () => {
   const skill = catalog?.skills.find((s) => s.id === openSkill);
-  if (skill?.plugin && confirm(`Download ${pluginNote(skill.plugin)}?`)) void changeSkill(skill.id, () => team.installSkill(skill.id));
+  if (skill?.plugin && confirm(`Download ${pluginNote(skill.plugin)}?`)) void changeSkill(skill.id, () => team.installSkill(skill.id, readCommit(skill.id)));
 });
 byId("skill-save").addEventListener("click", () => void saveSkillText(skillEdit.value));
 byId("skill-pair-add").addEventListener("click", () => {

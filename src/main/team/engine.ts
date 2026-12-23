@@ -11,7 +11,7 @@ import { type Clock, realClock } from "./idle";
 import { agentRequests, audience, ownerTargets, visibleTo } from "./mentions";
 import { buildPrompt, type Progress, TEAM_LINES } from "./prompt";
 import { EMOJI, passes } from "./reactions";
-import { allRoles, choiceKey, choiceLabel, contextWindow, defaultModels, isRole, LEAD, MAX_MODELS, mayCall, modelList, validChoice } from "./roles";
+import { allRoles, choiceKey, choiceLabel, contextWindow, defaultModels, isRole, LEAD, MAX_MODELS, mayCall, modelList, validChoice, ROLES } from "./roles";
 import type { Handle, RunResult } from "./runner";
 import type { Store } from "./store";
 import { type Topic, type TopicHost, Topics } from "./topics";
@@ -19,7 +19,10 @@ import { contextDir, linkedContext, readContext, savePrompt } from "./context";
 import { type SessionRecord, Turns } from "./turns";
 
 const MAX_LEVELS = 3;
-const MAX_RUNS = 10;
+/** How many times one call may ask again after its answers; the levels alone do not stop that. */
+const MAX_ROUNDS = 5;
+/** All the replies one of your messages may lead to; past it the rest is dropped, without asking you. */
+const MAX_RUNS = 50;
 const RETRY_AFTER_MS = 15 * 60_000;
 const REPORT =
   "The roles you asked have answered; their replies are above. Continue your task. " +
@@ -111,7 +114,7 @@ export const DEFAULT_COMPACT =
 
 interface Job {
   id: number;
-  /** The owner's message it comes from; the run limit counts per message. */
+  /** The owner's message it comes from. */
   msg: number;
   role: string;
   from: string;
@@ -119,6 +122,8 @@ interface Job {
   level: number;
   question?: boolean;
   report?: boolean;
+  /** On a report call: how many times this call has been answered. */
+  round?: number;
   /** On a report call: the request another role made that this role is still answering. */
   asked?: { from: string; request: string; id: number };
   handoff?: boolean;
@@ -160,11 +165,12 @@ export interface Tokens {
 }
 
 /** Every reason a call can wait; anything else in a saved queue is dropped. */
-const BLOCKED: Waiting["kind"][] = ["limit", "no-model", "interrupted", "problem"];
+const BLOCKED: Waiting["kind"][] = ["no-model", "interrupted", "problem"];
 
 interface Queue {
   next: number;
   jobs: Job[];
+  /** Replies so far, by the message they come from. */
   counts: Record<string, number>;
   /** The calls with a run going. */
   running: number[];
@@ -185,6 +191,21 @@ interface Config {
   sessions: Record<string, SessionRecord>;
   /** Who is in the chat besides the lead role. */
   members: string[];
+}
+
+/** Which one role owns a chat message that names nobody. Test: test/team-channels.test.ts */
+function ownership(role: string, reply: boolean): string {
+  return [
+    "Exactly one role owns a message that names nobody. The first line that fits decides:",
+    ...(reply ? ["- a follow-up to an answer in this thread: the role that gave that answer;"] : []),
+    "- login, permissions, secrets, a dependency or an attack: `cybersecurity`;",
+    "- testing or reviewing a change, reproducing a bug, or whether it is ready: `qa`;",
+    "- a new idea, a screen, a user flow, wording or a business rule: `design`;",
+    "- code, the cause of a bug, data or setup: `dev`;",
+    `- anything else, or more than one of these: \`${LEAD}\`, which asks the others.`,
+    ...((ROLES as readonly string[]).includes(role) ? [] : ["Your role is not in this list: answer only when the message is about your own subject by name."]),
+    "If the owner is another role, the message is not your task.",
+  ].join("\n");
 }
 
 /** `seen` is how much of the chat the run was given. */
@@ -351,6 +372,7 @@ export class Engine {
     for (const job of jobs) if (job.cut && !(texts(job.cut.files) && texts(job.cut.commands))) delete job.cut;
     const place = (n: unknown) => Number.isInteger(n) && (n as number) >= 0;
     for (const job of jobs) {
+      if (job.round !== undefined && !place(job.round)) delete job.round;
       if (job.thread !== undefined && !place(job.thread)) delete job.thread;
       if (job.about !== undefined && !place(job.about)) delete job.about;
       if (job.dm !== undefined && !isRole(String(job.dm))) delete job.dm;
@@ -822,7 +844,6 @@ export class Engine {
   /** Lets a request's waiting calls run again. Side effect: may start runs. Test: test/team-command-run.test.ts */
   resume(msg: number): void {
     for (const job of this.queue.jobs.filter((j) => j.msg === msg && j.blocked)) {
-      if (job.blocked === "limit") this.queue.counts[msg] = 0;
       delete job.blocked;
       delete job.why;
     }
@@ -936,11 +957,6 @@ export class Engine {
     for (const active of this.active.values()) active.handle?.stop("switch");
   }
 
-  /** Goes on after the run limit. Test: test/team-engine.test.ts */
-  proceed(): void {
-    this.unblock();
-  }
-
   /** Runs an interrupted or failed call again. Test: test/team-engine.test.ts */
   retry(): void {
     this.unblock();
@@ -958,7 +974,6 @@ export class Engine {
   private unblock(): void {
     const job = this.queue.jobs.find((j) => j.blocked);
     if (!job) return;
-    if (job.blocked === "limit") this.queue.counts[job.msg] = 0;
     delete job.blocked;
     delete job.why;
     this.save();
@@ -1050,7 +1065,6 @@ export class Engine {
     const config = this.config();
     const job = this.queue.jobs.find((j) => j.blocked);
     const texts: Record<Waiting["kind"], string> = {
-      limit: `This request has used ${MAX_RUNS} runs.`,
       "no-model": `No model is available for ${job?.role}.`,
       interrupted: `${job?.role} was interrupted.`,
       problem: `${job?.role} could not run: ${job?.why}`,
@@ -1173,10 +1187,18 @@ export class Engine {
     }
   }
 
-  /** One queued call: the run limit, the run, and what its outcome means. Test: test/team-engine.test.ts */
+  /** One queued call: the run, and what its outcome means. Test: test/team-engine.test.ts */
   private async step(job: Job): Promise<void> {
-    const going = [...this.active.values()].filter((a) => a.job.msg === job.msg && !a.job.look).length;
-    if (!job.look && (this.queue.counts[job.msg] ?? 0) + going >= MAX_RUNS) return this.block(job, "limit");
+    // A command has its own ceiling, and a role that only looks is not counted.
+    if (!job.look && !job.command) {
+      const used = this.queue.counts[job.msg] ?? 0;
+      const going = [...this.active.values()].filter((a) => a.job.msg === job.msg && !a.job.look).length;
+      if (used + going >= MAX_RUNS) {
+        this.queue.running = this.queue.running.filter((id) => id !== job.id);
+        this.notice(`This message reached ${MAX_RUNS} runs, so ${job.role}'s turn was not run. Send it yourself if you want it.`);
+        return this.leave(job);
+      }
+    }
     const active: Active = { job };
     this.active.set(job.role, active);
     let outcome: Outcome;
@@ -1279,6 +1301,11 @@ export class Engine {
       this.notice(`The chain reached ${MAX_LEVELS} levels, so ${role}'s request was not run. Send it yourself if you want it.`);
       requests = [];
     }
+    const round = (job.round ?? 0) + 1;
+    if (requests.length && round > MAX_ROUNDS) {
+      this.notice(`${role} asked again ${MAX_ROUNDS} times, so its last request was not run. Send it yourself if you want it.`);
+      requests = [];
+    }
     const allowed = requests.filter((r) => {
       if (mayCall(role, r.role)) {
         this.join(r.role);
@@ -1301,14 +1328,14 @@ export class Engine {
     }));
     if (next.length) {
       const from = allowed.map((r) => r.role).join(", ");
-      const report = { id: this.queue.next++, msg: job.msg, role, from, request: REPORT, level: job.level, report: true, asked, ...place, about };
+      const report = { id: this.queue.next++, msg: job.msg, role, from, request: REPORT, level: job.level, report: true, round, asked, ...place, about };
       next.push({ ...report, command: job.command, cwd: job.cwd });
     }
-    if (refused?.length) {
+    if (refused?.length && round <= MAX_ROUNDS) {
       // A tool would answer at once; a written request is answered with the role's next call.
       const request = `The app did not do what your reply asked with a Team line:\n- ${refused.join("\n- ")}`;
       refused.forEach((why) => this.notice(`${role}, ${why}`));
-      next.unshift({ id: this.queue.next++, msg: job.msg, role, from: "app", request, level: job.level, report: true, asked, command: job.command, cwd: job.cwd, ...place, about });
+      next.unshift({ id: this.queue.next++, msg: job.msg, role, from: "app", request, level: job.level, report: true, round, asked, command: job.command, cwd: job.cwd, ...place, about });
     }
     const at = this.queue.jobs.indexOf(job);
     if (at >= 0) this.queue.jobs.splice(at, 1, ...next);
@@ -1503,6 +1530,7 @@ export class Engine {
           : job.role === LEAD
             ? "Nobody is named. You are the lead role: answer, unless it is clearly another role's task."
             : `Nobody is named. Answer only if it is clearly your role's task; ${LEAD} takes what is not.`,
+        ...(named.length ? [] : [ownership(job.role, job.about !== job.thread)]),
         "If it is not your task, do no work: call team_react with `eyes`, then reply with only `not related`. Without that tool, reply with only `not related`.",
       );
     }

@@ -1,10 +1,12 @@
+import { tmpdir } from "node:os";
 // /brainstorm and /pentest with a fake CLI: no real model is used and nothing is tested for real.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { RunSpec } from "../src/main/team/adapters";
 import { saveCommand } from "../src/main/team/commands";
-import { assignedRoles, chosenModels, distinctModels, targetOf } from "../src/main/team/discuss";
+import { assignedRoles, chosenModels, distinctModels, loopbackOnly, targetOf } from "../src/main/team/discuss";
 import { type Behave, harness, press, say, type } from "./command-harness";
 
 const MODELS: ModelChoice[] = [
@@ -42,6 +44,26 @@ describe("what you type", () => {
     "SEC-3 %s is on this machine",
     (target) => expect(targetOf(target)).toMatchObject({ local: true }),
   );
+  it.each([
+    ["shop.test", true],
+    ["a.b.localhost", true],
+    ["localhost", true],
+    ["http://localhost:3000/x", true],
+    ["127.0.0.1:8080", false],
+    ["[::1]:80", false],
+  ])("SEC-3 %s is a name that must be looked up: %s", (target, named) => expect(targetOf(target as string)?.named).toBe(named));
+  it.each([
+    [["127.0.0.1"], true],
+    [["127.0.0.1", "::1"], true],
+    [["127.8.9.10"], true],
+    [["127.0.0.1", "93.184.216.34"], false],
+    [["10.0.0.5"], false],
+    [[], false],
+  ])("SEC-3 a name resolving to %j is on this machine: %s", async (addresses, local) =>
+    expect(await loopbackOnly("shop.test", async () => (addresses as string[]).map((address) => ({ address })))).toBe(local),
+  );
+  it("SEC-3 a name that cannot be looked up is not on this machine", async () =>
+    expect(await loopbackOnly("shop.test", async () => Promise.reject(new Error("ENOTFOUND")))).toBe(false));
   it.each([
     "shop.example.com",
     "http://192.168.1.10",
@@ -149,12 +171,90 @@ describe("/pentest (AC-25)", () => {
     expect(h.calls).toEqual([]);
   });
 
-  it("reports draft Issues without an embedded review", async () => {
+  it("writes findings in the git-ignored .pentest folder, never in an Issue", async () => {
     const h = harness(agreeInRound2);
     await type(h, "pentest", "localhost");
     expect(h.roles()).toEqual(["cybersecurity"]);
-    expect(h.calls[0].prompt).toContain("/review-issue");
-    expect(h.calls[0].prompt).toContain("draft Issues");
+    expect(h.calls[0].prompt).toContain(".pentest/");
+    expect(h.calls[0].prompt).toContain(".gitignore");
+    expect(h.calls[0].prompt).not.toContain("draft Issues");
+  });
+
+  it("SEC-3 a .test name that does not resolve to this machine waits for the yes naming it", async () => {
+    const h = harness(agreeInRound2, { resolveLocal: async () => false });
+    await type(h, "pentest", "shop.test");
+    expect(h.view()).toMatchObject({ status: "waiting", waits: "target" });
+    expect(h.calls).toEqual([]);
+  });
+
+  it("SEC-3 localhost that a hosts file points elsewhere waits for the yes naming it", async () => {
+    const h = harness(agreeInRound2, { resolveLocal: async () => false });
+    await type(h, "pentest", "localhost");
+    expect(h.view()).toMatchObject({ status: "waiting", waits: "target" });
+    expect(h.calls).toEqual([]);
+  });
+
+  it("SEC-3 the app adds .pentest/ to the project's .gitignore before the test, once", async () => {
+    const h = harness(agreeInRound2);
+    writeFileSync(join(h.root, ".gitignore"), "node_modules/");
+    await type(h, "pentest", "localhost");
+    expect(readFileSync(join(h.root, ".gitignore"), "utf8")).toBe("node_modules/\n.pentest/\n");
+    await type(h, "pentest", "localhost");
+    expect(readFileSync(join(h.root, ".gitignore"), "utf8").match(/\.pentest\//g)).toHaveLength(1);
+  });
+
+  it("SEC-3 git must really ignore .pentest, or the test does not run", async () => {
+    const h = harness(agreeInRound2);
+    const git = (...args: string[]) => execFileSync("git", ["-C", h.root, ...args], { stdio: "ignore" });
+    git("init", "-q");
+    // A later rule takes the folder back, so the line alone is not enough.
+    writeFileSync(join(h.root, ".gitignore"), ".pentest/\n!.pentest/\n");
+    await type(h, "pentest", "localhost");
+    expect(h.calls.length).toBeGreaterThan(0);
+    expect(readFileSync(join(h.root, ".gitignore"), "utf8")).toBe(".pentest/\n!.pentest/\n.pentest/\n");
+    writeFileSync(join(h.root, ".pentest", "finding.md"), "x");
+    git("add", "-f", ".pentest/finding.md");
+    const before = h.calls.length;
+    await type(h, "pentest", "localhost");
+    expect(h.calls).toHaveLength(before);
+    expect(h.chat()).toContain("already tracked by git");
+  });
+
+  it("SEC-3 a repository git cannot read, or a rule for only some files, is not taken as ignored", async () => {
+    const broken = harness(agreeInRound2);
+    writeFileSync(join(broken.root, ".git"), "gitdir: /nowhere\n");
+    await type(broken, "pentest", "localhost");
+    expect(broken.calls).toEqual([]);
+    const partial = harness(agreeInRound2);
+    execFileSync("git", ["-C", partial.root, "init", "-q"]);
+    writeFileSync(join(partial.root, ".gitignore"), ".pentest/\n!.pentest/\n!.pentest/*.md\n");
+    await type(partial, "pentest", "localhost");
+    expect(readFileSync(join(partial.root, ".gitignore"), "utf8").endsWith(".pentest/\n")).toBe(true);
+  });
+
+  it("SEC-3 a project that is a link into a repository is still checked by git", async () => {
+    const h = harness(agreeInRound2);
+    const repository = mkdtempSync(join(tmpdir(), "aid-linked-"));
+    mkdirSync(join(repository, "app"));
+    execFileSync("git", ["-C", repository, "init", "-q"]);
+    // A tracked finding, which only git can know about.
+    mkdirSync(join(repository, "app", ".pentest"));
+    writeFileSync(join(repository, "app", ".pentest", "finding.md"), "x");
+    execFileSync("git", ["-C", repository, "add", "-f", "app/.pentest/finding.md"]);
+    // The session files are in the project folder too, so they move with it.
+    cpSync(h.root, join(repository, "app"), { recursive: true });
+    rmSync(h.root, { recursive: true, force: true });
+    symlinkSync(join(repository, "app"), h.root);
+    await type(h, "pentest", "localhost");
+    expect(h.calls).toEqual([]);
+    expect(h.chat()).toContain("already tracked by git");
+    rmSync(repository, { recursive: true, force: true });
+  });
+
+  it("SEC-3 a .test name that resolves to this machine starts at once", async () => {
+    const h = harness(agreeInRound2, { resolveLocal: async () => true });
+    await type(h, "pentest", "shop.test");
+    expect(h.calls.length).toBeGreaterThan(0);
   });
 
   it("keeps the target confirmation however the pentest file is changed", async () => {

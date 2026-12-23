@@ -68,6 +68,7 @@ describe("the feature's chat", () => {
     expect(h.chat()[0].reactions?.eyes.sort()).toEqual(["cybersecurity", "design", "qa"]);
     expect(h.chat()[1].thread).toBe(0);
     expect(h.calls.find((c) => c.role === "qa")!.prompt).toContain("Nobody is named");
+    for (const call of h.calls) expect(call.prompt).toContain("Exactly one role owns a message that names nobody");
   });
 
   it("makes a named role answer, even with words that would pass", async () => {

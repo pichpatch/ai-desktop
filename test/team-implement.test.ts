@@ -164,6 +164,19 @@ describe("/review-pr (AC-21, AC-22)", () => {
     expect(h.events).toContain("pr ready 11");
   });
 
+  it("waits for you when the lead's yes or no cannot be read, and goes on with your answer", async () => {
+    const h = harness(team({ screen: "Maybe, it depends." }), TOPIC);
+    await type(h, "review-pr", "#11");
+    expect(h.view()).toMatchObject({ status: "waiting", waits: "yesno" });
+    expect(h.roles()).not.toContain("design");
+    h.runner.message("perhaps");
+    await h.idle();
+    expect(h.view().waits).toBe("yesno");
+    h.runner.message("yes");
+    await h.idle();
+    expect(h.roles()).toContain("design");
+  });
+
   it("waits for every parallel reviewer, and sends design's findings to dev like any other", async () => {
     let found = false;
     const h = harness((spec, n) => {
