@@ -1,6 +1,7 @@
+import { tmpdir } from "node:os";
 // /brainstorm and /pentest with a fake CLI: no real model is used and nothing is tested for real.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { RunSpec } from "../src/main/team/adapters";
@@ -229,6 +230,25 @@ describe("/pentest (AC-25)", () => {
     writeFileSync(join(partial.root, ".gitignore"), ".pentest/\n!.pentest/\n!.pentest/*.md\n");
     await type(partial, "pentest", "localhost");
     expect(readFileSync(join(partial.root, ".gitignore"), "utf8").endsWith(".pentest/\n")).toBe(true);
+  });
+
+  it("SEC-3 a project that is a link into a repository is still checked by git", async () => {
+    const h = harness(agreeInRound2);
+    const repository = mkdtempSync(join(tmpdir(), "aid-linked-"));
+    mkdirSync(join(repository, "app"));
+    execFileSync("git", ["-C", repository, "init", "-q"]);
+    // A tracked finding, which only git can know about.
+    mkdirSync(join(repository, "app", ".pentest"));
+    writeFileSync(join(repository, "app", ".pentest", "finding.md"), "x");
+    execFileSync("git", ["-C", repository, "add", "-f", "app/.pentest/finding.md"]);
+    // The session files are in the project folder too, so they move with it.
+    cpSync(h.root, join(repository, "app"), { recursive: true });
+    rmSync(h.root, { recursive: true, force: true });
+    symlinkSync(join(repository, "app"), h.root);
+    await type(h, "pentest", "localhost");
+    expect(h.calls).toEqual([]);
+    expect(h.chat()).toContain("already tracked by git");
+    rmSync(repository, { recursive: true, force: true });
   });
 
   it("SEC-3 a .test name that resolves to this machine starts at once", async () => {
