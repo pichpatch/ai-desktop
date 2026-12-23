@@ -70,7 +70,8 @@ Every role call sends the CLI one text prompt. A new session gets the whole pict
 **The task part** is `job.request` with lines put before it, each only when it applies:
 - `Turns.openLine`: after a compaction, the topics and assumptions still open for the role.
 - `documentsNote`: the documents section again, on a resumed session (folders may have changed).
-- `Engine.where`, for your message in the feature or project chat: "## Where this was said", the thread's first message when replying in a thread, in the project chat "write documents only in your own documents folder", then either "The message is for you: answer it." or, for a look call, who was named (or that `dev` takes what is not clearly another role's) and "If it is not your task, do no work: call team_react with `eyes`, then reply with only `not related`."
+- `buildPrompt`, for your messages only: "## How to answer the owner" (about 10 lines, one question at a time, choices with the recommended one first).
+- `Engine.where`, for your message in the feature or project chat: "## Where this was said", the thread's first message when replying in a thread, in the project chat "write documents only in your own documents folder", then either "The message is for you: answer it." or, for a look call, who was named (or that `dev` takes what is not clearly another role's, followed by the one-owner list of `ownership`) and "If it is not your task, do no work: call team_react with `eyes`, then reply with only `not related`."
 - `{who}` is "the owner" (`you`), "a command the owner started" (`command`), "the app" (`app`), or the role name.
 
 **Handoff part** (`handoffText`): files changed, commands run and last message from the role's `{role}.yaml` record (only when that record is for the same request and not `done`), then `gitState`: branch, `git worktree list`, `git status --porcelain --untracked-files=all`, `git diff --no-ext-diff --no-textconv HEAD`. Outside a git folder `gitState` is empty.

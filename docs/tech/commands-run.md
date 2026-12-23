@@ -64,7 +64,7 @@ flowchart TD
 
 **Special starts.** `/implement merged #N` checks the PR is merged and not a fork, moves its closed Issues from `in-progress` to `waiting-to-deploy`, and asks `dev` to clean up its own clean worktree. `/implement #N` after a stopped `/implement` of the same Issue that still has its checkout and is `in-progress` resumes that run.
 
-**Conditions.** `no-issue` and `linked-issue` follow whether an Issue is known. Other conditions are asked of `dev` once ("Answer with yes or no on the last line"); an unreadable answer counts as yes. The step bar can flip `ui`, `sensitive`, `new-layout`, `frontend`. A `## Security` section with `SEC-` lines sets `sensitive`.
+**Conditions.** `no-issue` and `linked-issue` follow whether an Issue is known. Other conditions are asked of `dev` once ("Answer with yes or no on the last line"); an answer whose last line is neither yes nor no makes the command wait (`waits: "yesno"`, `CommandRunner.askOwner`) until you type yes or no. The step bar can flip `ui`, `sensitive`, `new-layout`, `frontend`. A `## Security` section with `SEC-` lines sets `sensitive`.
 
 **Gate (`/implement`).** With no Issue the gate is skipped. With `ready-to-implement` or `in-progress`, the body must have `AC-` lines; `ready-to-implement` becomes `in-progress`. Otherwise `/implement` stops. For other gated commands the `otherwise` steps and a "Continue?" ask are put in front.
 
@@ -87,7 +87,7 @@ flowchart TD
 
 **Questions to you.** A reply ending `Needs owner: reason` (or `Verdict: blocked`/`disagree`, `Result: waiting for user|blocked|partly done`, or a last line `blocked`) makes the command wait; your next plain message (not starting with `@`, not in a thread) goes back to that role. Waits: `input`, `number`, `pr`, `owner`, `ask`, `ceiling`, `target`, `participants`.
 
-**Pentest target.** Before any step of a `takes: target` command (or a `cybersecurity` discussion), `targetOf` must read one host or URL. Only `localhost`, `127.0.0.1`, `::1`, `*.localhost`, `*.test`, as typed, are local. Anything else waits until you type exactly `yes {target}`. That yes is not saved.
+**Pentest target.** Before any step of a `takes: target` command (or a `cybersecurity` discussion), `targetOf` must read one host or URL. `127.0.0.1` and `::1`, as typed, are local. `localhost`, `*.localhost` and `*.test` are names a hosts file can point anywhere, so each is local only when every address it resolves to is loopback (`discuss.ts:loopbackOnly`, 3-second limit, fails closed), so a hosts-file entry pointing elsewhere is not. Anything else waits until you type exactly `yes {target}`. That yes is not saved. Before the test runs, the app adds `.pentest/` to the project's `.gitignore` if it is missing (`CommandRunner.ignorePentest`), and stops the command when it cannot.
 
 **Buttons (`act`).** Stop (kills runs, keeps files and the branch checkout), Pause, Resume, Continue (after `owner` or `ceiling`; ceiling resets the run count), Try again and Choose again (after `too-few-answers`), Pass (after `round-limit`; refused for fresh reviews and `/implement`, which stop instead), the ask options, Close (only after the end).
 
@@ -126,4 +126,4 @@ In `~/.ai-desktop/{project}/{session}/`:
 - The full-test consent (`fullConsent`) is kept in memory only: after a restart the `once` step stops with "Full test needs explicit confirmation".
 - `consult` tells every model not to edit, commit or push, but runs use the CLIs with all permissions; only `agy` gets deny rules (`docs/sessions.md`). Keeping to the pentest target and undoing changes rest on the skills.
 - The default `/implement` has no fresh PR review step, so `codeReviewed` stays false and `finish` never marks its PR ready; `qa` opens it ready itself.
-- `yesOrNo` reads an unreadable answer as yes, so an unclear lead reply runs the conditional step.
+- An unreadable yes/no is no longer a gap: it waits for you (owner decision, 2026-12-23).

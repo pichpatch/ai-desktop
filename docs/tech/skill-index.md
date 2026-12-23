@@ -122,7 +122,7 @@ flowchart LR
 
 ## Known gaps
 
-- The renderer never passes the commit you read to `installSkill`; `openCommit` is stored but unused, so the "skill changed since you read it" check never runs from the UI, and Install from the table needs no preview.
+- Install passes the commit you read when the skill is open (`src/renderer/catalog.ts:readCommit`), so a skill changed since you read it is refused. Install from the table without opening the skill passes none and installs the current commit, still pinned and hash-checked.
 - "Nothing executable" means no file mode bit. Scripts are still on disk, and a role given the skill may run them with full permissions; the UI only warns.
 - `Catalog.install` is called straight from IPC, not through `changeSkills`. Downloading a missing plugin for a skill already applied changes `section` text without ending sessions, and no busy check applies.
 - `docs/plan.md` says Settings chooses which plugins the skill index lists; `buildSkillIndex` has a `hidden` parameter but `TeamApp.buildRoles` never passes one, and no setting exists.

@@ -82,7 +82,7 @@ Top keys: `name`, `about`, `takes`, `requires_label`, `otherwise`, `branch`, `st
 | `/review-pr` | pr | Fresh `qa` always, `cybersecurity` when `security`, `design` when `screen`, reviewing together; fixer `dev`; ask "Run the full test once?"; `qa` (`once`) runs the full suite | One comment per reviewer; `dev`'s fixes pushed to the PR branch; draft PR marked ready; full-test result comment | Never merges; full test runs at most once per reviewed commit |
 | `/brainstorm` | topic | `discuss: chosen`: models you pick discuss until all accept (up to 3 rounds); `dev` sums up | Chat messages only | Participants work in read-only checkouts; no file changes asked |
 | `/my-doc` | none, `branch: true` | `design` (README.md and glossary first), `dev`, `cybersecurity`, `qa` each rewrite their documents; all four recheck their own folders; `qa` checks all folders, pushes and opens the PR | Documents only, committed on branch `ai-desktop/my-doc-xxxxxx`; a PR | No code, test or configuration changes; roles other than the last `qa` never push |
-| `/pentest` | target | `cybersecurity` reports confirmed findings | Draft Issues without secrets or personal data | No review or fixes; never runs on a non-local target without your `yes {target}` |
+| `/pentest` | target | `cybersecurity` reports confirmed findings | One file per finding in `.pentest/`, which it first adds to the project's `.gitignore`; never an Issue, PR or commit, since it shows how to attack the app | No review or fixes; never runs on a target that is not this machine without your `yes {target}` |
 
 The "never" column is what the step's `do` text tells the role. Only some of it is enforced in code; see Rules in code here and in [commands-run.md](commands-run.md).
 

@@ -130,7 +130,7 @@ Every log line and status change calls `Engine.saveTopics`: it writes `topics.ya
 - sessions.md outcome note has `from:`/`to:` fields; `noteText` writes "Outcome of topic N between A and B: status", without `overturns`.
 - A `needs-user` topic blocks its requester's next `team_ask` until you `/decide` it.
 - For an overturned topic only its requester is told; the earlier topic's note is not changed (also listed as not built in sessions.md 7).
-- The run token is in the CLI's arguments (MCP config), readable by other local programs (sessions.md 7).
+- By design (owner, 2026-12-23): the run token is in the CLI's arguments (MCP config), readable by other programs of the same user on this Mac, which already run with full permissions.
 - Deleting a fork forgets it in the app; the CLI's transcript stays.
 - Asks run one at a time per feature, not per Issue as sessions.md 2 says.
 - The topic idle limit does not stop a turn already running.

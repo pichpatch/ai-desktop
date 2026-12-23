@@ -26,7 +26,7 @@ The owner talks to the whole team or to one role in one place, sees who is answe
 - BR-3: Without a name, `dev` answers unless it is clearly another role's task; the others react with 👀 or reply `not related`.
 - BR-4: Answers go in a thread under the owner's message; **Reply in thread** continues with the roles in it.
 - BR-5: A private chat with one role is per feature and only that role reads it; it links to the threads that role replied in.
-- BR-6: A role gives another role work only through `@role: request` lines at the end of its final reply; at most 3 levels deep and 10 runs per owner message, then the app asks the owner.
+- BR-6: A role gives another role work only through `@role: request` lines at the end of its final reply; at most 3 levels deep, and one call asks again at most 5 times; the app never asks the owner to continue.
 - BR-7: A message to a busy role queues, with **Interrupt**.
 - BR-8: Reactions: 👀 👍 ✅ ❤️ 🎉 🤔; `:eyes:` and the like show as emoji.
 - BR-9: Messages show as markdown with mermaid, YAML, JSON and HTML (preview runs no script); web addresses open in the browser.

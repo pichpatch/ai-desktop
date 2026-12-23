@@ -65,7 +65,6 @@ Each feature has a chat, and each project has one project chat. Every role reads
 **Folder lock** (`createLock`): calls that name different shares (roles) run side by side in the project folder; the same role runs in turn. A command's call in the project folder (no `cwd`) has it to itself.
 
 **One call** (`Engine.step`, `Engine.call`):
-1. Run limit: `MAX_RUNS` = 10 counted replies plus running calls per owner message; then the job blocks with `limit` (Continue resets the count). Look calls do not count against it.
 2. `needDocuments` asks for the role's documents folder (not for look calls).
 3. The model is the first of the role's list not tried and not marked in `Availability`. `deps.ready` false: noted, next model.
 4. The prompt is built (see [chats-prompt.md](chats-prompt.md)), the role's `{role}.yaml` progress record is written, and the CLI runs. `Engine.track` keeps files (last 100), commands (last 50) and the last message (4000 chars).
@@ -98,7 +97,7 @@ Each feature has a chat, and each project has one project chat. Every role reads
 - Only `@role` words at the start of your message pick roles -> `src/main/team/mentions.ts:ownerTargets`
 - A role sees open-chat entries, its own private chat, and what it wrote or is addressed by -> `src/main/team/mentions.ts:visibleTo`
 - Agent requests only from the reply's end, outside code fences -> `src/main/team/mentions.ts:agentRequests`
-- At most 3 levels and 10 runs per owner message -> `src/main/team/engine.ts:MAX_LEVELS`, `MAX_RUNS`, `Engine.step`, `Engine.finish`
+- At most 3 levels and 5 asks per call -> `src/main/team/engine.ts:MAX_LEVELS`, `MAX_ROUNDS`, `Engine.finish`
 - A role may not ask itself or an unknown role -> `src/main/team/roles.ts:mayCall`
 - One call per role at a time; roles share the folder -> `src/main/team/engine.ts:Engine.ready`, `createLock`
 - Fallback order is the role's list; a model is skipped while marked -> `src/main/team/engine.ts:Engine.current`, `Engine.call`
@@ -146,7 +145,8 @@ A slot is the role name, or `"{role} {cwd}"` for OpenCode outside the project fo
 - `docs/plan.md` says the conversation is "compressed at a size limit"; code drops the oldest messages beyond 60,000 chars.
 - `docs/plan.md` lists `{role}.yaml` as "instruction, flow, request, response, decision, current step"; code writes `Progress`.
 - `docs/plan.md` line "choose Try again or Change models. The app waits" contradicts the automatic fallback.
-- Risk: with nobody named every role, `dev` included, only looks; if all reply "not related", nobody answers and only 👀 shows.
+- By design (owner, 2026-12-23): with nobody named, if every role, `dev` included, replies "not related", only the 👀 reactions show.
+- Private chats are sent only to their role, but they sit in the session's `conversation.yaml`, which any role running with full permissions can read. The owner accepts this (2026-12-23).
 - Risk: in a thread with several roles and no `@`, all of them only look.
 - Risk: roles side by side in one folder can overwrite each other's edits (README says so).
 - Every open-chat message costs one run per role (README says so).
