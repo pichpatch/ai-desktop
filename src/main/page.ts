@@ -12,3 +12,13 @@ export function isOwnPage(url: string | undefined, page: string): boolean {
     return false;
   }
 }
+
+/** A web address the app may hand to your browser: http or https, and no name or password in it. Test: test/main.test.ts */
+export function webAddress(url: string): string | undefined {
+  try {
+    const parsed = new URL(url);
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") && !parsed.username && !parsed.password ? parsed.href : undefined;
+  } catch {
+    return undefined;
+  }
+}

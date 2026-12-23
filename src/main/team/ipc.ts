@@ -82,6 +82,7 @@ export function registerTeam(
   handle("team-remove-account", (id) => team.removeAccount(id));
   handle("team-default-models", (role, models) => team.setDefaultModels(role, models));
   handle("team-save-role", (name, skill, docs, editing) => team.saveRole(name, skill, docs, editing));
+  handle("team-sub-agents", (role, list) => team.setSubAgents(role, list));
   handle("team-sync-changes", () => team.syncChanges());
   handle("team-sync", (roles) => team.sync(roles));
   handle("team-browse-docs", (role) => team.browseDocs(role));

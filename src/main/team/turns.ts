@@ -32,14 +32,18 @@ export interface TurnContext {
   choice(role: string): ModelChoice | undefined;
   session(role: string): SessionRecord | undefined;
   setSession(role: string, record: SessionRecord | undefined): void;
-  chat(): ChatEntry[];
+  /** A role's private conversation. */
+  chat(role: string): ChatEntry[];
+  /** How far the whole chat has got, which is what a session records as seen. */
+  seen(): number;
   ready(cli: AgentCli, choice: ModelChoice): Promise<{ ok: boolean; why: string }>;
   /** A line in the chat. */
   notice(text: string): void;
   unavailable(choice: ModelChoice): { until: number; why: string } | undefined;
   markUnavailable(choice: ModelChoice, why: string, resetsAt?: number): void;
   run(spec: RunSpec, onUpdate: (update: Update) => void): import("./runner").Handle;
-  lock<T>(run: () => Promise<T>): Promise<T>;
+  /** Takes the project folder, shared with other roles' turns. */
+  lock<T>(role: string, run: () => Promise<T>): Promise<T>;
   topics(): Topics;
   bridge?: TeamBridge;
   team?: { command: string; script: string };
@@ -243,7 +247,7 @@ export class Turns {
   /** The longer prompt a fresh session gets: role file, project, conversation. Test: test/team-sessions.test.ts */
   private fresh(role: string, request: string): string {
     const { ctx } = this;
-    return buildPrompt({ role, project: ctx.project, sessionDir: ctx.sessionDir, roleFile: ctx.roleFile(role, ctx.choice(role)?.cli), chat: ctx.chat(), from: "app", request });
+    return buildPrompt({ role, project: ctx.project, sessionDir: ctx.sessionDir, roleFile: ctx.roleFile(role, ctx.choice(role)?.cli), chat: ctx.chat(role), from: "app", request });
   }
 
   /** What a compacted session is told it still has open. Test: test/team-sessions.test.ts */
@@ -260,7 +264,7 @@ export class Turns {
    * calling team_done. Test: test/team-sessions.test.ts
    */
   main(role: string, message: string, topic: Topic): Promise<TurnResult & { done?: boolean; contextTokens?: number }> {
-    return this.ctx.lock(() => this.mainLocked(role, message, topic));
+    return this.ctx.lock(role, () => this.mainLocked(role, message, topic));
   }
 
   /** The turn itself, under the lock. Test: test/team-sessions.test.ts */
@@ -279,7 +283,7 @@ export class Turns {
       prompt: (fresh) => (fresh ? this.fresh(role, text) : [note, text].filter(Boolean).join("\n\n")),
     });
     if (out.sessionId && choice) {
-      ctx.setSession(role, { key: choiceKey(choice), id: out.sessionId, seen: out.fresh ? ctx.chat().length : resume!.seen, total: out.total ?? resume?.total });
+      ctx.setSession(role, { key: choiceKey(choice), id: out.sessionId, seen: out.fresh ? ctx.seen() : resume!.seen, total: out.total ?? resume?.total });
     }
     if (out.error) return { error: out.error };
     return { reply: out.reply ?? "", done: out.state.done === topic.id, contextTokens: out.contextTokens };
@@ -287,7 +291,7 @@ export class Turns {
 
   /** One turn of a topic's fork of the target role. Test: test/team-sessions.test.ts */
   fork(topic: Topic, message: string): Promise<TurnResult & { outcome?: Outcome }> {
-    return this.ctx.lock(() => this.forkLocked(topic, message));
+    return this.ctx.lock(topic.to, () => this.forkLocked(topic, message));
   }
 
   /** The turn itself, under the lock. Test: test/team-sessions.test.ts */
@@ -339,7 +343,7 @@ export class Turns {
    * compacts the session itself; another CLI reads it as a message. Test: test/team-sessions.test.ts
    */
   typed(role: string, text: string): Promise<CompactResult & { reply?: string; usage?: TokenUse }> {
-    return this.ctx.lock(async () => {
+    return this.ctx.lock(role, async () => {
       const { ctx } = this;
       const record = ctx.session(role);
       const choice = ctx.choice(role);
@@ -353,11 +357,11 @@ export class Turns {
 
   /** A new main session for a role that has none, from its skill, its context files and the conversation. Test: test/team-roles.test.ts */
   refresh(role: string): Promise<CompactResult> {
-    return this.ctx.lock(async () => {
+    return this.ctx.lock(role, async () => {
       const { ctx } = this;
       const choice = ctx.choice(role);
       if (!choice) return { ok: false, error: "it has no model" };
-      const seen = ctx.chat().length;
+      const seen = ctx.seen();
       const out = await this.once({
         role,
         kind: "compact",
@@ -371,7 +375,7 @@ export class Turns {
 
   /** Compacts a role's main session, the same way on every AI: the role rewrites its context files, and a new session starts from its skill and those files. Test: test/team-sessions.test.ts */
   compact(role: string): Promise<CompactResult> {
-    return this.ctx.lock(() => this.compactLocked(role));
+    return this.ctx.lock(role, () => this.compactLocked(role));
   }
 
   /** The compaction itself: two runs, with nothing in between. The old session is kept until the new one has started. Test: test/team-sessions.test.ts */

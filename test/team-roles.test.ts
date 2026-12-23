@@ -87,7 +87,7 @@ it("removes a role with its sessions, and keeps its .AI files", async () => {
   await team.send("@analyst look");
   await until(() => answered(team));
   mkdirSync(join(root, ".AI", "analyst"), { recursive: true });
-  await until(() => !team.view().open!.running);
+  await until(() => !team.view().open!.running.length);
   expect(team.removeRole("analyst")).toBe("");
   expect(team.view().open!.roles.map((r) => r.name)).toEqual([...ROLES]);
   expect(config().sessions.analyst).toBeUndefined();
@@ -102,7 +102,7 @@ it("keeps the window a model says, and works the percent out with it", async () 
   (team as any).run = () => ({ result: Promise.resolve({ reply: "ok", sessionId: "s", context: 100_000, window: 400_000 }), stop: () => {} });
   await team.send("hello");
   const dev = () => team.view().open!.roles.find((r) => r.name === "dev")!;
-  await until(() => dev().session?.percent === 25 && !team.view().open!.running);
+  await until(() => dev().session?.percent === 25 && !team.view().open!.running.length);
   expect(parse(readFileSync(join(app, "windows.yaml"), "utf8"))).toEqual({ "claude-sonnet-5-5": 400_000 });
 });
 
@@ -125,7 +125,7 @@ it("renames your role with its memory and documents folder, which keeps its name
   const { team, config, app, root } = make();
   team.saveRole("analyst", "Analyse.", "REPORTS.", "");
   await team.send("@analyst look");
-  await until(() => answered(team) && !team.view().open!.running);
+  await until(() => answered(team) && !team.view().open!.running.length);
   mkdirSync(join(root, "docs", "data"), { recursive: true });
   mkdirSync(join(root, ".AI", "analyst"), { recursive: true });
   writeFileSync(join(root, ".AI", "analyst", "context.md"), "kept");
@@ -158,7 +158,7 @@ it("asks for a role's documents folder before its first run, and tells it every 
   expect(prompts).toEqual([]);
   answer = join(root, "docs", "tech");
   team.act("retry");
-  await until(() => prompts.length === 1 && !team.view().open!.running);
+  await until(() => prompts.length === 1 && !team.view().open!.running.length);
   expect(asked).toHaveLength(2);
   expect(asked[0]).toBe("Choose the documents folder of dev in Demo");
   expect(prompts[0]).toContain("Your documents folder: `docs/tech/`.");
@@ -208,7 +208,7 @@ it("ends a role's sessions when a skill is given to it or taken away", async () 
   const { team, config } = make();
   (team.catalog as any).apply = () => {};
   await team.send("hello");
-  await until(() => !team.view().open!.running && !!config().sessions.dev);
+  await until(() => !team.view().open!.running.length && !!config().sessions.dev);
   team.applySkill("any/skill", "dev", "any", true);
   expect(config().sessions.dev).toBeUndefined();
 });
@@ -222,7 +222,7 @@ it("takes a skill deleted outside the app from its roles when the index is next 
   catalog.unbind = () => (bound = false);
   catalog.list = async () => ({ skills: [], why: "" });
   await team.send("hello");
-  await until(() => !team.view().open!.running && !!config().sessions.dev);
+  await until(() => !team.view().open!.running.length && !!config().sessions.dev);
   await team.listSkills(false);
   expect(bound).toBe(false);
   expect(config().sessions.dev).toBeUndefined();
@@ -244,8 +244,27 @@ it("asks before making a role's folder, and makes it on yes", async () => {
   expect(existsSync(join(root, "docs", "dev"))).toBe(false);
   answer = "create";
   team.act("retry");
-  await until(() => prompts.length === 1 && !team.view().open!.running);
+  await until(() => prompts.length === 1 && !team.view().open!.running.length);
   expect(asked[0]).toBe("dev needs a folder for its documents in Demo. docs/dev");
   expect(existsSync(join(root, "docs", "dev"))).toBe(true);
   expect(prompts[0]).toContain("Your documents folder: `docs/dev/`.");
+});
+
+it("saves a role's sub-agents, gives them to its runs, and keeps them through a rename", async () => {
+  const { team, prompts } = make();
+  const helper = { name: "digger", when: "Dig into the data", prompt: "You dig." };
+  expect(team.settings().subAgents.dev.map((a) => a.name)).toEqual(["poc", "feature", "logic"]);
+  team.saveRole("analyst", "Analyse.", "", "");
+  expect(team.setSubAgents("analyst", [{ ...helper, name: "No" }])).not.toBe("");
+  expect(team.setSubAgents("nobody", [helper])).not.toBe("");
+  expect(team.setSubAgents("analyst", [helper])).toBe("");
+  await team.send("@analyst look");
+  await until(() => prompts.length === 1);
+  expect(prompts[0]).toContain("`digger`: Dig into the data");
+  await until(() => !team.view().open!.running.length);
+  team.saveRole("data-analyst", "Analyse.", "", "analyst");
+  expect(team.settings().subAgents["data-analyst"]).toEqual([helper]);
+  team.removeRole("data-analyst");
+  team.saveRole("data-analyst", "Analyse.", "", "");
+  expect(team.settings().subAgents["data-analyst"]).toEqual([]);
 });

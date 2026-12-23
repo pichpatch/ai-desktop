@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
 import type { RunSpec, Update } from "../src/main/team/adapters";
-import { Availability, Engine, type Deps } from "../src/main/team/engine";
+import { createLock, Availability, Engine, type Deps } from "../src/main/team/engine";
 import type { RunResult, StopWhy } from "../src/main/team/runner";
 import { Store } from "../src/main/team/store";
 
@@ -150,7 +150,7 @@ describe("sessions and prompts", () => {
     expect(h.calls[1].prompt).toContain("second task");
   });
 
-  it("gives every role the conversation and its own saved session, qa included", async () => {
+  it("keeps each role's conversation private, with its own saved session", async () => {
     const h = harness((spec) => ({ reply: "fine", sessionId: `session-${spec.role}` }));
     h.engine.send("@dev the conversation so far");
     await h.engine.settled();
@@ -159,7 +159,7 @@ describe("sessions and prompts", () => {
     h.engine.send("@qa review again");
     await h.engine.settled();
     expect(h.roles()).toEqual(["dev", "qa", "qa"]);
-    expect(h.calls[1].prompt).toContain("the conversation so far");
+    expect(h.calls[1].prompt).not.toContain("the conversation so far");
     expect(h.calls[2].sessionId).toBe("session-qa");
   });
 });
@@ -320,11 +320,11 @@ describe("stop and restart", () => {
   it("Stop ends the run and drops the rest of that request", async () => {
     const h = harness(() => "hang");
     h.engine.send("@dev go");
-    await expect.poll(() => h.engine.view().running?.role).toBe("dev");
+    await expect.poll(() => h.engine.view().running[0]?.role).toBe("dev");
     h.engine.stop();
     await h.engine.settled();
     expect(h.calls).toHaveLength(1);
-    expect(h.engine.view()).toMatchObject({ running: undefined, queued: 0 });
+    expect(h.engine.view()).toMatchObject({ running: [], queued: 0 });
   });
 
   it("shows interrupted after a quit, keeps queued messages and retries from the record", async () => {
@@ -332,7 +332,7 @@ describe("stop and restart", () => {
     const h = harness(() => (restarted ? say("ok") : "hang"));
     h.engine.send("@dev go");
     h.engine.send("@qa after that");
-    await expect.poll(() => h.engine.view().running?.role).toBe("dev");
+    await expect.poll(() => h.engine.view().running[0]?.role).toBe("dev");
     h.engine.shutdown();
     await h.engine.settled();
     restarted = true;
@@ -340,8 +340,13 @@ describe("stop and restart", () => {
     expect(again.view().waiting).toMatchObject({ kind: "interrupted", role: "dev" });
     again.retry();
     await again.settled();
-    expect(h.roles()).toEqual(["dev", "dev", "qa"]);
-    expect(h.calls[1].prompt).toContain("GIT STATE");
+    // Both were at work, so both wait; one Retry each.
+    expect(h.roles()).toEqual(["dev", "qa", "dev"]);
+    expect(again.view().waiting).toMatchObject({ kind: "interrupted", role: "qa" });
+    again.retry();
+    await again.settled();
+    expect(h.roles()).toEqual(["dev", "qa", "dev", "qa"]);
+    expect(h.calls[2].prompt).toContain("GIT STATE");
   });
 });
 
@@ -456,7 +461,7 @@ describe("review findings on PR #10", () => {
     expect(again.view()).toMatchObject({ waiting: undefined, queued: 0 });
   });
 
-  it("sends a resumed role what you wrote while it was running", async () => {
+  it("does not send a resumed role what you told another one", async () => {
     let first = true;
     let engine!: Engine;
     const h = harness(() => {
@@ -473,7 +478,7 @@ describe("review findings on PR #10", () => {
     await engine.settled();
     const resumed = h.calls.at(-1)!;
     expect(resumed.sessionId).toBe("s");
-    expect(resumed.prompt).toContain("also check the login page");
+    expect(resumed.prompt).not.toContain("also check the login page");
     expect(resumed.prompt).not.toContain("[dev] my own reply");
   });
 
@@ -605,9 +610,9 @@ describe("interrupt and helpers (Issue #7)", () => {
     })(h.deps.run);
     h.engine.send("@dev do A");
     await tick();
-    expect(h.engine.view().interrupt).toBeUndefined();
+    expect(h.engine.view().running.every((r) => !r.waiting)).toBe(true);
     h.engine.send("@dev stop, do B");
-    expect(h.engine.view().interrupt).toEqual({ role: "dev", waiting: 1 });
+    expect(h.engine.view().running[0]).toMatchObject({ role: "dev", waiting: 1 });
     h.engine.interrupt();
     await h.engine.settled();
     expect(h.calls).toHaveLength(2);
@@ -637,8 +642,9 @@ describe("interrupt and helpers (Issue #7)", () => {
     h.engine.send("@design what is the date?");
     await h.engine.settled();
     expect(h.roles()).toEqual(["dev", "qa", "design"]);
-    expect(h.engine.view().direct).toBe("qa");
-    expect(() => h.engine.endTalk()).not.toThrow();
+    // The view follows your message; go back to qa to answer it.
+    expect(h.engine.view().direct).toBe("design");
+    h.engine.talk("qa");
     h.engine.send("the first");
     await h.engine.settled();
     expect(h.roles()).toEqual(["dev", "qa", "design", "qa", "dev"]);
@@ -659,9 +665,10 @@ describe("interrupt and helpers (Issue #7)", () => {
     h.engine.send("@dev do A");
     h.engine.send("@qa check");
     await tick();
-    expect(h.engine.view().interrupt).toBeUndefined();
+    expect(h.engine.view().running.every((r) => !r.waiting)).toBe(true);
     h.engine.interrupt();
-    expect(h.calls).toHaveLength(1);
+    // qa did not have to wait for dev.
+    expect(h.calls.map((c) => c.role)).toEqual(["dev", "qa"]);
     const d = harness(() => "hang");
     d.engine.send("@design hi");
     d.engine.stop();
@@ -669,7 +676,7 @@ describe("interrupt and helpers (Issue #7)", () => {
     d.engine.discuss("x");
     await tick();
     d.engine.send("@design now");
-    expect(d.engine.view().interrupt).toBeUndefined();
+    expect(d.engine.view().running.every((r) => !r.waiting)).toBe(true);
   });
 
   /** A saved queue whose first call runs and hangs, with others waiting behind it. */
@@ -686,7 +693,7 @@ describe("interrupt and helpers (Issue #7)", () => {
   }
 
   it("AC-05 offers no interrupt for a job of the same chain, a report, a command or a held chain", async () => {
-    expect((await running({})).view().interrupt).toEqual({ role: "dev", waiting: 1 });
+    expect((await running({})).view().running[0]).toMatchObject({ role: "dev", waiting: 1 });
     const cases = [
       [{ msg: 1 }],
       [{ report: true }],
@@ -695,9 +702,9 @@ describe("interrupt and helpers (Issue #7)", () => {
     ];
     for (const waiting of cases) {
       const engine = await running(...waiting);
-      expect(engine.view().interrupt).toBeUndefined();
+      expect(engine.view().running.every((r) => !r.waiting)).toBe(true);
       engine.interrupt();
-      expect(engine.view().running?.role).toBe("dev");
+      expect(engine.view().running[0]?.role).toBe("dev");
     }
   });
 
@@ -707,8 +714,8 @@ describe("interrupt and helpers (Issue #7)", () => {
     h.engine.wake();
     await tick();
     h.engine.send("@dev and this");
-    expect(h.engine.view().running?.role).toBe("dev");
-    expect(h.engine.view().interrupt).toBeUndefined();
+    expect(h.engine.view().running[0]?.role).toBe("dev");
+    expect(h.engine.view().running.every((r) => !r.waiting)).toBe(true);
   });
 
   it("AC-06 runs the role another role asks, then the asker again with the answer", async () => {
@@ -717,5 +724,43 @@ describe("interrupt and helpers (Issue #7)", () => {
     await h.engine.settled();
     expect(h.roles()).toEqual(["dev", "design", "dev"]);
     expect(h.calls[2].prompt).toContain("helper written");
+  });
+});
+
+describe("roles side by side", () => {
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+  it("runs different roles at once, and one role's calls in turn", async () => {
+    const h = harness(() => "hang");
+    h.engine.send("@dev @qa look");
+    h.engine.send("@design draw");
+    h.engine.send("@dev next");
+    await tick();
+    expect(h.calls.map((c) => c.role).sort()).toEqual(["design", "dev", "qa"]);
+    expect(h.engine.view().queued).toBe(1);
+    h.engine.stop("qa");
+    await tick();
+    expect(h.engine.view().running.map((r) => r.role).sort()).toEqual(["design", "dev"]);
+    h.engine.stop();
+    await tick();
+    expect(h.calls.map((c) => c.role).slice(3)).toEqual(["dev"]);
+    h.engine.stop();
+    await h.engine.settled();
+    expect(h.engine.view()).toMatchObject({ running: [], queued: 0 });
+  });
+
+  it("takes a folder for itself only when no share is named", async () => {
+    const lock = createLock();
+    const order: string[] = [];
+    const run = (name: string, share?: string) =>
+      lock("p", async () => {
+        order.push(`+${name}`);
+        await tick();
+        order.push(`-${name}`);
+      }, share);
+    await Promise.all([run("a", "dev"), run("b", "qa"), run("c", "dev"), run("alone"), run("d", "qa")]);
+    expect(order.slice(0, 2)).toEqual(["+a", "+b"]);
+    expect(order.indexOf("+c")).toBeGreaterThan(order.indexOf("-a"));
+    expect(order.slice(order.indexOf("+alone"))).toEqual(["+alone", "-alone", "+d", "-d"]);
   });
 });

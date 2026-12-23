@@ -8,7 +8,7 @@ import type { RunSpec, Update } from "./adapters";
 import type { TeamBridge } from "./bridge";
 import { Compactor, type Reading } from "./compaction";
 import { type Clock, realClock } from "./idle";
-import { agentRequests, ownerTargets } from "./mentions";
+import { agentRequests, audience, ownerTargets, visibleTo } from "./mentions";
 import { buildPrompt, type Progress, TEAM_LINES } from "./prompt";
 import { allRoles, choiceKey, choiceLabel, contextWindow, defaultModels, isRole, LEAD, MAX_MODELS, mayCall, modelList, validChoice } from "./roles";
 import type { Handle, RunResult } from "./runner";
@@ -48,14 +48,25 @@ export class Availability {
   }
 }
 
-export type Lock = <T>(key: string, run: () => Promise<T>) => Promise<T>;
+export type Lock = <T>(key: string, run: () => Promise<T>, share?: string) => Promise<T>;
 
-/** Runs one at a time per key: one agent per project folder. Test: test/team-engine.test.ts */
+/**
+ * Who may use a project folder together. Runs that name different shares (roles) go side by side;
+ * the same share goes in turn; a run with no share has the folder to itself. All in the order
+ * asked. Test: test/team-engine.test.ts
+ */
 export function createLock(): Lock {
-  const tails = new Map<string, Promise<unknown>>();
-  return (key, run) => {
-    const next = (tails.get(key) ?? Promise.resolve()).then(run, run);
-    tails.set(key, next.catch(() => {}));
+  const tails = new Map<string, { alone: Promise<unknown>; shared: Map<string, Promise<unknown>> }>();
+  return (key, run, share) => {
+    const tail = tails.get(key) ?? { alone: Promise.resolve(), shared: new Map<string, Promise<unknown>>() };
+    tails.set(key, tail);
+    const before = share === undefined ? [tail.alone, ...tail.shared.values()] : [tail.alone, tail.shared.get(share)];
+    const next = Promise.all(before).then(run);
+    const done = next.catch(() => {});
+    if (share === undefined) {
+      tail.alone = done;
+      tail.shared.clear();
+    } else tail.shared.set(share, done);
     return next;
   };
 }
@@ -143,7 +154,17 @@ interface Queue {
   next: number;
   jobs: Job[];
   counts: Record<string, number>;
-  running?: number;
+  /** The calls with a run going. */
+  running: number[];
+}
+
+/** A call being worked on. */
+interface Active {
+  job: Job;
+  choice?: ModelChoice;
+  handle?: Handle;
+  stop?: boolean;
+  cutBy?: Job;
 }
 
 interface Config {
@@ -164,7 +185,10 @@ type Outcome =
 
 export class Engine {
   private queue: Queue;
-  private active: { job: Job; choice?: ModelChoice; handle?: Handle; stop?: boolean; cutBy?: Job } | undefined;
+  /** By role: a role has one call at a time, and different roles work side by side. */
+  private readonly active = new Map<string, Active>();
+  /** Ends the wait of `drain` so it looks at the queue again. */
+  private nudge: (() => void) | undefined;
   private pumping: Promise<void> | undefined;
   /** Woken while working, so the queue is looked at once more at the end. */
   private again = false;
@@ -173,15 +197,13 @@ export class Engine {
   private direct?: string;
   talk(role?: string): void {
     if (role && !isRole(role)) throw new Error("This role is not available for direct chat.");
-    const asking = this.queue?.jobs.filter(j => j.question) ?? [];
-    if (asking.length && !asking.some(j => j.role === role)) throw new Error("Reply to the waiting role first.");
     if (this.direct) this.audit("talk.end", this.direct);
     this.direct = role;
     if (role) this.audit("talk.start", role);
     this.deps.changed();
   }
 
-  /** Back to the lead role, unless a role still waits for your answer. */
+  /** Back to every role's messages, unless a role still waits for your answer. */
   endTalk(): void {
     if (!this.queue.jobs.some(j => j.question)) this.talk();
   }
@@ -210,7 +232,8 @@ export class Engine {
       choice: (role) => (isRole(role) ? this.current(role) : undefined),
       session: (role) => this.config().sessions[role],
       setSession: (role, record) => this.setSession(role, record),
-      chat: () => this.chat(),
+      chat: (role) => this.chat().filter((e) => visibleTo(e, role)),
+      seen: () => this.chat().length,
       ready: (cli, choice) => deps.ready(cli, choice),
       notice: (text) => this.notice(text),
       unavailable: (choice) => deps.availability.get(choiceKey(choice)),
@@ -224,7 +247,7 @@ export class Engine {
         void handle.result.then(result => this.audit(result.error || result.stopped ? "failed" : "report", spec.role, spec.choice, result.sessionId));
         return handle;
       },
-      lock: (run) => deps.lock(deps.project.directory, run),
+      lock: (role, run) => deps.lock(deps.project.directory, run, role),
       topics: () => this.topics,
       bridge: deps.bridge,
       team: deps.team,
@@ -237,8 +260,8 @@ export class Engine {
       main: (role, message, topic) => this.mainTurn(role, message, topic),
       endFork: (topic) => this.turns.endFork(topic),
       alert: (text) => this.alert(text),
-      report: (role, text) => {
-        if (isRole(role)) this.say(role, text, this.current(role));
+      report: (role, text, other) => {
+        if (isRole(role)) this.say(role, text, this.current(role), undefined, [other]);
       },
       now: () => clock.now(),
       save: (all, topic) => this.saveTopics(all, topic),
@@ -269,19 +292,21 @@ export class Engine {
     }
     if (deps.bridge) this.sweeper = setInterval(() => this.topics.sweep(), 60_000).unref();
     this.queue = this.loadQueue();
-    // Nothing starts by itself after a restart: the cut-off call waits for Retry. Only the call
-    // that was running has unfinished work, and its cut session is not resumed.
-    const cut = this.queue.jobs.find((j) => j.id === this.queue.running);
+    // Nothing starts by itself after a restart: a cut-off call waits for Retry. Only the calls
+    // that were running have unfinished work, and their cut sessions are not resumed.
+    const cuts = this.queue.jobs.filter((j) => this.queue.running.includes(j.id));
     const question = this.queue.jobs.find(j => j.question);
     if (question) this.direct = question.role;
-    const first = cut ?? this.queue.jobs.find((j) => !j.blocked && j.msg !== question?.msg);
-    if (first) first.blocked ??= "interrupted";
-    this.queue.running = undefined;
+    const waiting = this.queue.jobs.find((j) => !j.blocked && j.msg !== question?.msg);
+    for (const job of cuts.length ? cuts : waiting ? [waiting] : []) job.blocked ??= "interrupted";
+    this.queue.running = [];
     this.writeConfig(this.config());
-    if (cut?.once) this.drop(cut.msg);
-    else if (cut) {
-      cut.handoff = true;
-      this.forgetSession(cut);
+    for (const cut of cuts) {
+      if (cut.once) this.drop(cut.msg);
+      else {
+        cut.handoff = true;
+        this.forgetSession(cut);
+      }
     }
     this.save();
   }
@@ -313,7 +338,9 @@ export class Engine {
     const counts = Object.fromEntries(
       Object.entries(saved.counts ?? {}).filter(([msg, n]) => Number.isInteger(n) && n >= 0 && jobs.some((j) => String(j.msg) === msg)),
     );
-    return { next, jobs, counts, running: saved.running };
+    // A queue saved before roles worked side by side holds one number.
+    const running = [saved.running].flat().filter((id): id is number => Number.isInteger(id));
+    return { next, jobs, counts, running };
   }
 
   /** A model's context window: what it said the last time it ran, else what is assumed. Test: test/team-roles.test.ts */
@@ -509,7 +536,7 @@ export class Engine {
    */
   async typedCompact(text: string): Promise<void> {
     const role = this.direct ?? LEAD;
-    this.append({ from: "you", text, kind: "message" });
+    this.append({ from: "you", text, kind: "message", to: [role] });
     const choice = this.current(role);
     this.compactor.setWindow(role, this.windowOf(choice));
     this.compactor.begin(role);
@@ -568,7 +595,7 @@ export class Engine {
     if (!isRole(role)) throw new Error(`There is no role named ${role}`);
     // A run that is still going would write its old session back.
     const state = this.compactor.reading(role)?.state;
-    if (this.active?.job.role === role || state === "working" || state === "compacting") {
+    if (this.active.has(role) || state === "working" || state === "compacting") {
       this.notice(`${role} is busy, so no new session was started. Try again when it is idle.`);
       return false;
     }
@@ -581,7 +608,7 @@ export class Engine {
 
   /** Whether a role has work here: a run, a queued call or an open topic. Test: test/team-roles.test.ts */
   holds(role: string): boolean {
-    return this.active?.job.role === role || this.queue.jobs.some((j) => j.role === role || j.from === role) || this.topics.openFor(role).length > 0;
+    return this.active.has(role) || this.queue.jobs.some((j) => j.role === role || j.from === role) || this.topics.openFor(role).length > 0;
   }
 
   /** A role was removed: this feature lets go of it. Test: test/team-roles.test.ts */
@@ -610,10 +637,13 @@ export class Engine {
   send(text: string): void {
     const message = text.trim();
     if (!message) return;
-    this.append({ from: "you", text: message, kind: "message" });
     const { roles, unknown } = ownerTargets(message);
-    const pending = this.queue.jobs.find(j => j.question && j.role === this.direct);
-    if (pending && !unknown.length && roles.every(r => r === pending.role)) {
+    // In the session chat, a reply that names no role answers the role that is waiting for one.
+    const pending = this.queue.jobs.find(j => j.question && (!this.direct || j.role === this.direct));
+    const answers = !!pending && !unknown.length && roles.every(r => r === pending.role);
+    const targets = answers ? [pending!.role] : roles.length ? roles : unknown.length ? [] : [this.direct ?? LEAD];
+    this.append({ from: "you", text: message, kind: "message", to: targets });
+    if (answers) {
       pending.request = message;
       pending.question = false;
       this.audit("from.user", pending.role);
@@ -624,9 +654,10 @@ export class Engine {
     }
     unknown.forEach((name) => this.notice(`There is no role named ${name}.`));
     if (!roles.length && unknown.length) return;
-    if (roles.length && this.direct) this.endTalk();
+    // In a role's private conversation, a message to another moves the view with it.
+    if (this.direct && !targets.includes(this.direct)) this.talk(targets.length === 1 ? targets[0] : undefined);
     const msg = this.queue.next++;
-    for (const role of roles.length ? roles : [this.direct ?? LEAD]) {
+    for (const role of targets) {
       this.audit("from.user", role);
       this.join(role);
       this.queue.jobs.push({ id: this.queue.next++, msg, role, from: "you", request: message, level: 1 });
@@ -644,7 +675,7 @@ export class Engine {
     if (!subject) return this.notice("Say what to discuss: /discuss <topic>.");
     const { members } = this.config();
     if (!members.length) return this.notice(`Only ${LEAD} is in this chat. Bring a role in with @, for example @qa, then /discuss again.`);
-    this.append({ from: "you", text: `/discuss ${subject}`, kind: "message" });
+    this.append({ from: "you", text: `/discuss ${subject}`, kind: "message", to: allRoles().filter((r) => r === LEAD || members.includes(r)) });
     const msg = this.queue.next++;
     const ask = (role: string, request: string) => this.queue.jobs.push({ id: this.queue.next++, msg, role, from: "you", request, level: 1, discussion: true });
     for (const role of allRoles().filter((r) => members.includes(r))) {
@@ -655,20 +686,22 @@ export class Engine {
     this.pump();
   }
 
-  /** Your waiting messages to the running role that may cut in. Test: test/team-engine.test.ts */
-  private cutIns(): Job[] {
-    const running = this.active?.job;
+  /** Your waiting messages to a working role that may cut in. Test: test/team-engine.test.ts */
+  private cutIns(role: string): Job[] {
+    const running = this.active.get(role)?.job;
     if (!running || running.command || running.discussion) return [];
     const held = new Set(this.queue.jobs.filter((j) => j.blocked || j.question).map((j) => j.msg));
     return this.queue.jobs.filter(
-      (j) => j.role === running.role && j.from === "you" && j.level === 1 && j.msg !== running.msg && !held.has(j.msg) && !j.report && !j.command && !j.discussion,
+      (j) => j.role === role && j.from === "you" && j.level === 1 && j.msg !== running.msg && !held.has(j.msg) && !j.report && !j.command && !j.discussion,
     );
   }
 
-  /** Stops the running role and starts your waiting message to it. Side effect: kills the run. Test: test/team-engine.test.ts */
-  interrupt(): void {
-    const [next] = this.cutIns();
-    const { active } = this;
+  /** Stops a working role and starts your waiting message to it. Side effect: kills the run. Test: test/team-engine.test.ts */
+  interrupt(role?: string): void {
+    const name = role ?? [...this.active.keys()].find((r) => this.cutIns(r).length);
+    if (!name) return;
+    const [next] = this.cutIns(name);
+    const active = this.active.get(name);
     if (!next || !active) return;
     this.queue.jobs = [next, ...this.queue.jobs.filter((j) => j !== next)];
     this.save();
@@ -714,9 +747,10 @@ export class Engine {
 
   /** Drops a request, stopping its run. Side effect: kills the run. Test: test/team-command-run.test.ts */
   cancel(msg: number): void {
-    if (this.active?.job.msg === msg) {
-      this.active.stop = true;
-      this.active.handle?.stop("stop");
+    for (const active of this.active.values()) {
+      if (active.job.msg !== msg) continue;
+      active.stop = true;
+      active.handle?.stop("stop");
     }
     this.drop(msg);
   }
@@ -757,8 +791,8 @@ export class Engine {
   }
 
   /** Shows a message of a role that a command ran outside the queue. Side effect: writes the chat. */
-  say(role: string, text: string, choice: ModelChoice, usage?: TokenUse): void {
-    this.append({ from: role, text, kind: "message", model: choiceLabel(choice), api: this.deps.api(choice), ...(usage ? { tokens: usage } : {}) });
+  say(role: string, text: string, choice: ModelChoice, usage?: TokenUse, to: string[] = []): void {
+    this.append({ from: role, text, kind: "message", to, model: choiceLabel(choice), api: this.deps.api(choice), ...(usage ? { tokens: usage } : {}) });
   }
 
   /** Your own line to a command, shown in the chat. Side effect: writes the chat. */
@@ -766,28 +800,45 @@ export class Engine {
     this.append({ from: "you", text, kind: "message" });
   }
 
-  /** Stops the running role, or drops the request that is waiting. Side effect: kills the run. Test: test/team-engine.test.ts */
-  stop(): void {
-    const { active } = this;
-    if (active?.handle) {
-      active.stop = true;
-      return active.handle.stop("stop");
+  /**
+   * Stops one working role, or all of them, or drops the request that is waiting.
+   * Side effect: kills the runs. Test: test/team-engine.test.ts
+   */
+  stop(role?: string): void {
+    const working = [...this.active.values()].filter((a) => !role || a.job.role === role);
+    const running = working.filter((a) => a.handle);
+    if (running.length) {
+      for (const active of running) {
+        active.stop = true;
+        active.handle!.stop("stop");
+      }
+      return;
     }
-    const waiting = this.queue.jobs.find((j) => j.blocked || j.question);
+    const waiting = this.queue.jobs.find((j) => (j.blocked || j.question) && (!role || j.role === role));
     if (waiting) {
-      this.drop(waiting.msg);
+      this.cancel(waiting.msg);
       if (waiting.question) this.talk();
       return this.notice(`Dropped the unfinished request for ${waiting.role}.`);
     }
-    if (!active) return;
     // Still waiting for the folder: take it off the list now.
-    active.stop = true;
-    this.drop(active.job.msg);
+    for (const active of working) {
+      active.stop = true;
+      this.discard(active.job);
+    }
   }
 
-  /** Legacy switch action. Stops the call and waits for a selection. Side effect: kills the run. Test: test/team-engine.test.ts */
+  /** Takes a stopped call off the queue: with it the whole request, unless another of its calls is at work. */
+  private discard(job: Job): void {
+    const others = [...this.active.values()].some((a) => a.job !== job && !a.stop && a.job.msg === job.msg);
+    if (!others) return this.drop(job.msg);
+    this.queue.jobs = this.queue.jobs.filter((j) => j !== job);
+    this.save();
+    this.deps.changed();
+  }
+
+  /** Legacy switch action. Stops the calls and waits for a selection. Side effect: kills the runs. Test: test/team-engine.test.ts */
   switchModel(): void {
-    this.active?.handle?.stop("switch");
+    for (const active of this.active.values()) active.handle?.stop("switch");
   }
 
   /** Goes on after the run limit. Test: test/team-engine.test.ts */
@@ -884,14 +935,14 @@ export class Engine {
       } finally {
         rmSync(folder, { recursive: true, force: true });
       }
-    });
+    }, role);
   }
 
   /** Ends the running call without losing it; used when the app quits. Test: test/team-engine.test.ts */
   shutdown(): void {
     this.closed = true;
     if (this.sweeper) clearInterval(this.sweeper);
-    this.active?.handle?.stop("quit");
+    for (const active of this.active.values()) active.handle?.stop("quit");
   }
 
   /** Resolves when nothing more will run without the owner. Test: test/team-engine.test.ts */
@@ -925,18 +976,18 @@ export class Engine {
       const reading: Reading | undefined = this.compactor.reading(name);
       const session = reading && { state: reading.state, deadlineAt: reading.deadlineAt, percent: reading.percent, forked: reading.forked, alert: reading.alert };
       const member = name === LEAD || config.members.includes(name);
-      return { name, state: this.active?.job.role === name ? "working" : stuck ? "blocked" : "free", models, using, session, loses: this.newInfo(name), member };
+      return { name, state: this.active.has(name) ? "working" : stuck ? "blocked" : "free", models, using, session, loses: this.newInfo(name), member };
     });
-    const { active } = this;
-    const cutIns = this.cutIns();
+    const working = [...this.active.values()].filter((a) => a.handle && a.choice);
+    const busy = new Set(working.map((a) => a.job.id));
     return {
-      interrupt: cutIns.length ? { role: cutIns[0].role, waiting: cutIns.length } : undefined,
       direct: this.direct,
-      chat: this.chat(),
+      asking: this.queue.jobs.find((j) => j.question)?.role,
+      chat: this.chat().map((e) => ({ ...e, to: audience(e) })),
       roles,
-      running: active?.handle && active.choice ? { role: active.job.role, model: active.choice, api: this.deps.api(active.choice) } : undefined,
+      running: working.map(({ job: { role }, choice }) => ({ role, model: choice!, api: this.deps.api(choice!), waiting: this.cutIns(role).length })),
       waiting: job?.blocked ? { kind: job.blocked, role: job.role, text: texts[job.blocked], msg: job.msg } : undefined,
-      queued: this.queue.jobs.filter((j) => !j.blocked && !(active?.handle && j.id === active.job.id)).length,
+      queued: this.queue.jobs.filter((j) => !j.blocked && !busy.has(j.id)).length,
       topics: this.topics.list().map(({ id, from, to, question, status, exchanges }) => ({ id, from, to, question: question.slice(0, 200), status, exchanges })),
     };
   }
@@ -956,7 +1007,7 @@ export class Engine {
   private block(job: Job, kind: Waiting["kind"], why?: string): void {
     job.blocked = kind;
     job.why = why;
-    this.queue.running = undefined;
+    this.queue.running = this.queue.running.filter((id) => id !== job.id);
     this.save();
     this.deps.changed();
     if (job.command) this.hooks?.blocked(job.msg, kind);
@@ -967,6 +1018,7 @@ export class Engine {
     if (this.closed) return;
     if (this.pumping) {
       this.again = true;
+      this.nudge?.();
       return;
     }
     this.pumping = this.drain()
@@ -983,41 +1035,65 @@ export class Engine {
       });
   }
 
-  /** Runs calls one by one until none can run. Test: test/team-engine.test.ts */
+  /** The first queued call that can start now. */
+  private ready(): Job | undefined {
+    // A waiting request holds back the rest of its own chain, not your later messages.
+    const held = new Set(this.queue.jobs.filter((j) => j.blocked || j.question).map((j) => j.msg));
+    return this.queue.jobs.find(
+      (job, i) =>
+        !this.active.has(job.role) &&
+        !held.has(job.msg) &&
+        (!job.command || (this.hooks?.mayRun(job.msg) ?? true)) &&
+        // A report, and the summing up of a discussion, come after the calls they are about.
+        !((job.report || (job.discussion && job.role === LEAD)) && this.queue.jobs.slice(0, i).some((other) => other.msg === job.msg)),
+    );
+  }
+
+  /** Runs every call that can run, side by side across roles, until none is left. Test: test/team-engine.test.ts */
   private async drain(): Promise<void> {
-    while (!this.closed) {
-      // A waiting request holds back the rest of its own chain, not your later messages.
-      const held = new Set(this.queue.jobs.filter((j) => j.blocked || j.question).map((j) => j.msg));
-      const job = this.queue.jobs.find((j) => !held.has(j.msg) && (!j.command || (this.hooks?.mayRun(j.msg) ?? true)));
-      if (!job) return;
-      try {
-        await this.step(job);
-      } catch (error) {
-        this.block(job, "problem", error instanceof Error ? error.message : String(error));
+    const runs = new Set<Promise<void>>();
+    for (;;) {
+      for (let job = this.ready(); job && !this.closed; job = this.ready()) {
+        const started = job;
+        const run: Promise<void> = this.step(started)
+          .catch((error) => this.block(started, "problem", error instanceof Error ? error.message : String(error)))
+          .catch(() => {})
+          .finally(() => runs.delete(run));
+        runs.add(run);
       }
+      if (!runs.size) return;
+      // Until a call ends, or something is added to the queue.
+      await new Promise<void>((resolve) => {
+        this.nudge = resolve;
+        void Promise.race(runs).then(() => resolve());
+      });
+      this.nudge = undefined;
     }
   }
 
   /** One queued call: the run limit, the run, and what its outcome means. Test: test/team-engine.test.ts */
   private async step(job: Job): Promise<void> {
-    if ((this.queue.counts[job.msg] ?? 0) >= MAX_RUNS) return this.block(job, "limit");
-    const active: NonNullable<Engine["active"]> = { job };
-    this.active = active;
+    const going = [...this.active.values()].filter((a) => a.job.msg === job.msg).length;
+    if ((this.queue.counts[job.msg] ?? 0) + going >= MAX_RUNS) return this.block(job, "limit");
+    const active: Active = { job };
+    this.active.set(job.role, active);
     let outcome: Outcome;
     try {
       // Asked before the project is taken, so another feature is not kept waiting by a dialog.
       const why = await this.deps.needDocuments?.(job.role);
       if (why) return this.block(job, "problem", why);
-      outcome = await this.deps.lock(this.deps.project.directory, () => this.call(job, active));
+      // A command's call in the project folder has it to itself; the rest share it, one per role.
+      const share = job.command && !job.cwd ? undefined : job.role;
+      outcome = await this.deps.lock(this.deps.project.directory, () => this.call(job, active), share);
     } finally {
-      this.active = undefined;
+      this.active.delete(job.role);
     }
     if (outcome === "quit") {
       // Nothing more runs once a run has been cut by quitting.
       this.closed = true;
       return;
     }
-    this.queue.running = undefined;
+    this.queue.running = this.queue.running.filter((id) => id !== job.id);
     if (outcome === "no-model") return this.block(job, "no-model");
     if (outcome === "interrupted") {
       const next = active.cutBy!;
@@ -1026,11 +1102,11 @@ export class Engine {
       next.cut = record?.request === job.request ? record : undefined;
       // As after any cut-off run, the role starts again from the files.
       this.forgetSession(job);
-      this.drop(job.msg);
+      this.discard(job);
       return this.notice(`Interrupted ${job.role}.`);
     }
     if (outcome === "stopped") {
-      this.drop(job.msg);
+      this.discard(job);
       return this.notice(`Stopped ${job.role}.`);
     }
     this.finish(job, outcome);
@@ -1056,7 +1132,9 @@ export class Engine {
   private finish(job: Job, { reply, choice, sessionId, seen, total, refused, usage }: Exclude<Outcome, string>): void {
     const { role } = job;
     this.queue.counts[job.msg] = (this.queue.counts[job.msg] ?? 0) + 1;
-    this.append({ from: role, text: reply, kind: "message", model: choiceLabel(choice), api: this.deps.api(choice), ...(usage ? { tokens: usage } : {}) });
+    // The one who asked reads the answer too; nobody else is told.
+    const asker = job.report ? job.asked?.from : isRole(job.from) ? job.from : job.discussion && role !== LEAD ? LEAD : undefined;
+    this.append({ from: role, text: reply, kind: "message", to: asker ? [asker] : [], model: choiceLabel(choice), api: this.deps.api(choice), ...(usage ? { tokens: usage } : {}) });
     if (job.level === 1 && job.command) this.replies.set(job.msg, reply);
     // What arrived while it ran is sent next time.
     const waiting = /^Result:\s*waiting for user/im.test(reply);
@@ -1112,7 +1190,8 @@ export class Engine {
       refused.forEach((why) => this.notice(`${role}, ${why}`));
       next.unshift({ id: this.queue.next++, msg: job.msg, role, from: "app", request, level: job.level, report: true, asked, command: job.command, cwd: job.cwd });
     }
-    this.queue.jobs.splice(this.queue.jobs.indexOf(job), 1, ...next);
+    const at = this.queue.jobs.indexOf(job);
+    if (at >= 0) this.queue.jobs.splice(at, 1, ...next);
     if (!this.queue.jobs.some((j) => j.msg === job.msg)) delete this.queue.counts[job.msg];
     this.save();
     this.settle(job.msg);
@@ -1123,7 +1202,7 @@ export class Engine {
    * error moves to the next one. Only the last one left gets a second try, so this ends. Side effects: runs CLIs, writes the role's file and its session.
    * Test: test/team-engine.test.ts
    */
-  private async call(job: Job, active: NonNullable<Engine["active"]>): Promise<Outcome> {
+  private async call(job: Job, active: Active): Promise<Outcome> {
     const { deps } = this;
     const { role } = job;
     const tried = new Set<string>();
@@ -1152,6 +1231,7 @@ export class Engine {
       const record = this.config().sessions[slot];
       const resume = record?.key === key ? record : undefined;
       const chat = this.chat();
+      const own = (entries: ChatEntry[]) => entries.filter((e) => visibleTo(e, role));
       const file = this.file(`${role}.yaml`);
       const saved = job.handoff ? deps.store.read<Progress | undefined>(file, undefined) : undefined;
       // The role's record may be of an earlier, finished task.
@@ -1164,7 +1244,7 @@ export class Engine {
         sessionDir: deps.sessionDir,
         roleFile: resume ? undefined : deps.skills.roleFile(role, choice.cli),
         // A resumed session already holds its own replies.
-        chat: resume ? chat.slice(resume.seen).filter((e) => e.from !== role) : chat,
+        chat: resume ? own(chat.slice(resume.seen)).filter((e) => e.from !== role) : own(chat),
         from: job.from,
         // A compacted session is told what is still open for it.
         request: [resume?.compacted ? this.turns.openLine(role) : "", resume ? (deps.documentsNote?.(role) ?? "") : "", job.request].filter(Boolean).join("\n\n"),
@@ -1183,7 +1263,7 @@ export class Engine {
         response: "",
       };
       deps.store.write(file, progress);
-      this.queue.running = job.id;
+      if (!this.queue.running.includes(job.id)) this.queue.running.push(job.id);
       this.save();
 
       const tokens: Tokens = {};

@@ -188,7 +188,9 @@ function chatEntry(entry: ChatEntry): HTMLElement {
   const node = element("div", `entry ${kind}`);
   const time = element("time", "time", timeText(entry.at));
   if (kind === "notice") {
-    node.append(time, element("span", "text", entry.text));
+    const line = element("span", "text");
+    line.append(linked(entry.text));
+    node.append(time, line);
     return node;
   }
   const who = element("div", "who", entry.model ? `${entry.from} · ${entry.model}` : entry.from);
@@ -240,14 +242,19 @@ const atChatEnd = (): boolean => chatBox.scrollHeight - chatBox.scrollTop - chat
 function drawChat(view: TeamView): void {
   const atEnd = atChatEnd();
   const kept = new Map<string, HTMLElement>();
-  const entries = (view.open?.chat ?? []).map((entry, i) => {
+  // With a role picked, only what you and it said, and the app's lines that name it.
+  const only = view.open?.direct;
+  const mine = (entry: ChatEntry) =>
+    !only || entry.from === only || !!entry.to?.includes(only) || (entry.kind === "notice" && new RegExp(`(^|[^a-z-])${only}($|[^a-z-])`).test(entry.text));
+  const entries = (view.open?.chat ?? []).filter(mine).map((entry) => {
+    const i = view.open!.chat.indexOf(entry);
     const key = JSON.stringify([view.open!.project, view.open!.session, i, entry, new Date().toDateString()]);
     const node = shownEntries.get(key) ?? chatEntry(entry);
     kept.set(key, node);
     return node;
   });
   shownEntries = kept;
-  const runs = view.open?.live ?? [];
+  const runs = (view.open?.live ?? []).filter((run) => !only || run.role === only);
   for (const id of liveNodes.keys()) if (!runs.some((run) => run.id === id)) liveNodes.delete(id);
   entries.push(...runs.map(liveEntry));
   if (!view.open) entries.push(element("div", "entry notice", view.sessionError || "Create a project, or open a feature on the left."));
@@ -269,17 +276,21 @@ team.onLive((runs) => {
 
 /** The line above the message box: what is running, or what waits for you. */
 function drawBar(view: TeamView): void {
-  const { running, queued = 0, command } = view.open ?? {};
+  const { running = [], queued = 0, command } = view.open ?? {};
   // A paused command shows Resume above; its cut call needs no second button.
   const waiting = command?.status === "paused" && view.open?.waiting?.msg === command.msg ? undefined : view.open?.waiting;
   const parts: HTMLElement[] = [];
   const act = (label: string, action: TeamAction) => button(label, () => void request(() => team.act(action)));
-  if (running) {
-    const model = `${running.model.cli} · ${running.model.model}${running.api ? " [api]" : ""}`;
-    const more = queued ? `, ${queued} queued` : "";
-    parts.push(element("span", "", `${running.role} is working · ${model}${more}`), button("Models", () => edit(running.role)), act("Stop", "stop"));
-    const cut = view.open?.interrupt;
-    if (cut) parts.push(element("span", "", `${cut.waiting} waiting for ${cut.role}`), act("Interrupt", "interrupt"));
+  if (running.length) {
+    for (const run of running) {
+      const model = `${run.model.cli} · ${run.model.model}${run.api ? " [api]" : ""}`;
+      const line = element("span", "run");
+      const press = (label: string, action: TeamAction) => button(label, () => void request(() => team.act(action, run.role)));
+      line.append(element("span", "", `${run.role} is working · ${model}`), button("Models", () => edit(run.role)), press("Stop", "stop"));
+      if (run.waiting) line.append(element("span", "", `${run.waiting} waiting for ${run.role}`), press("Interrupt", "interrupt"));
+      parts.push(line);
+    }
+    if (queued) parts.push(element("span", "", `${queued} queued`));
   } else if (waiting) {
     parts.push(element("span", "", waiting.text));
     if (waiting.kind === "limit") parts.push(act("Continue", "continue"));
@@ -289,13 +300,13 @@ function drawBar(view: TeamView): void {
     }
     parts.push(act("Stop", "stop"));
   } else if (queued) {
-    // One agent runs at a time per project folder.
+    // A command has the folder, or the same role of another feature is using it.
     parts.push(element("span", "", `${queued} waiting for this project folder`), act("Stop", "stop"));
   }
-  const target = command?.replyRole ?? view.open?.direct;
+  const target = command?.replyRole ?? view.open?.direct ?? view.open?.asking;
   message.placeholder = target ? "Reply to " + target : `Message ${LEAD_ROLE}, start with @role, or type / for commands`;
   if (command?.replyRole) parts.push(element("span", "", "Reply to " + command.replyRole));
-  else if (view.open?.direct) parts.push(element("span", "", "Talking to " + view.open.direct), act("Back to " + LEAD_ROLE, "talk"));
+  else if (view.open?.direct) parts.push(element("span", "", `Private conversation with ${view.open.direct}`), act("Show all roles", "talk"));
   barBox.replaceChildren(...parts);
   barBox.hidden = !parts.length;
 }

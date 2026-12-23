@@ -1,6 +1,9 @@
 // Drives the built Team view with stand-in CLIs: no model, quota or real project is used.
 // Run: pnpm smoke:team [output folder]
-const { app, BrowserWindow, dialog, safeStorage } = require("electron");
+const { app, BrowserWindow, dialog, safeStorage, shell } = require("electron");
+// Nothing is opened for real: the addresses handed to the browser are noted.
+const opened = [];
+shell.openExternal = async (url) => void opened.push(url);
 const { mkdirSync, mkdtempSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join, resolve } = require("node:path");
@@ -68,7 +71,7 @@ require("../dist/main/team/app.js").TeamApp.prototype.run = function (spec, onUp
   const result = new Promise((done) => (end = done));
   if (calls.length === 1) setTimeout(() => end({ reply: "I will ask qa.\n\n@qa: <b>add</b> a button", sessionId: "a" }), 200);
   else if (calls.length === 2) setTimeout(() => end({ reply: "Button added.", sessionId: "b" }), 200);
-  else if (calls.length === 3) setTimeout(() => end({ reply: "Done: the button is there.", sessionId: "a" }), 200);
+  else if (calls.length === 3) setTimeout(() => end({ reply: "Done: the button is there. See https://example.test/a_b and [the guide](https://example.test/guide).", sessionId: "a" }), 200);
   // Any later call stays running until it is stopped.
   void result.then(() => app.ran());
   return { result, stop: (why) => end({ stopped: why }) };
@@ -136,6 +139,10 @@ async function main() {
   }
   if (await page("document.querySelector('#chat b') !== null")) failed.push("agent text stays text");
   await shot("team-chat.png");
+  await page("[...document.querySelectorAll('#chat a.link')].forEach((a) => a.click()); true");
+  await sleep(300);
+  if (opened.join() !== "https://example.test/a_b,https://example.test/guide") failed.push(`links open in the browser: ${opened.join()}`);
+  if (!(await page("getComputedStyle(document.querySelector('#chat a.link')).color === 'rgb(108, 182, 255)' && !!document.getElementById('chat')"))) failed.push("a link is blue, and the window stays on its page");
   await until(`${lines("claude")}.includes('5h 55%')`, "the header is read again after a run");
   window.webContents.focus();
   await page("document.querySelector('#usage [data-ai=claude]').focus()");
@@ -163,6 +170,24 @@ async function main() {
   await until("document.getElementById('bar').hidden", "Stop ends the second one");
   await until("[...document.querySelectorAll('#roles li')][1].innerText.includes('design') && [...document.querySelectorAll('#roles li')][1].innerText.includes('in chat')", "design is listed as a member");
 
+  // Roles work side by side, and picking one shows only what you and it said.
+  await send("@design draw the page");
+  await send("@qa test the page");
+  await until(`${bar}.includes('design is working') && ${bar}.includes('qa is working')`, "two roles work at once");
+  await page("[...document.querySelectorAll('#roles button')].find(b => b.innerText.trim().startsWith('qa')).click()");
+  await until(`${bar}.includes('Private conversation with qa') && ${chat}.includes('test the page') && !${chat}.includes('draw the page') && !${chat}.includes('add a button')`, "qa's conversation is private");
+  await shot("team-private.png");
+  // dev is private like the others, and the feature's name brings back the session chat.
+  await page("[...document.querySelectorAll('#roles button')].find(b => b.innerText.trim().startsWith('dev')).click()");
+  await until(`${bar}.includes('Private conversation with dev') && ${chat}.includes('add a button') && !${chat}.includes('draw the page') && !${chat}.includes('test the page')`, "dev's conversation is private");
+  await page("document.querySelector('#projects .sessions button[aria-current=true]').click()");
+  await until(`!${bar}.includes('Private conversation') && ${chat}.includes('draw the page') && ${chat}.includes('add a button')`, "the feature shows the session chat");
+  if (!(await page("(() => { const who = document.querySelector('.entry.agent .who'); return getComputedStyle(who).color === 'rgb(250, 204, 21)' && getComputedStyle(who.querySelector('.time')).color !== 'rgb(250, 204, 21)'; })()"))) failed.push("a role's name line is yellow and its time is not");
+  await press("Stop");
+  await until(`!${bar}.includes('design is working') || !${bar}.includes('qa is working')`, "one role stops alone");
+  await press("Stop");
+  await until("document.getElementById('bar').hidden", "both are stopped");
+
   const agents = "[...[...document.querySelectorAll('#roles li')].find(li => li.innerText.includes('cybersecurity')).querySelectorAll('button')].find(b => b.textContent === 'Agents').click()";
   await page(agents);
   await until("!document.getElementById('editor').hidden", "Agents opens the details");
@@ -182,8 +207,8 @@ async function main() {
   await until("document.querySelectorAll('#models li')[1]?.innerText.startsWith('Fallback 1: opencode · opencode-go/glm-5.3-flash')", "a second agent is the first fallback");
   await until("[...document.querySelectorAll('#roles li')].every(li => [...li.querySelectorAll('button')].some(b => b.textContent === 'Compact'))", "every role has a Compact button");
   await page("[...document.querySelectorAll('#roles button')].find(b => b.innerText.trim() === 'cybersecurity').click()");
-  await until(bar + ".includes('Talking to cybersecurity')", "direct chat with a role");
-  await press("Back to dev");
+  await until(bar + ".includes('Private conversation with cybersecurity')", "direct chat with a role");
+  await press("Show all roles");
   await shot("team-models.png");
 
   await page("const m = document.getElementById('message'); m.value = '/'; m.dispatchEvent(new Event('input'))");
@@ -265,6 +290,15 @@ async function main() {
   await until(`${menuWidth} > ${before}`, "the left menu gets wider");
   await sleep(500);
   await shot("team-settings-role.png");
+  // A role's sub-agents: the template, a changed model, and a new one.
+  await page("[...document.querySelectorAll('#role-menu button')].find(b => b.textContent === 'dev').click(); true");
+  await until("[...document.querySelectorAll('#agent-list [data-part=name]')].map(i => i.value).join() === 'poc,feature,logic'", "dev starts with three sub-agents");
+  await page("document.querySelector('#agent-list [data-part=model]').value = 'claude|claude-haiku-5-5'; document.getElementById('agent-add').click(); { const row = document.querySelector('#agent-list li:last-child'); row.querySelector('[data-part=name]').value = 'docs'; row.querySelector('[data-part=when]').value = 'Write the docs'; row.querySelector('[data-part=prompt]').value = 'You write docs.'; } document.getElementById('agent-save').click(); true");
+  await until("document.getElementById('agent-note').textContent === 'Saved.' && document.querySelectorAll('#agent-list li').length === 4", "the sub-agents are saved");
+  await page("document.getElementById('agent-list').scrollIntoView(); true");
+  await sleep(500);
+  await shot("team-sub-agents.png");
+  await page("[...document.querySelectorAll('#role-menu button')].find(b => b.textContent === 'qa').click(); true");
   await page("document.querySelector('#settings-menu button[data-page=roles]').click(); true");
   await shot("team-settings-roles.png");
   // The Skill index: a skeleton, the table, then install, give to a role and uninstall.

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { Catalog, type Get } from "./catalog";
+import { subAgentSection } from "./sub-agents";
 import { createFolder, defaultFolder, documentsFolder } from "./docs";
 import { findCli, type Verdict } from "../clis";
 import { childEnv, findBinary, searchPath } from "../env";
@@ -203,7 +204,18 @@ export class TeamApp {
       roleTexts: this.store.roleTexts().map((role) => ({ ...role, builtIn: (ROLES as readonly string[]).includes(role.name) })),
       models: Object.fromEntries(allRoles().map((role) => [role, saved[role] ?? defaultModels(role)])),
       skillsFolder: this.store.skillsFolder(),
+      subAgents: Object.fromEntries(allRoles().map((role) => [role, this.store.subAgents(role)])),
     };
+  }
+
+  /** Saves a role's sub-agents; returns why not, else "". Side effects: writes roles/, ends the role's sessions. Test: test/team-roles.test.ts */
+  setSubAgents(role: unknown, list: unknown): string {
+    const name = String(role);
+    const busy = this.busy(name);
+    if (busy) return busy;
+    let why = "";
+    this.changeSkills([name], () => (why = this.store.saveSubAgents(name, list)));
+    return why;
   }
 
   /** Side effect: stores the encrypted key. Test: test/team-app.test.ts */
@@ -411,16 +423,21 @@ export class TeamApp {
           this.skillsError = this.buildRoles();
           if (this.skillsError) throw new Error(this.skillsError);
           const file = this.store.readText(join(this.skillsDir, `${role}.md`)).trim();
-          return [file, this.catalog.section(role, ai), this.documentsSection(project, role)].filter(Boolean).join("\n\n");
+          return [file, this.catalog.section(role, ai), this.documentsSection(project, role), subAgentSection(this.store.subAgents(role), ai)].filter(Boolean).join("\n\n");
         },
       },
       documentsNote: (role) => this.documentsSection(project, role),
       documentFolders: () => this.store.docsFolders(project),
-      needDocuments: this.chooseFolder && ((role) => this.needDocuments(project, role)),
+      needDocuments: this.chooseFolder && ((role) => this.lock("documents dialog", () => this.needDocuments(project, role))),
       ready: (cli, choice) => this.ready(cli, choice),
       account: (choice) => (choice.account ? { name: this.accounts.name(choice.account), problem: this.accounts.problem(choice) } : undefined),
       api: (choice) => isPayAsYouGo(choice, this.verdicts.get(choice.cli)),
-      run: (spec, onUpdate) => this.meter.track(sessionDir, spec, onUpdate, (update) => this.run(spec, update)),
+      run: (spec, onUpdate) => {
+        // Each run of a role is given its sub-agents, a resumed one too.
+        const agents = spec.choice.cli === "codex" ? this.store.codexSubAgents(spec.role) : this.store.subAgents(spec.role);
+        const whole = { ...spec, agents };
+        return this.meter.track(sessionDir, whole, onUpdate, (update) => this.run(whole, update));
+      },
       gitState,
       availability: this.availability,
       lock: this.lock,
@@ -559,7 +576,8 @@ export class TeamApp {
 
   /** Shows a session. Checked by: pnpm smoke:team. */
   openSession(project: unknown, session: unknown): void {
-    this.engine(String(project), String(session));
+    // A feature opens on its session chat; a role's private conversation is behind its name.
+    this.engine(String(project), String(session)).talk();
     this.opened = { project: String(project), session: String(session) };
     this.changed();
   }
@@ -578,7 +596,7 @@ export class TeamApp {
     const dir = this.store.sessionDir(String(project), String(session));
     const engine = this.engines.get(dir);
     const runner = this.runners.get(dir);
-    if (engine?.view().running || runner?.view()?.status === "running") throw new Error("This feature is running something. Stop it first.");
+    if (engine?.view().running.length || runner?.view()?.status === "running") throw new Error("This feature is running something. Stop it first.");
     // Its timers end before its files go, so nothing writes into a folder that is gone.
     runner?.shutdown();
     engine?.shutdown();
@@ -652,9 +670,9 @@ export class TeamApp {
       if (action === "new") return engine.newSession(role);
       return void engine.compact(role).then(() => {});
     }
-    if (action === "stop") engine.stop();
+    if (action === "stop") engine.stop(typeof role === "string" ? role : undefined);
     else if (action === "switch") engine.switchModel();
-    else if (action === "interrupt") engine.interrupt();
+    else if (action === "interrupt") engine.interrupt(typeof role === "string" ? role : undefined);
     else if (action === "continue") engine.proceed();
     else if (action === "retry") engine.retry();
     else if (action === "try-again") engine.tryAgain(typeof role === "string" ? role : undefined);

@@ -42,6 +42,7 @@ const team: TeamApi = {
   removeAccount: (id) => ipcRenderer.invoke("team-remove-account", id),
   setDefaultModels: (role, models) => ipcRenderer.invoke("team-default-models", role, models),
   saveRole: (name, skill, docs, editing) => ipcRenderer.invoke("team-save-role", name, skill, docs, editing),
+  setSubAgents: (role, list) => ipcRenderer.invoke("team-sub-agents", role, list),
   syncChanges: () => ipcRenderer.invoke("team-sync-changes"),
   sync: (roles) => ipcRenderer.invoke("team-sync", roles),
   browseDocs: (role) => ipcRenderer.invoke("team-browse-docs", role),

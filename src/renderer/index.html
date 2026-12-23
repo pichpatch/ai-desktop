@@ -136,6 +136,12 @@
               <button type="submit">Add</button>
             </form>
           </div>
+          <div id="role-agents">
+            <h2>Sub-agents</h2>
+            <p class="small">Helpers this role can hand work to. A sub-agent's model applies when the role runs on the CLI that has it, else it uses the role's. agy takes no sub-agents. Saving ends the role's sessions.</p>
+            <ul id="agent-list"></ul>
+            <div class="line"><button id="agent-add" type="button">Add sub-agent</button><button id="agent-save" type="button">Save sub-agents</button><span id="agent-note" class="small" role="status"></span></div>
+          </div>
         </section>
         <section id="settings-index" hidden>
           <h1>Skill index</h1>

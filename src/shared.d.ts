@@ -116,6 +116,16 @@ interface SkillPreview {
   commit: string;
 }
 
+/** A helper a role can hand work to; without a model of the role's CLI it runs on the role's. */
+interface SubAgent {
+  name: string;
+  /** When the role should use it. */
+  when: string;
+  /** What it is told to be. */
+  prompt: string;
+  model?: { cli: AgentCli; model: string };
+}
+
 /** What the Settings screen shows. */
 interface SettingsView {
   accounts: AccountView[];
@@ -125,6 +135,7 @@ interface SettingsView {
   /** The models a new feature's roles get. */
   models: Record<string, ModelChoice[]>;
   skillsFolder: string;
+  subAgents: Record<string, SubAgent[]>;
 }
 
 interface ModelView extends ModelChoice {
@@ -200,6 +211,8 @@ interface ChatEntry {
   from: string;
   text: string;
   kind: "message" | "notice";
+  /** The roles it is for, besides its writer; a role is sent only what it wrote or is for. */
+  to?: string[];
   model?: string;
   api?: boolean;
   tokens?: TokenUse;
@@ -255,14 +268,15 @@ interface CommandView {
 
 interface SessionView {
   direct?: string;
+  /** The role that waits for your answer, if any. */
+  asking?: string;
   chat: ChatEntry[];
   roles: RoleView[];
-  running: { role: string; model: ModelChoice; api: boolean } | undefined;
+  /** The roles at work, each with how many of your messages wait to cut in. */
+  running: { role: string; model: ModelChoice; api: boolean; waiting: number }[];
   waiting: Waiting | undefined;
   /** Role calls not started yet. */
   queued: number;
-  /** Only while a message of yours waits for the running role. */
-  interrupt?: { role: string; waiting: number };
   command?: CommandView;
   topics: TopicView[];
   live?: LiveRun[];
@@ -326,6 +340,8 @@ interface TeamApi {
   setDefaultModels(role: string, models: ModelChoice[]): Promise<void>;
   /** A new role (`editing` is ""), or the role `editing` changed; returns why it was not saved, else "". */
   saveRole(name: string, skill: string, docs: string, editing: string): Promise<string>;
+  /** Saves a role's sub-agents; returns why not, else "". */
+  setSubAgents(role: string, list: SubAgent[]): Promise<string>;
   /** The built-in roles that differ from the skills folder's. */
   syncChanges(): Promise<SyncChange[]>;
   /** Replaces these built-in roles with the skills folder's. */

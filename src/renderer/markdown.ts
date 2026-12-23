@@ -15,18 +15,44 @@ const HIGHLIGHT: Record<string, RegExp> = {
 };
 
 /** A part of a message: bold, italic, struck, code or a link. Nothing here can backtrack far. */
-const INLINE = /`([^`\n]+)`|\*\*([^\n]+?)\*\*|__([^\n]+?)__(?!\w)|~~([^\n]+?)~~|\*(?!\s)([^*\n]+?)\*|(?<!\w)_(?!\s)([^_\n]+?)_(?!\w)|\[([^\]\n]*)\]\(([^()\s]*)\)/g;
+const INLINE = /`([^`\n]+)`|\*\*([^\n]+?)\*\*|__([^\n]+?)__(?!\w)|~~([^\n]+?)~~|\*(?!\s)([^*\n]+?)\*|(?<!\w)_(?!\s)([^_\n]+?)_(?!\w)|\[([^\]\n]*)\]\(([^()\s]*)\)|(https?:\/\/(?:[^\s<>()"'`]|\([^\s<>()"'`]*\))*(?:[^\s<>()"'`.,;:!?*\]]|\([^\s<>()"'`]*\)))/g;
+
+const WEB = /^https?:\/\/[^\s<>"'`]+$/;
+
+/** A web address you can click; the main process opens it in your browser. */
+function webLink(address: string, words: Node | string): HTMLAnchorElement {
+  const link = document.createElement("a");
+  link.className = "link";
+  link.href = address;
+  link.title = address;
+  link.append(words);
+  return link;
+}
+
+/** Plain text with its web addresses as links, for lines that are not markdown. */
+function linked(text: string): DocumentFragment {
+  const parts = document.createDocumentFragment();
+  let at = 0;
+  for (const found of text.matchAll(/https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]]/g)) {
+    parts.append(text.slice(at, found.index), webLink(found[0], found[0]));
+    at = found.index + found[0].length;
+  }
+  parts.append(text.slice(at));
+  return parts;
+}
 
 function inline(into: HTMLElement, text: string, depth = 0): void {
   let at = 0;
   for (const found of depth < MD_DEPTH ? text.matchAll(INLINE) : []) {
-    const [whole, code, strong, strong2, struck, em, em2, label, url] = found;
+    const [whole, code, strong, strong2, struck, em, em2, label, url, bare] = found;
     into.append(text.slice(at, found.index));
     at = found.index + whole.length;
-    if (code !== undefined) into.append(element("code", "", code));
+    if (code !== undefined) into.append(WEB.test(code) ? webLink(code, element("code", "", code)) : element("code", "", code));
+    else if (bare !== undefined) into.append(webLink(bare, bare));
     else if (url !== undefined) {
-      // A link opens nothing from here; its address is shown so you see where it goes.
-      const link = element("span", "link", label || url);
+      // The address is shown beside other words, so you see where a click goes. A link to a
+      // file of the project is not a web address and opens nothing.
+      const link = WEB.test(url) ? webLink(url, label || url) : element("span", "", label || url);
       link.title = url;
       into.append(link);
       if (label && label !== url) into.append(element("span", "url", ` (${url})`));
