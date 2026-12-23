@@ -28,7 +28,7 @@ const MAX_AGENTS = 4;
 const place = (n: number): string => (n === 0 ? "Primary" : `Fallback ${n}`);
 
 // The role a message with no @role goes to; the same as LEAD in src/main/team/roles.ts.
-const LEAD_ROLE = "dev";
+const LEAD_ROLE = "design";
 
 let teamView: TeamView | undefined;
 let editing = "";

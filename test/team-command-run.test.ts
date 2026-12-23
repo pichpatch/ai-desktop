@@ -86,7 +86,7 @@ describe("starting and stopping (AC-07, AC-09, AC-15, SEC-1)", () => {
     expect(h.chat()).toContain("There is no command /nothing.");
     h.engine.send("what next?");
     await h.engine.settled();
-    expect(h.roles()).toEqual(["dev"]);
+    expect(h.roles()).toEqual(["design"]);
     expect(h.runner.view()).toBeUndefined();
     const busy = harness(() => "hang");
     await type(busy, "issue", "a");

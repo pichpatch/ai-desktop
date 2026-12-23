@@ -11,7 +11,7 @@ import { assignedRoles, chosenModels, distinctModels, letter, loopbackOnly, type
 import { isPending, needsOwner, numberOf, PART_OWNER, PARTS, partsOf, verdictOf, yesOrNo } from "./endings";
 import type { Deps, Engine, Tokens } from "./engine";
 import type { Hub } from "./github";
-import { allRoles, choiceKey, choiceLabel, isRole, LEAD, validChoice } from "./roles";
+import { allRoles, choiceKey, choiceLabel, BUILDER, isRole, validChoice } from "./roles";
 import type { Handle } from "./runner";
 
 export const MAX_COMMAND_RUNS = 60;
@@ -703,7 +703,7 @@ export class CommandRunner {
     if (state.issue && !state.rolesAsked) {
       const list = state.participants.map((p, i) => `${letter(i)}) ${choiceLabel(p.choice)}`);
       const task = `Read the Issue. Give each participant a role that helps discuss it, one line each, like \`a: qa\`.`;
-      const reply = await this.ask(LEAD, [this.context(), task, list.join("\n")].join("\n\n"), generation);
+      const reply = await this.ask(BUILDER, [this.context(), task, list.join("\n")].join("\n\n"), generation);
       if (reply === undefined) return undefined;
       state.participants = assignedRoles(reply, state.participants);
       state.rolesAsked = true;
@@ -788,7 +788,7 @@ export class CommandRunner {
       const task = last
         ? `Round ${talk.round} was the last. Report to the owner what is agreed and what is not.`
         : `Sum up round ${talk.round} shortly for the participants: what is agreed and what is open.`;
-      const summary = await this.ask(LEAD, [this.context(), task, ...said].join("\n\n"), generation);
+      const summary = await this.ask(BUILDER, [this.context(), task, ...said].join("\n\n"), generation);
       if (summary === undefined) return false;
       this.log("round.end", { round: talk.round, reason: agreed ? "accept" : "concerns" });
       if (agreed) return true;
@@ -798,7 +798,7 @@ export class CommandRunner {
         this.halt("round limit");
         return false;
       }
-      talk.previous = [...said, `## ${LEAD}'s summary\n${summary}`].join("\n\n");
+      talk.previous = [...said, `## ${BUILDER}'s summary\n${summary}`].join("\n\n");
       talk.history = `${talk.history}\n\n# Round ${talk.round}\n${talk.previous}`.slice(-40_000);
       talk.round++;
       talk.got = {};
@@ -838,7 +838,7 @@ export class CommandRunner {
           const { files } = await this.deps.hub.pr(this.deps.team.project.directory, state.pr);
           question = `Changed files:\n${files.slice(0, 200).join("\n")}\n\n${question}`;
         }
-        const reply = await this.ask(LEAD, `${this.context()}\n\n${question}`, generation);
+        const reply = await this.ask(BUILDER, `${this.context()}\n\n${question}`, generation);
         if (reply === undefined) return undefined;
         const answer = yesOrNo(reply);
         if (answer === undefined) return this.askOwner(condition);
@@ -968,7 +968,7 @@ export class CommandRunner {
         state.issue ??= numberOf(reply, "Issue");
         if (state.issue && !(await this.readDraft())) return false;
       }
-      if (!state.issue && step.conditions.includes("no-issue") && role === LEAD) state.brief = reply;
+      if (!state.issue && step.conditions.includes("no-issue") && role === BUILDER) state.brief = reply;
       if (step.once && verdictOf(reply) !== "accept") {
         if (verdictOf(reply) !== "concerns") {
           this.end("stopped", "No full-test verdict. Verify the result on the PR.");
@@ -1064,7 +1064,7 @@ export class CommandRunner {
           }
           state.answers.security = /\bSEC-\d/i.test(spec) || /\bsecurity\b|cybersecurity/i.test(state.input);
           if (step.include && Object.values(step.include).includes("screen") && state.answers.screen === undefined) {
-            const answer = await this.ask(LEAD, this.context(false, true) + "\nChanged files:\n" + pr.files.join("\n") +
+            const answer = await this.ask(BUILDER, this.context(false, true) + "\nChanged files:\n" + pr.files.join("\n") +
               "\nDoes this PR change a screen? If yes give the built app address on a URL: line. End with yes or no.", generation);
             if (answer === undefined) return false;
             state.reviewURL = /^URL:\s*(https?:\/\/\S+)/mi.exec(answer)?.[1];
@@ -1140,7 +1140,7 @@ export class CommandRunner {
       if (review.round >= step.rounds) {
         const open = Object.entries(review.open).map(([who, text]) => `## ${who}\n${text}`);
         const task = `The review did not agree after ${review.round} rounds. Tell the owner shortly what is agreed and what is not:`;
-        const report = await this.ask(LEAD, [this.context(), task, ...open].join("\n\n"), generation);
+        const report = await this.ask(BUILDER, [this.context(), task, ...open].join("\n\n"), generation);
         if (report === undefined) return false;
         state.status = "round-limit";
         state.why = `Still concerns after ${review.round} rounds. Only you can pass this.`;
@@ -1182,7 +1182,7 @@ export class CommandRunner {
     let all = texts.join("\n");
     if (unread.length) {
       const task = `For each part these review concerns are about, write one line \`Part: name\` with a name from: ${PARTS.join(", ")}.`;
-      const assign = await this.ask(LEAD, [this.context(), task, ...unread].join("\n\n"), generation);
+      const assign = await this.ask(BUILDER, [this.context(), task, ...unread].join("\n\n"), generation);
       if (assign === undefined) return undefined;
       all += `\n${assign}`;
     }
@@ -1212,7 +1212,7 @@ export class CommandRunner {
       if (state.note) lines.push(`The owner answered your question: ${state.note}`);
       if (this.tracksHead(step)) lines.push("Fix blockers, test only changed code, reply to each finding, then push with `git push origin HEAD:" + state.work?.branch + "`. Report disagreement as Verdict: disagree.");
       else if (step.command === "implement") lines.push("Correct only your part and report. Never weaken tests. Commit without pushing.");
-      if (step.fixer === "owner-of-part" && role === LEAD) lines.push("Get the user's words before editing Why or What.");
+      if (step.fixer === "owner-of-part" && role === BUILDER) lines.push("Get the user's words before editing Why or What.");
       const reply = await this.ask(role, lines.join("\n\n"), generation, this.workFolder(step));
       if (reply === undefined) return false;
       state.note = undefined;

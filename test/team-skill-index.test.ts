@@ -21,6 +21,8 @@ function setup() {
   const personal = join(home, ".claude", "skills");
   skill(personal, "sentry-cli", "Use Sentry");
   skill(personal, "my-x", "old team skill");
+  // The PM of a plain CLI session: in the app the chat routes, so no role is pointed to it.
+  skill(personal, "launcher", "the PM skill");
   // A role's own skill, installed for your user: its role file already holds it.
   skill(personal, "qa", "the role skill");
   // A team command's skill: only your own message starts a command.
@@ -59,7 +61,7 @@ describe("skill index", () => {
     expect(readdirSync(join(out, "index")).sort()).toEqual(["design.md", "evil.md", "personal.md"]);
     const index = readFileSync(join(out, "index.md"), "utf8");
     expect(index).toContain("linked, sentry-cli");
-    for (const absent of ["my-x", "command skill", "hidden", "stray", "do-not-copy"]) expect(index).not.toContain(absent);
+    for (const absent of ["my-x", "PM skill", "command skill", "hidden", "stray", "do-not-copy"]) expect(index).not.toContain(absent);
     expect(readFileSync(join(out, "index", "personal.md"), "utf8")).not.toContain("the role skill");
     const design = readFileSync(join(out, "index", "design.md"), "utf8");
     const line = design.split("\n").find((l) => l.startsWith("- draw ("))!;

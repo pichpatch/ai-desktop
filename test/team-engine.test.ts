@@ -67,13 +67,13 @@ function harness(behave: (spec: RunSpec, nth: number) => Answer) {
 const say = (reply: string): Answer => ({ reply, sessionId: "s" });
 
 describe("routing (AC-01, AC-02)", () => {
-  it("AC-01 sends a message with no @ to dev and labels the reply with role and model", async () => {
+  it("AC-01 sends a message with no @ to design, the first tier, and labels the reply with role and model", async () => {
     const h = harness(() => say("hello"));
     h.engine.send("what is next?");
     await h.engine.settled();
-    expect(h.roles()).toEqual(["dev"]);
+    expect(h.roles()).toEqual(["design"]);
     const reply = h.engine.view().chat.at(-1)!;
-    expect(reply).toMatchObject({ from: "dev", text: "hello", model: "claude · claude-sonnet-5-5" });
+    expect(reply).toMatchObject({ from: "design", text: "hello", model: "codex · gpt-6.3-astra" });
   });
 
   it("AC-01 sends @role to that role and runs nothing for an unknown one", async () => {
@@ -87,7 +87,7 @@ describe("routing (AC-01, AC-02)", () => {
 
   it("AC-02 runs the asked role, then the asker again with the answer, and logs both sides", async () => {
     const h = harness((spec, nth) => say(nth === 1 ? "On it.\n\n@qa: add a button" : nth === 2 ? "button added" : "all done"));
-    h.engine.send("add a button");
+    h.engine.send("@dev add a button");
     await h.engine.settled();
     expect(h.roles()).toEqual(["dev", "qa", "dev"]);
     expect(h.calls[2].prompt).toContain("button added");
@@ -97,7 +97,7 @@ describe("routing (AC-01, AC-02)", () => {
 
   it("AC-02 refuses a role that does not exist, and a role asking itself", async () => {
     const h = harness((spec) => say(spec.role === "dev" ? "@devops: deploy" : "@qa: help"));
-    h.engine.send("ship it");
+    h.engine.send("@dev ship it");
     h.engine.send("@qa check");
     await h.engine.settled();
     expect(h.roles()).toEqual(["dev", "qa"]);
@@ -106,7 +106,7 @@ describe("routing (AC-01, AC-02)", () => {
 
   it("asks for a short reply with one question on your messages, not on a role's request", async () => {
     const h = harness((spec) => say(spec.role === "dev" ? "@qa: check" : "ok"));
-    h.engine.send("ship it");
+    h.engine.send("@dev ship it");
     await h.engine.settled();
     expect(h.calls[0].prompt).toContain("Ask at most one question");
     expect(h.calls.find((c) => c.role === "qa")!.prompt).not.toContain("How to answer the owner");
@@ -114,7 +114,7 @@ describe("routing (AC-01, AC-02)", () => {
 
   it("stops a role that keeps asking again, without waiting for you", async () => {
     const h = harness((spec) => say(spec.role === "dev" ? "@qa: again" : "done again"));
-    h.engine.send("loop");
+    h.engine.send("@dev loop");
     await h.engine.settled();
     expect(h.calls).toHaveLength(11);
     expect(h.engine.view().waiting).toBeUndefined();
@@ -141,7 +141,7 @@ describe("routing (AC-01, AC-02)", () => {
 
   it("lets a new message run while another one is waiting for you", async () => {
     const h = harness((spec) => (spec.role === "qa" ? { limit: {} } : say(spec.role === "dev" ? "@qa: again" : "ok")));
-    h.engine.send("loop");
+    h.engine.send("@dev loop");
     await h.engine.settled();
     h.engine.send("@design look");
     await h.engine.settled();
@@ -523,7 +523,7 @@ describe("agent-to-agent logs", () => {
   it("logs the answer a role gives after its own @, not the request it made on the way", async () => {
     const replies = ["@qa: build it", "@design: part one", "part one done", "qa finished", "dev done"];
     const h = harness((_spec, nth) => say(replies[nth - 1]));
-    h.engine.send("go");
+    h.engine.send("@dev go");
     await h.engine.settled();
     expect(log(h, "dev-to-qa")).toMatchObject([{ request: "build it", answer: "qa finished" }]);
     expect(log(h, "dev-to-qa")).toHaveLength(1);
@@ -552,9 +552,9 @@ describe("review of 77565c2", () => {
       if (spec.prompt.includes("have answered")) return say("qa FINAL of the first");
       return say(held && nth === 2 ? "@design: part" : "qa answers the second");
     });
-    h.engine.send("first");
+    h.engine.send("@dev first");
     await h.engine.settled();
-    h.engine.send("second");
+    h.engine.send("@dev second");
     await h.engine.settled();
     held = false;
     h.engine.tryAgain();
@@ -578,8 +578,8 @@ describe("chat members and discussion (Issue #7)", () => {
   const members = (h: ReturnType<typeof harness>) => h.engine.view().roles.filter((r) => r.member).map((r) => r.name);
 
   it("AC-01 adds the roles you or another role bring in, and keeps them after a restart", async () => {
-    const h = harness((spec) => say(spec.role === "dev" && spec.prompt.endsWith("plan it") ? "@design: check" : "ok"));
-    expect(members(h)).toEqual(["dev"]);
+    const h = harness((spec) => say(spec.role === "design" && spec.prompt.endsWith("plan it") ? "@dev: check" : "ok"));
+    expect(members(h)).toEqual(["design"]);
     h.engine.send("@qa hi");
     h.engine.send("plan it");
     await h.engine.settled();
@@ -591,29 +591,30 @@ describe("chat members and discussion (Issue #7)", () => {
     const h = harness(() => say("ok"));
     const file = join(h.deps.sessionDir, "config.yaml");
     writeFileSync(file, stringify({ members: ["dev", "root", "po", "qa"] }));
-    expect(members({ ...h, engine: new Engine(h.deps) })).toEqual(["dev", "qa"]);
+    // design, the first tier, is always in the chat.
+    expect(members({ ...h, engine: new Engine(h.deps) })).toEqual(["dev", "design", "qa"]);
   });
 
-  it("AC-02 asks each member once, then dev, and runs nothing a view asks for", async () => {
-    const h = harness((spec) => say(spec.role === "dev" ? "Your call.\n\n@qa: build it" : "My view.\n\n@dev: x"));
+  it("AC-02 asks each member once, then design, and runs nothing a view asks for", async () => {
+    const h = harness((spec) => say(spec.role === "design" ? "Your call.\n\n@qa: build it" : "My view.\n\n@design: x"));
     h.engine.send("@qa hi");
-    h.engine.send("@design hi");
+    h.engine.send("@dev hi");
     await h.engine.settled();
     h.calls.length = 0;
     h.engine.discuss("which database?");
     await h.engine.settled();
-    expect(h.roles()).toEqual(["design", "qa", "dev"]);
+    expect(h.roles()).toEqual(["dev", "qa", "design"]);
     expect(h.calls[0].prompt).toContain("Give your view on this from your own domain, once: which database?");
     expect(h.calls[2].prompt).toContain("ask the owner to decide: which database?");
   });
 
-  it("AC-03 runs nothing with only dev, or with no topic, and says why", async () => {
+  it("AC-03 runs nothing with only design, or with no topic, and says why", async () => {
     const h = harness(() => say("ok"));
     h.engine.discuss("x");
     h.engine.discuss("  ");
     await h.engine.settled();
     expect(h.calls).toHaveLength(0);
-    expect(h.notices()).toEqual([expect.stringContaining("Only dev is in this chat"), expect.stringContaining("Say what to discuss")]);
+    expect(h.notices()).toEqual([expect.stringContaining("Only design is in this chat"), expect.stringContaining("Say what to discuss")]);
   });
 });
 
@@ -645,7 +646,7 @@ describe("interrupt and helpers (Issue #7)", () => {
 
   it("holds the parent while a helper talks to the user", async () => {
     const h = harness((_spec,n) => ({ reply: ["@qa: check it", "Which?\nResult: waiting for user", "done", "complete"][n-1], sessionId: "s" + n }));
-    h.engine.send("plan");
+    h.engine.send("@dev plan");
     await h.engine.settled();
     expect(h.roles()).toEqual(["dev","qa"]);
     h.engine.send("the first");
@@ -656,7 +657,7 @@ describe("interrupt and helpers (Issue #7)", () => {
 
   it("sends a message naming another role to it, not as the answer to a helper's question", async () => {
     const h = harness((_spec, n) => ({ reply: ["@qa: check it", "Which?\nResult: waiting for user", "noted", "done", "complete"][n - 1], sessionId: "s" + n }));
-    h.engine.send("plan");
+    h.engine.send("@dev plan");
     await h.engine.settled();
     h.engine.send("@design what is the date?");
     await h.engine.settled();

@@ -143,9 +143,9 @@ async function main() {
   await send("add a button");
   await until("!!document.querySelector('#chat .thread-count')", "the message has a thread");
   await page("document.querySelector('#chat .thread-count').click()");
-  await until(`${chat}.includes('Done: the button is there.')`, "dev, qa and dev again answer");
+  await until(`${chat}.includes('Done: the button is there.')`, "design, qa and design again answer");
   const text = await page(chat);
-  for (const part of ["Button added.", "claude · claude-sonnet-5-5", "<b>add</b>"]) {
+  for (const part of ["Button added.", "codex · gpt-6.3-astra", "<b>add</b>"]) {
     if (!text.includes(part)) failed.push(`chat shows ${part}`);
   }
   if (await page("document.querySelector('#chat b, #thread-messages b') !== null")) failed.push("agent text stays text");
@@ -196,12 +196,12 @@ async function main() {
   await send("only for qa");
   await until(`${chat}.includes('only for qa') && ${bar}.includes('qa is working')`, "qa's private chat takes a message");
   await shot("team-private.png");
-  // dev is private like the others; the threads it replied in are linked, and the feature's name brings the chat back.
-  await page("[...document.querySelectorAll('#roles button')].find(b => b.innerText.trim().startsWith('dev')).click()");
-  await until(`${bar}.includes('Private conversation with dev') && !${chat}.includes('only for qa') && !!document.querySelector('#chat .thread-link')`, "dev's private chat links its threads");
+  // design, the first tier, is private like the others; the threads it replied in are linked, and the feature's name brings the chat back.
+  await page("[...document.querySelectorAll('#roles button')].find(b => b.innerText.trim().startsWith('design')).click()");
+  await until(`${bar}.includes('Private conversation with design') && !${chat}.includes('only for qa') && !!document.querySelector('#chat .thread-link')`, "design's private chat links its threads");
   await page("document.querySelector('#chat .thread-link').click()");
   await until(`!${bar}.includes('Private conversation') && ${chat}.includes('draw the page') && ${chat}.includes('add a button') && !${chat}.includes('only for qa')`, "a link opens the thread in the feature's chat");
-  await until("[...document.querySelectorAll('#chat .reactions button')].some(b => b.textContent.startsWith('👀') && b.textContent.includes('design'))", "a role that only looked leaves its eyes");
+  await until("[...document.querySelectorAll('#chat .reactions button')].some(b => b.textContent.startsWith('👀') && b.textContent.includes('dev'))", "a role that only looked leaves its eyes");
   if (await page("!!document.querySelector('#chat .entry.agent.in-thread')")) failed.push("replies are only in the thread");
   // A thread opens on the right in place of Roles, and only one of the two is open.
   await page("document.querySelector('#chat .thread-count').click()");
