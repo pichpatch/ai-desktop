@@ -23,6 +23,9 @@ function setup() {
   skill(personal, "my-x", "old team skill");
   // A role's own skill, installed for your user: its role file already holds it.
   skill(personal, "qa", "the role skill");
+  // A team command's skill: only your own message starts a command.
+  skill(personal, "implement", "the command skill");
+  writeFileSync(join(personal, "implement", "command.yaml"), "name: implement\n");
   skill(join(root, "elsewhere"), "linked", "A linked skill");
   symlinkSync(join(root, "elsewhere", "linked"), join(personal, "linked"));
   const cache = join(home, ".claude", "plugins", "cache");
@@ -56,7 +59,7 @@ describe("skill index", () => {
     expect(readdirSync(join(out, "index")).sort()).toEqual(["design.md", "evil.md", "personal.md"]);
     const index = readFileSync(join(out, "index.md"), "utf8");
     expect(index).toContain("linked, sentry-cli");
-    for (const absent of ["my-x", "hidden", "stray", "do-not-copy"]) expect(index).not.toContain(absent);
+    for (const absent of ["my-x", "command skill", "hidden", "stray", "do-not-copy"]) expect(index).not.toContain(absent);
     expect(readFileSync(join(out, "index", "personal.md"), "utf8")).not.toContain("the role skill");
     const design = readFileSync(join(out, "index", "design.md"), "utf8");
     const line = design.split("\n").find((l) => l.startsWith("- draw ("))!;

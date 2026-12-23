@@ -140,6 +140,7 @@ Only your own message starts a command. Each command is a readable file of steps
 | `/implement` | A ready Issue becomes `in-progress`. For a brief without an Issue, `dev` confirms the requirement and AC lines with you. `design` builds the components first when the work changes a screen. `dev` builds. `qa` tests and reviews; `dev` fixes. `cybersecurity` reviews sensitive work. Then `qa` pushes and opens the PR, ready for review. |
 | `/review-pr` | A second look at any PR: a fresh `qa` always, `cybersecurity` for SEC requirements or on request, `design` for screen changes. `dev` fixes every finding. |
 | `/brainstorm` | Chosen models discuss a topic until they agree. |
+| `/my-doc` | Each role rewrites the documents it owns so they are true of the code today, in its own documents folder and layout: `design` first, since feature names come from its index, then `dev`, `cybersecurity` and `qa`. Each role then checks its own folder again, and `qa` checks all of them and opens the PR. A feature name after the command keeps the run to that feature. No code changes. |
 | `/pentest` | Security reports findings as draft Issues. Start `/review-issue` separately. |
 
 **Command execution**
@@ -149,6 +150,8 @@ Only your own message starts a command. Each command is a readable file of steps
 - A passing `/review-pr` marks a PR that is still a draft ready for review. The following `ask` step offers Run full test or Skip full test. Approval is valid for one head only. The `once: true` `qa` step stops on interruption. Dev fixes failures and reruns only the failed cases, recording the note in the PR. The app never merges.
 - After a merge, `/implement merged #11` verifies PR 11, moves linked in-progress Issues to `waiting-to-deploy` and asks Dev for cleanup. Existing labels containing spaces need renaming in repositories that use them.
 - A stopped implementation can resume from the same feature with its Issue number. Forks and default-branch PRs are refused.
+- A command file with `branch: true` (`/my-doc`) runs its roles in a checkout of a new branch `ai-desktop/{command}-{run}`, as `/implement` does, and needs a GitHub remote and a signed-in `gh`.
+- The skills folder holds each command as `{command}/command.yaml`, beside a `SKILL.md` that runs it in a session without the app. **Sync from the skills folder** lists each one whose text differs from the app's and takes the ticked ones as your command file, or removes your file when the folder's text is the default. A file the app refuses is left as it was and named. No role is pointed to a command's skill.
 - `/brainstorm` retains its participant picker and discussion rounds.
 - A pentest target other than `localhost`, `127.0.0.1`, `::1`, `*.localhost` or `*.test` starts only after you type `yes` and the target, again after a restart. Keeping to it and undoing test changes rest on the role skills.
 - It waits for you at a question, a `Needs owner:` line, 60 agent runs, too few answers, the round limit or when no model is available, and sends a macOS notification when the app is not in front.

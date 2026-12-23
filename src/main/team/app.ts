@@ -13,7 +13,7 @@ import { ask } from "../status";
 import { Accounts } from "./accounts";
 import { isPayAsYouGo, parseAgyModels, type RunSpec, type Update } from "./adapters";
 import { CommandRunner } from "./command-run";
-import { commandList, loadCommands, parseCommand, removeCommand, saveCommand } from "./commands";
+import { commandList, commandText, folderCommands, loadCommands, parseCommand, removeCommand, saveCommand, takeCommand } from "./commands";
 import { TeamBridge } from "./bridge";
 import { Availability, createLock, type Deps, Engine } from "./engine";
 import { hub, programRunner } from "./github";
@@ -268,19 +268,24 @@ export class TeamApp {
     return "";
   }
 
-  /** What Sync would replace: the built-in roles whose text differs from the skills folder's. Test: test/team-roles.test.ts */
+  /** What Sync would replace: the built-in roles and the commands whose text differs from the skills folder's. Test: test/team-roles.test.ts */
   syncChanges(): SyncChange[] {
     const source = this.store.skillsFolder();
-    return ROLES.flatMap((role) => {
+    const commands = [...folderCommands(source)].flatMap(([name, after]): SyncChange[] => {
+      const before = commandText(this.commandsDir, name);
+      return before.trim() === after.trim() ? [] : [{ role: `/${name}`, parts: [{ part: "command", before, after }] }];
+    });
+    const roles = ROLES.flatMap((role): SyncChange[] => {
       const next = readRole(source, role);
       const now = this.store.role(role);
       if (!next) return [];
       const changed = (["skill", "docs"] as const).filter((part) => next[part].trim() !== (now?.[part] ?? "").trim());
       return changed.length ? [{ role, parts: changed.map((part) => ({ part, before: now?.[part] ?? "", after: next[part] })) }] : [];
     });
+    return [...roles, ...commands];
   }
 
-  /** Replaces the chosen built-in roles with the skills folder's. Side effect: writes roles/ and the role files. Test: test/team-roles.test.ts */
+  /** Replaces the chosen built-in roles, and commands named `/name`, with the skills folder's. Side effect: writes roles/, commands/ and the role files. Test: test/team-roles.test.ts */
   sync(roles: unknown): void {
     const source = this.store.skillsFolder();
     for (const role of ROLES) {
@@ -288,8 +293,19 @@ export class TeamApp {
       const next = readRole(source, role);
       if (next) this.store.writeRole(role, next);
     }
+    // A command is named as you type it, `/name`. One the app refuses is left as it was and named.
+    const refused: string[] = [];
+    for (const [name, text] of folderCommands(source)) {
+      if (!Array.isArray(roles) || !roles.includes(`/${name}`)) continue;
+      try {
+        takeCommand(this.commandsDir, name, text);
+      } catch (error) {
+        refused.push(`/${name} was not taken: ${(error as Error).message}`);
+      }
+    }
     this.skillsError = this.buildRoles();
     this.changed();
+    if (refused.length) throw new Error(refused.join(" "));
   }
 
   /** Saves a role's documents folder; returns why not, else "". Side effect: writes project.yaml. Test: test/team-roles.test.ts */

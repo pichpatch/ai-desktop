@@ -22,6 +22,34 @@ const team =
     return say("Done.");
   };
 
+describe("/my-doc", () => {
+  it("has each role rewrite its documents on a new branch, then qa open the PR", async () => {
+    const h = harness(team(), { pr: { closes: [] } });
+    await type(h, "my-doc", "");
+    expect(h.roles()).toEqual(["design", "dev", "cybersecurity", "qa", "design", "dev", "cybersecurity", "qa", "qa"]);
+    expect(h.events[0]).toBe("branch");
+    expect(h.pr.branch).toBe("ai-desktop/my-doc-run-1");
+    // Every role works in the branch checkout, never in the project folder.
+    expect(h.calls.every((call) => call.cwd.endsWith("run-1-work"))).toBe(true);
+    expect(h.calls[0].prompt).toContain("The owner's request names nothing more.");
+    expect(h.calls[0].prompt).toContain("every document of the project when it names none");
+    // The stand-in qa names a PR in its first reply, so the last step is told to update that one.
+    expect(h.calls[3].prompt).toContain("ai-desktop-run: run-1");
+    expect(h.calls.at(-1)!.prompt).toContain("push the branch and open the PR ready for review");
+    expect(h.view()).toMatchObject({ status: "done", pr: 11 });
+  });
+
+  it("passes the feature you name, and does not start without GitHub", async () => {
+    const h = harness(team(), { pr: { closes: [] } });
+    await type(h, "my-doc", "payment");
+    expect(h.calls[0].prompt).toContain("The owner's request: payment");
+    const none = harness(team(), { missing: "This repository has no GitHub remote." });
+    await type(none, "my-doc", "");
+    expect(none.calls).toEqual([]);
+    expect(none.events).toEqual([]);
+  });
+});
+
 describe("/implement (AC-18, AC-19, AC-20)", () => {
   it("stops on a draft before creating any branch", async () => {
     const h = harness(team());

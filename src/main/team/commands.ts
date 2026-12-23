@@ -45,6 +45,8 @@ export interface Command {
   takes: Takes;
   requiresLabel?: string;
   otherwise?: string;
+  /** Its roles work in a checkout of a new branch, and it ends in a PR. */
+  branch?: boolean;
   steps: Step[];
 }
 
@@ -66,6 +68,18 @@ const KEYS: Record<Step["kind"], string[]> = {
   ask: ["ask", "options"],
   run: ["run", "when"],
 };
+
+// What every writing step of /my-doc says: the role's own Documents part names the files and the folder.
+const DOC_SCOPE = "Scope: the feature the owner's request names, or every document of the project when it names none.";
+const DOC_WRITE = [
+  DOC_SCOPE,
+  "Read the code and the existing documents first, wherever they are in the repository. What you write must be true of the code today; mark what you cannot confirm as Unknown and never guess.",
+  "Rewrite or create every document your Documents rules list, in your documents folder. A document that is already in your folder is rewritten in place: keep what is still true and remove what is not.",
+  "Leave every document outside the roles' folders where it is, such as the record of one past change: code and open branches may point to it. Use it as a source and link to it; never move, rename or delete it.",
+  "Every file starts with the template block of your Documents rules, with today's date in updated and this branch's starting commit in verified, has the sections those rules give it, and is listed in its folder's README.md with the words a reader would search for.",
+  "Write so that a question is answered by reading the index and one document: each rule once, in one sentence, with its name in code.",
+  "Change only documents: no code, test or configuration. Leave other roles' documents to them. Commit your documents. Never push.",
+].join(" ");
 
 export const DEFAULTS: Record<string, string> = {
   issue: `name: issue
@@ -115,6 +129,18 @@ about: Several models discuss a topic until they agree
 takes: topic
 steps:
   - {discuss: chosen, do: discuss the topic}
+`,
+  "my-doc": `name: my-doc
+about: Rewrite the project's documents so they are true today and ready for every role
+branch: true
+steps:
+  - {role: design, do: "Write your README.md first, with every feature under its kebab-case name, then glossary.md: the other roles take feature names and words from them. ${DOC_WRITE}"}
+  - {role: dev, do: "Take feature names from design's README.md. Cover each feature, each endpoint, each external provider and the infrastructure, and leave the Security section of an API document to cybersecurity. Keep the project's root README.md true and linked to each role's documents folder. ${DOC_WRITE}"}
+  - {role: cybersecurity, do: "Take feature names from design's README.md. Also write the Security section of each API document in dev's folder, and nothing else there. ${DOC_WRITE}"}
+  - {role: qa, do: "Take feature names from design's README.md and trace each acceptance criterion to its test case. Mark a case nobody ran as not run. ${DOC_WRITE}"}
+  - role: [design, dev, cybersecurity, qa]
+    do: "The other roles have written theirs. ${DOC_SCOPE} Check your own documents folder again: every file has the whole template block, every file is listed in its folder's README.md, every link leads to a file that exists, and feature names match design's README.md. Fix and commit what is yours. Never push."
+  - {role: qa, do: "${DOC_SCOPE} Check all the documents folders the same way, and that this branch changed only documents. Change nothing in another role's folder. Then run the push check, push the branch and open the PR ready for review, not as a draft, with the scope, what each role rewrote, what is still Unknown and what is still wrong with its owner. Report the PR number."}
 `,
   pentest: `name: pentest
 about: Record security findings in draft Issues
@@ -178,7 +204,7 @@ export function parseCommand(text: string, expected?: string): Command {
     return value as number;
   };
 
-  const top = entries(doc.contents, ["name", "about", "takes", "requires_label", "otherwise", "steps"], "the command");
+  const top = entries(doc.contents, ["name", "about", "takes", "requires_label", "otherwise", "branch", "steps"], "the command");
   const need = (map: Map<string, any>, key: string, node: any): any => map.get(key) ?? refuse(node, `"${key}" is missing`);
   const name = text_(need(top, "name", doc.contents), "name");
   if (!NAME.test(name)) refuse(top.get("name"), "name may have small letters, digits and dashes only");
@@ -252,6 +278,7 @@ export function parseCommand(text: string, expected?: string): Command {
   }
 
   const command: Command = { name, about, takes, steps };
+  if (flag(top.get("branch"), "branch")) command.branch = true;
   if (top.has("otherwise")) {
     command.requiresLabel = text_(top.get("requires_label"), "requires_label");
     command.otherwise = text_(top.get("otherwise"), "otherwise");
@@ -340,6 +367,37 @@ export function saveCommand(folder: string, name: string, text: string): void {
   renameSync(`${file}.tmp`, file);
 }
 
+/** The file of a command's folder in a skills folder that holds the command itself. */
+export const COMMAND_FILE = "command.yaml";
+
+/** The commands a skills folder holds, by name: `{name}/command.yaml`. Side effect: reads files. Test: test/team-commands.test.ts */
+export function folderCommands(skillsFolder: string): Map<string, string> {
+  const found = new Map<string, string>();
+  if (!existsSync(skillsFolder)) return found;
+  for (const entry of readdirSync(skillsFolder, { withFileTypes: true })) {
+    const file = join(skillsFolder, entry.name, COMMAND_FILE);
+    if (entry.isDirectory() && NAME.test(entry.name) && existsSync(file)) found.set(entry.name, readFileSync(file, "utf8"));
+  }
+  return found;
+}
+
+/** The text a command has in the app now: your file, else the default, else "". Test: test/team-commands.test.ts */
+export function commandText(folder: string, name: string): string {
+  const own = join(folder, `${name}.yaml`);
+  return existsSync(own) ? readFileSync(own, "utf8") : (DEFAULTS[name] ?? "");
+}
+
+/**
+ * Takes one command from a skills folder: your file is replaced, or removed when the folder's text
+ * is the default. Throws Refused for a file outside the schema. Side effect: writes or removes it.
+ * Test: test/team-commands.test.ts
+ */
+export function takeCommand(folder: string, name: string, text: string): void {
+  if (text.trim() !== (DEFAULTS[name] ?? "").trim()) return saveCommand(folder, name, text);
+  parseCommand(text, name);
+  rmSync(join(folder, `${name}.yaml`), { force: true });
+}
+
 /** What the Commands screen lists: every command by name, whether or not it can be used. Test: test/team-commands.test.ts */
 export function commandList(folder: string): CommandFile[] {
   const { refused } = loadCommands(folder);
@@ -376,7 +434,7 @@ export function removeCommand(folder: string, name: string): void {
 /** The command's steps with `run` targets in place, as they were at start. Test: test/team-commands.test.ts */
 export function flatten(name: string, commands: Map<string, Command>, conditions: When[] = []): FlatStep[] {
   const command = commands.get(name)!;
-  const branch = !!command.requiresLabel || command.takes === "pr";
+  const branch = !!command.requiresLabel || command.takes === "pr" || !!command.branch;
   const steps = command.steps.flatMap((step): FlatStep[] => {
     const all = "when" in step && step.when ? [...conditions, step.when] : conditions;
     if (step.kind === "run") return flatten(step.command, commands, all);
