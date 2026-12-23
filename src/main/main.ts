@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { findCli } from "./clis";
 import { OpencodeUsage } from "./opencode-usage";
-import { isOwnPage } from "./page";
+import { isOwnPage, webAddress } from "./page";
 import { allStatuses } from "./status";
 import type { TeamApp } from "./team/app";
 import { registerTeam } from "./team/ipc";
@@ -54,8 +54,19 @@ function createWindow(): void {
       devTools: false,
     },
   });
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  window.webContents.on("will-navigate", (event) => event.preventDefault());
+  // The window never leaves its page: a web link you click opens in your own browser.
+  const browse = (url: string) => {
+    const address = webAddress(url);
+    if (address) void shell.openExternal(address);
+  };
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    browse(url);
+    return { action: "deny" };
+  });
+  window.webContents.on("will-navigate", (event) => {
+    event.preventDefault();
+    browse(event.url);
+  });
   window.webContents.on("render-process-gone", () => void stopTerminal());
   window.on("closed", () => {
     void stopTerminal();

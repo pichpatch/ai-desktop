@@ -108,6 +108,8 @@ button[aria-current="true"] { border-color: var(--green); }
 .who { color: var(--muted); font-weight: 600; }
 .text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .time { margin-left: 8px; font-weight: 400; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* A role's name line stands out; its time keeps the quiet colour of `.time`. */
+.entry.agent .who { color: #facc15; }
 .entry.notice .time { margin: 0 8px 0 0; }
 .tokens { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .role-tokens { width: 100%; padding: 0 12px 6px 29px; font-size: 11px; color: var(--muted); }
@@ -127,7 +129,7 @@ button[aria-current="true"] { border-color: var(--green); }
 .md blockquote { margin: 6px 0; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }
 .md code { font: 12px/1.5 Menlo, monospace; }
 .md :not(pre) > code { padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; }
-.md .link { color: #6cb6ff; text-decoration: underline; }
+a.link, a.link code { color: #6cb6ff; text-decoration: underline; cursor: pointer; }
 .md .url { color: var(--muted); }
 .table { overflow-x: auto; margin: 6px 0; }
 .md table { border-collapse: collapse; }
@@ -158,6 +160,7 @@ button[aria-current="true"] { border-color: var(--green); }
 .badge { color: #d29922; }
 #bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--panel); }
 #bar span { margin-right: auto; }
+#bar .run { display: flex; flex-basis: 100%; align-items: center; flex-wrap: wrap; gap: 8px; }
 #composer { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--line); align-items: flex-end; }
 #composer textarea { flex: 1; }
 #roles { flex: none; }
@@ -222,6 +225,9 @@ button[aria-current="true"] { border-color: var(--green); }
 #view-settings #role-menu li { padding: 1px 0; border: 0; }
 #view-settings ul, #view-settings ol { flex: none; margin: 8px 0; overflow: visible; }
 #view-settings li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; }
+#role-agents[hidden] { display: none; }
+#view-settings #agent-list { display: grid; gap: 8px; padding: 0; }
+#view-settings .sub-agent { display: grid; gap: 6px; border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
 .line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
 #compact-all { white-space: nowrap; font-size: 12px; padding-inline: 8px; }

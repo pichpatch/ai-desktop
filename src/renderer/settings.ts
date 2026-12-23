@@ -37,11 +37,64 @@ let filled = "";
 type SettingsPage = "accounts" | "roles" | "role" | "skills";
 let settingsPage: SettingsPage = "accounts";
 
+/** The sub-agent rows as last filled or saved. */
+let agentsFilled = "[]";
+
+/** The models a sub-agent can name, by the CLI that runs them. */
+const subModels = (): string[] => Object.values(SOURCES).flatMap((source) => source.names.map((name) => `${source.cli}|${name}`));
+
+function agentRows(): SubAgent[] {
+  return [...byId("agent-list").children].map((row) => {
+    const value = (name: string) => row.querySelector<HTMLInputElement>(`[data-part=${name}]`)!.value;
+    const [cli, model] = value("model").split("|");
+    return { name: value("name"), when: value("when"), prompt: value("prompt"), ...(model ? { model: { cli: cli as AgentCli, model } } : {}) };
+  });
+}
+
+function agentRow(agent: SubAgent): HTMLElement {
+  const row = element("li", "sub-agent");
+  const field = <T extends HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(node: T, part: string, label: string): T => {
+    node.dataset.part = part;
+    node.setAttribute("aria-label", label);
+    return node;
+  };
+  const name = field(document.createElement("input"), "name", "Sub-agent name");
+  name.placeholder = "name";
+  name.maxLength = 30;
+  name.value = agent.name;
+  const when = field(document.createElement("input"), "when", "When to use it");
+  when.placeholder = "When the role should use it";
+  when.maxLength = 300;
+  when.value = agent.when;
+  const model = field(document.createElement("select"), "model", "Sub-agent model");
+  const saved = agent.model ? `${agent.model.cli}|${agent.model.model}` : "";
+  const choices = subModels();
+  if (saved && !choices.includes(saved)) choices.push(saved);
+  model.append(new Option("Same model as the role", ""), ...choices.map((choice) => new Option(choice.replace("|", " · "), choice)));
+  model.value = saved;
+  const prompt = field(document.createElement("textarea"), "prompt", "Sub-agent instructions");
+  prompt.rows = 3;
+  prompt.placeholder = "What it does and what it reports";
+  prompt.maxLength = 4000;
+  prompt.value = agent.prompt;
+  const head = element("div", "line");
+  head.append(name, model, button("Remove", () => row.remove()));
+  row.append(head, when, prompt);
+  return row;
+}
+
+/** Puts a role's saved sub-agents in the rows. */
+function fillAgents(list: SubAgent[]): void {
+  byId("agent-list").replaceChildren(...list.map(agentRow));
+  agentsFilled = JSON.stringify(agentRows());
+  byId("agent-note").textContent = "";
+}
+
 const formWords = (): string => JSON.stringify([roleName.value, roleSkill.value, roleDocs.value]);
 
 /** Whether the role form may be left; asks when that would lose changes. */
 function mayLeaveRole(): boolean {
-  return settingsPage !== "role" || formWords() === filled || confirm("Leave without saving your changes?");
+  return settingsPage !== "role" || (formWords() === filled && JSON.stringify(agentRows()) === agentsFilled) || confirm("Leave without saving your changes?");
 }
 
 /** Puts a role in the form, or empties it for a new one. A built-in role keeps its name. */
@@ -55,6 +108,8 @@ function fillRole(role?: SettingsView["roleTexts"][number]): void {
   byId("role-title").textContent = role ? editedRole : "New role";
   byId("role-save").textContent = role ? "Save role" : "Create role";
   byId("role-models").hidden = !role;
+  byId("role-agents").hidden = !role;
+  fillAgents((role && settingsView?.subAgents[role.name]) || []);
   byId("role-error").textContent = "";
 }
 
@@ -204,6 +259,18 @@ roleForm.addEventListener("submit", (event) => {
     filled = formWords();
     await drawSettings();
     showSettings("role", name);
+  });
+});
+byId("agent-add").addEventListener("click", () => {
+  byId("agent-list").append(agentRow({ name: "", when: "", prompt: "" }));
+});
+byId("agent-save").addEventListener("click", () => {
+  void request(async () => {
+    const why = await team.setSubAgents(editedRole, agentRows());
+    byId("agent-note").textContent = why || "Saved.";
+    if (why) return;
+    agentsFilled = JSON.stringify(agentRows());
+    await drawSettings();
   });
 });
 byId("role-cancel").addEventListener("click", () => showSettings("roles"));

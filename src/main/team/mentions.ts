@@ -1,6 +1,6 @@
 // Who a message is for. Yours: the `@role` words at its start. An agent's: the `@role: request`
 // paragraphs at the very end of its final reply, so quoted text runs nothing.
-import { isRole } from "./roles";
+import { isRole, LEAD } from "./roles";
 
 /** The roles named at the start of your message. Test: test/team-parse.test.ts */
 export function ownerTargets(text: string): { roles: string[]; unknown: string[] } {
@@ -8,6 +8,20 @@ export function ownerTargets(text: string): { roles: string[]; unknown: string[]
   const names = [...new Set([...lead.matchAll(/@([a-z-]+)/g)].map((m) => m[1]))];
   return { roles: names.filter(isRole), unknown: names.filter((n) => !isRole(n)) };
 }
+
+/**
+ * The roles a chat entry is for, besides its writer. A chat saved before entries said so: your
+ * message is for the roles it names, or the lead role. Test: test/team-parse.test.ts
+ */
+export function audience(entry: ChatEntry): string[] {
+  if (entry.to) return entry.to;
+  if (entry.from !== "you") return [];
+  const { roles } = ownerTargets(entry.text);
+  return roles.length ? roles : [LEAD];
+}
+
+/** Whether an entry is part of a role's private conversation: it wrote it, or it is for it. */
+export const visibleTo = (entry: ChatEntry, role: string): boolean => entry.from === role || audience(entry).includes(role);
 
 const REQUEST = /^@([a-z-]+):\s*(.*)$/;
 // The other lines the app reads at the end of a reply; they may follow the requests.

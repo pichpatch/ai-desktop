@@ -21,6 +21,8 @@ export interface RunSpec {
   readOnly?: boolean;
   /** The team tools (ask, done, outcome) this run may use. */
   team?: TeamTools;
+  /** The role's sub-agents; `file` is the Codex config file of one. */
+  agents?: (SubAgent & { file?: string })[];
 }
 
 export interface TeamTools {
@@ -87,6 +89,9 @@ function opencodeConsultant(folders: string[]): { name: string; config: string }
 export function commandFor(spec: RunSpec): { args: string[]; stdin: string; env?: Record<string, string> } {
   const { cli, model, effort } = spec.choice;
   const addDirs = spec.extraDirs.flatMap((dir) => ["--add-dir", dir]);
+  // A consultant starts no helpers. A helper keeps the role's model unless its own is of this CLI.
+  const agents = spec.readOnly ? [] : (spec.agents ?? []);
+  const own = (agent: SubAgent) => (agent.model?.cli === cli ? { model: agent.model.model } : {});
   if (cli === "claude") {
     const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", model];
     if (effort) args.push("--effort", effort);
@@ -94,6 +99,7 @@ export function commandFor(spec: RunSpec): { args: string[]; stdin: string; env?
     args.push("--strict-mcp-config");
     if (spec.team) args.push(`--mcp-config=${JSON.stringify(claudeMcp(spec.team))}`);
     if (spec.readOnly) args.push("--disallowedTools=Edit,Write,MultiEdit,NotebookEdit,Bash,Task,Agent");
+    if (agents.length) args.push("--agents", JSON.stringify(Object.fromEntries(agents.map((a) => [a.name, { description: a.when, prompt: a.prompt, ...own(a) }]))));
     args.push(...addDirs, "--dangerously-skip-permissions");
     if (spec.sessionId) args.push("--resume", spec.sessionId);
     if (spec.sessionId && spec.fork) args.push("--fork-session");
@@ -104,6 +110,9 @@ export function commandFor(spec: RunSpec): { args: string[]; stdin: string; env?
     const options = ["--json", "-m", model, ...power, "--skip-git-repo-check"];
     if (effort) options.push("-c", `model_reasoning_effort="${effort}"`);
     if (spec.team) options.push(...codexMcp(spec.team));
+    for (const a of agents) {
+      if (a.file) options.push("-c", `agents.${a.name}.description=${JSON.stringify(a.when)}`, "-c", `agents.${a.name}.config_file=${JSON.stringify(a.file)}`);
+    }
     // `resume` takes no -C or --add-dir: it runs in the project folder it is started in.
     const args = spec.sessionId
       ? ["exec", "resume", ...options, spec.sessionId, "-"]
@@ -127,7 +136,11 @@ export function commandFor(spec: RunSpec): { args: string[]; stdin: string; env?
   const consultant = spec.readOnly ? opencodeConsultant(spec.extraDirs) : undefined;
   if (consultant) args.push("--agent", consultant.name);
   // The prompt starts with words, never with "-".
-  return { args: [...args, spec.prompt], stdin: "", env: consultant && { OPENCODE_CONFIG_CONTENT: consultant.config } };
+  const helpers = agents.length
+    ? JSON.stringify({ agent: Object.fromEntries(agents.map((a) => [a.name, { mode: "subagent", description: a.when, prompt: a.prompt, ...own(a) }])) })
+    : undefined;
+  const config = consultant?.config ?? helpers;
+  return { args: [...args, spec.prompt], stdin: "", env: config ? { OPENCODE_CONFIG_CONTENT: config } : undefined };
 }
 
 /** The MCP server entry of the team tools for Claude's `--mcp-config`. Test: test/team-parse.test.ts */

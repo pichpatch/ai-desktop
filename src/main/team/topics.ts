@@ -56,7 +56,8 @@ export interface TopicHost {
   /** Deletes the topic's fork. */
   endFork(topic: Topic): void;
   /** Shows what a role answered to an outcome or your decision. */
-  report?(role: string, text: string): void;
+  /** `other` is the topic's other role, which may read it. */
+  report?(role: string, text: string, other: string): void;
   /** Tells you, in the chat and as a notification. */
   alert(text: string): void;
   now(): number;
@@ -157,7 +158,7 @@ export class Topics {
   private answered(topic: Topic, role: string, reply: string | undefined): void {
     if (!reply) return;
     this.touch(topic, role, reply);
-    this.host.report?.(role, reply);
+    this.host.report?.(role, reply, role === topic.from ? topic.to : topic.from);
   }
 
   /** The relay. Never throws. Side effects: turns through the host. Test: test/team-topics.test.ts */

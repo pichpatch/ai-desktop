@@ -7,6 +7,7 @@ import { parse, stringify } from "yaml";
 import { contextDir, ownFiles } from "./context";
 import { allRoles, customName, isRole, MAX_MODELS, modelList, ROLES } from "./roles";
 import type { RoleText } from "./skills";
+import { codexAgentFile, defaultSubAgents, subAgentList } from "./sub-agents";
 
 // Names the app uses itself beside the project folders.
 const RESERVED = ["skills", "commands", "accounts", "roles", "plug-in"];
@@ -132,6 +133,45 @@ export class Store {
     else rmSync(this.roleFile(name, ".docs"), { force: true });
   }
 
+  private agentsFile(name: string): string {
+    return join(this.root, "roles", `${name}.agents.yaml`);
+  }
+
+  /** A role's sub-agents: your list, or the template until you save one. A damaged file gives none. Test: test/team-roles.test.ts */
+  subAgents(role: string): SubAgent[] {
+    const file = this.agentsFile(role);
+    if (!isRole(role)) return [];
+    try {
+      const read = existsSync(file) ? subAgentList(this.read<unknown>(file, [])) : { list: defaultSubAgents(role) };
+      return "list" in read ? read.list : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Saves a role's sub-agents; returns why not, else "". Side effect: writes roles/. Test: test/team-roles.test.ts */
+  saveSubAgents(role: string, values: unknown): string {
+    if (!isRole(role)) return "Unknown role.";
+    const read = subAgentList(values);
+    if ("why" in read) return read.why;
+    mkdirSync(join(this.root, "roles"), { recursive: true, mode: 0o700 });
+    this.write(this.agentsFile(role), read.list);
+    return "";
+  }
+
+  /** A role's sub-agents with the config files Codex reads them from. Side effect: writes roles/{role}.codex/. */
+  codexSubAgents(role: string): (SubAgent & { file: string })[] {
+    const list = this.subAgents(role);
+    if (!list.length) return [];
+    const folder = join(this.root, "roles", `${role}.codex`);
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    return list.map((agent) => {
+      const file = join(folder, `${agent.name}.toml`);
+      writeFileSync(file, codexAgentFile(agent), { mode: 0o600 });
+      return { ...agent, file };
+    });
+  }
+
   /**
    * Saves a new role (`editing` is "") or the role named `editing`, which one of yours may rename;
    * returns why not, else "". Side effect: writes files. Test: test/team-roles.test.ts
@@ -222,6 +262,8 @@ export class Store {
       if (Array.isArray(config.members)) config.members = config.members.map((member) => (member === from ? to : member));
       if (existsSync(join(dir, `${from}.yaml`))) renameSync(join(dir, `${from}.yaml`), join(dir, `${to}.yaml`));
     });
+    if (existsSync(this.agentsFile(from))) renameSync(this.agentsFile(from), this.agentsFile(to));
+    rmSync(join(this.root, "roles", `${from}.codex`), { recursive: true, force: true });
     renameSync(this.roleFile(from, ""), this.roleFile(to, ""));
     if (existsSync(this.roleFile(from, ".docs"))) renameSync(this.roleFile(from, ".docs"), this.roleFile(to, ".docs"));
   }
@@ -250,6 +292,8 @@ export class Store {
     });
     rmSync(this.roleFile(name, ""), { force: true });
     rmSync(this.roleFile(name, ".docs"), { force: true });
+    rmSync(this.agentsFile(name), { force: true });
+    rmSync(join(this.root, "roles", `${name}.codex`), { recursive: true, force: true });
   }
 
   /** Each role's documents folder in a project, as a path inside it. Test: test/team-roles.test.ts */

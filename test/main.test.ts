@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { findCli, parseAgy, parseClaude, parseCodex, parseOpencode } from "../src/main/clis";
 import { childEnv, extractPath, findBinary, knownDirs, mergePath } from "../src/main/env";
-import { isOwnPage } from "../src/main/page";
+import { isOwnPage, webAddress } from "../src/main/page";
 
 describe("login status", () => {
   it("reads claude without keeping personal fields", () => {
@@ -84,5 +84,15 @@ describe("environment", () => {
       "/bin",
     );
     expect(Object.keys(env).sort()).toEqual(["HOME", "LANG", "PATH", "TERM"]);
+  });
+});
+
+describe("web links", () => {
+  it("hands only plain web addresses to the browser", () => {
+    expect(webAddress("https://example.test/a?b=1#c")).toBe("https://example.test/a?b=1#c");
+    expect(webAddress("http://localhost:3000")).toBe("http://localhost:3000/");
+    for (const url of ["file:///etc/passwd", "javascript:alert(1)", "vscode://x", "https://user:pw@example.test", "docs/a.md", ""]) {
+      expect(webAddress(url)).toBeUndefined();
+    }
   });
 });
