@@ -31,14 +31,27 @@
       </aside>
       <main id="center">
         <div id="page-chat" class="page">
+        <div id="channel-head" hidden><strong id="channel-name"></strong><span id="channel-about" class="small"></span></div>
         <div id="chat" aria-live="polite"></div>
         <div id="steps" role="status" hidden></div>
         <div id="bar" role="status" hidden></div>
         <ul id="command-list" hidden></ul>
+        <div id="reply-to" hidden><span id="reply-to-text"></span><button id="reply-to-cancel" type="button" title="Send to the chat instead of the thread" aria-label="Stop replying in the thread">✕</button></div>
         <form id="composer">
           <textarea id="message" rows="3" aria-label="Message" placeholder="Message dev, start with @role, or type / for commands"></textarea>
           <button type="submit">Send</button>
         </form>
+        </div>
+        <div id="page-docs" class="page" hidden>
+          <div class="subnav">
+            <button id="docs-back" type="button">← Back to chat</button>
+            <input id="docs-search" type="search" placeholder="Search title, summary or path" aria-label="Search documents" />
+            <button id="docs-reload" type="button">Refresh</button>
+          </div>
+          <div id="docs-body">
+            <div id="docs-tree" role="navigation" aria-label="Documents"></div>
+            <article id="docs-page"></article>
+          </div>
         </div>
         <div id="page-settings" class="page" hidden>
           <div class="subnav">
@@ -306,6 +319,7 @@
     <script src="commands.js"></script>
     <script src="markdown.js"></script>
     <script src="team.js"></script>
+    <script src="docs.js"></script>
     <script src="settings.js"></script>
     <script src="catalog.js"></script>
   </body>

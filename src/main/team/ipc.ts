@@ -66,7 +66,10 @@ export function registerTeam(
   handle("team-rename-session", (project, session, name) => team.renameSession(project, session, name));
   handle("team-delete-session", (project, session) => team.deleteSession(project, session));
   handle("team-fork-session", (project, session) => team.forkSession(project, session));
-  handle("team-send", (text) => team.send(text));
+  handle("team-send", (text, thread) => team.send(text, thread));
+  handle("team-react", (entry, emoji) => team.react(entry, emoji));
+  handle("team-docs", () => team.docs());
+  handle("team-read-doc", (path) => team.readDoc(path));
   handle("team-act", (action, role) => team.act(action, role));
   handle("team-command", (action) => team.command(action));
   handle("team-command-files", () => team.commandFiles());

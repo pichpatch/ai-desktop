@@ -32,6 +32,7 @@ function make() {
   writeFileSync(join(app, "settings.yaml"), stringify({ skillsFolder: skills }));
   const team = new TeamApp(app, () => {}, () => {}, join(root, "home"));
   made.push({ team, root });
+  team.everyone = false;
   const prompts: string[] = [];
   (team as any).ready = async () => ({ ok: true, why: "" });
   (team as any).run = (spec: { prompt: string }) => {

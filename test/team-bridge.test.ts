@@ -24,7 +24,7 @@ describe("team tools over MCP", () => {
     });
     expect(await handle(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }), forward)).toBeUndefined();
     const list: any = await handle(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }), forward);
-    expect(list.result.tools.map((t: any) => t.name)).toEqual(["team_ask", "team_done", "team_outcome"]);
+    expect(list.result.tools.map((t: any) => t.name)).toEqual(["team_react", "team_ask", "team_done", "team_outcome"]);
     expect(TOOLS.every((t) => t.inputSchema.type === "object")).toBe(true);
   });
 

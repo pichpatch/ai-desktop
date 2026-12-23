@@ -55,7 +55,7 @@ async function request(run: () => Promise<unknown>): Promise<void> {
  * Shows the chat or one page of Settings in the centre; the side panels stay. Leaving unsaved
  * command changes asks first.
  */
-function showView(name: "team" | "commands" | "clis" | "settings"): void {
+function showView(name: "team" | "docs" | "commands" | "clis" | "settings"): void {
   const leaving = !byId("page-settings").hidden && !byId("view-commands").hidden && name !== "commands";
   if (leaving && !mayLeaveCommand()) return;
   // Changes you chose to leave are dropped.
@@ -63,17 +63,28 @@ function showView(name: "team" | "commands" | "clis" | "settings"): void {
   if (name === "commands") void loadCommandFiles();
   if (name === "settings") void drawSettings();
   byId("page-chat").hidden = name !== "team";
-  byId("page-settings").hidden = name === "team";
-  byId("tab-settings").setAttribute("aria-pressed", String(name !== "team"));
-  if (name === "team") return;
+  byId("page-docs").hidden = name !== "docs";
+  byId("page-settings").hidden = name === "team" || name === "docs";
+  byId("tab-settings").setAttribute("aria-pressed", String(name !== "team" && name !== "docs"));
+  if (name === "team" || name === "docs") return;
   for (const [view, tab] of [["settings", "general"], ["commands", "commands"], ["clis", "clis"]]) {
     byId(`view-${view}`).hidden = view !== name;
     byId(`tab-${tab}`).setAttribute("aria-pressed", String(view === name));
   }
 }
 
-/** What a feature shows as: your name for it, else its number. */
-const featureName = (project: ProjectView, session: string): string => project.titles[session] || session.replace("session-", "Feature ");
+// The session id of a project's own chat; the same as PROJECT_CHAT in src/main/team/store.ts.
+const PROJECT_CHAT = "project";
+
+/** What a chat shows as: the project chat, or your name for a feature, else its number. */
+const featureName = (project: ProjectView, session: string): string =>
+  session === PROJECT_CHAT ? "project chat" : project.titles[session] || session.replace("session-", "Feature ");
+
+/** Opens a project's chat or a feature's, and shows the chat page. */
+function openChannel(project: string, session: string): Promise<void> {
+  showView("team");
+  return request(() => team.openSession(project, session));
+}
 
 /** Closes the right-click menu, if one is open. */
 function closeMenu(): void {
@@ -151,15 +162,24 @@ function drawProjects(view: TeamView): void {
       add.title = "New feature";
       add.setAttribute("aria-label", `New feature in ${project.name}`);
       head.append(name, add);
+      const shared = element("div", "project-channels");
+      const chat = button("project chat", () => void openChannel(project.id, PROJECT_CHAT));
+      chat.className = "channel";
+      chat.title = "About the project and its documents; every role reads it";
+      chat.setAttribute("aria-current", String(view.open?.project === project.id && view.open.session === PROJECT_CHAT));
+      const docs = button("▤ Documents", () => void openChannel(project.id, PROJECT_CHAT).then(() => openDocs()));
+      docs.title = "Every markdown document of the project";
+      shared.append(chat, docs);
       const sessions = element("div", "sessions");
       for (const session of project.sessions) {
-        const open = button(featureName(project, session), () => void request(() => team.openSession(project.id, session)));
+        const open = button(featureName(project, session), () => void openChannel(project.id, session));
+        open.className = "channel";
         open.title = "Right-click to rename, fork or delete";
         open.setAttribute("aria-current", String(view.open?.project === project.id && view.open.session === session));
         open.addEventListener("contextmenu", (event) => featureMenu(event, project, session, open));
         sessions.append(open);
       }
-      row.append(head, sessions);
+      row.append(head, shared, sessions);
       return row;
     }),
   );
@@ -183,9 +203,51 @@ function tokenText(tokens: TokenUse): HTMLElement {
   return node;
 }
 
-function chatEntry(entry: ChatEntry): HTMLElement {
+// The message you are replying under, in the open chat.
+let replyThread: number | undefined;
+// The thread to show after the chat is drawn, and the question you were last moved to.
+let showThread: number | undefined;
+let chatShown = "";
+let askShown = "";
+
+/** Your reactions and the roles' on a message, a button to add one, and "Reply in thread". */
+function reactionRow(entry: ChatEntry, index: number): HTMLElement {
+  const row = element("div", "reactions");
+  const react = (name: string) => void request(() => team.react(index, name));
+  for (const [name, by] of Object.entries(entry.reactions ?? {})) {
+    const chip = button(`${EMOJI_GLYPHS.get(name) ?? name} ${by.join(", ")}`, () => react(name));
+    chip.title = `:${name}: from ${by.join(", ")}`;
+    chip.setAttribute("aria-pressed", String(by.includes("you")));
+    row.append(chip);
+  }
+  const picker = element("span", "picker");
+  picker.hidden = true;
+  for (const [name, glyph] of EMOJI_GLYPHS) {
+    const pick = button(glyph, () => react(name));
+    pick.title = `:${name}:`;
+    picker.append(pick);
+  }
+  const add = button("☺+", () => (picker.hidden = !picker.hidden));
+  add.className = "add-reaction";
+  add.title = "Add a reaction";
+  row.append(add, picker);
+  if (entry.thread === undefined && !entry.dm) {
+    const reply = button("Reply in thread", () => {
+      replyThread = index;
+      drawReplyTo();
+      message.focus();
+    });
+    reply.className = "reply";
+    row.append(reply);
+  }
+  return row;
+}
+
+function chatEntry(entry: ChatEntry, index: number): HTMLElement {
   const kind = entry.kind === "notice" ? "notice" : entry.from === "you" ? "you" : "agent";
   const node = element("div", `entry ${kind}`);
+  if (entry.thread !== undefined) node.classList.add("in-thread");
+  node.dataset.entry = String(index);
   const time = element("time", "time", timeText(entry.at));
   if (kind === "notice") {
     const line = element("span", "text");
@@ -200,7 +262,56 @@ function chatEntry(entry: ChatEntry): HTMLElement {
   text.append(renderMarkdown(entry.text));
   node.append(who, text);
   if (entry.tokens) node.append(tokenText(entry.tokens));
+  node.append(reactionRow(entry, index));
   return node;
+}
+
+/** In a role's private chat: a thread it replied in, which a click opens. */
+function linkEntry(link: ThreadLink, project: ProjectView): HTMLElement {
+  const node = element("div", "entry notice");
+  const open = button(`↪ ${link.role} replied in #${featureName(project, link.session)}: ${link.title}`, () => {
+    showThread = link.thread;
+    void openChannel(project.id, link.session);
+  });
+  open.className = "thread-link";
+  node.append(element("time", "time", timeText(link.at)), open);
+  return node;
+}
+
+/** Which chat you are looking at, and what writing in it does. */
+function drawChannelHead(view: TeamView): void {
+  const open = view.open;
+  byId("channel-head").hidden = !open;
+  if (!open) return;
+  const project = view.projects.find((p) => p.id === open.project);
+  const channel = project ? `#${featureName(project, open.session)}` : "";
+  byId("channel-name").textContent = open.direct ? `@ ${open.direct}` : channel;
+  byId("channel-about").textContent = open.direct
+    ? `Private chat: only ${open.direct} reads it. Its replies in ${channel} and the project chat are linked here.`
+    : open.session === PROJECT_CHAT
+      ? "The project and its documents. Every role reads it: @role must answer, the others react 👀 or reply in a thread."
+      : "This feature. Every role reads it: @role must answer, the others react 👀 or reply in a thread.";
+}
+
+/** The line above the message box while you are replying under a message. */
+function drawReplyTo(): void {
+  const root = replyThread === undefined ? undefined : teamView?.open?.chat[replyThread];
+  if (!root) replyThread = undefined;
+  byId("reply-to").hidden = !root;
+  if (root) byId("reply-to-text").textContent = `Replying in the thread of ${root.from}: ${root.text.slice(0, 120)}`;
+}
+
+/** Another chat ends your thread reply; a role that asks you in a thread starts one, once. */
+function followThread(view: TeamView): void {
+  const open = view.open;
+  const shown = JSON.stringify([open?.project, open?.session, open?.direct]);
+  if (shown !== chatShown) {
+    chatShown = shown;
+    replyThread = undefined;
+  }
+  const asked = open?.askingThread === undefined || open.direct ? "" : JSON.stringify([shown, open.askingThread, open.asking]);
+  if (asked && asked !== askShown) replyThread = open!.askingThread;
+  askShown = asked;
 }
 
 // A message keeps its node between redraws, so its diagrams and open previews stay.
@@ -242,29 +353,72 @@ const atChatEnd = (): boolean => chatBox.scrollHeight - chatBox.scrollTop - chat
 function drawChat(view: TeamView): void {
   const atEnd = atChatEnd();
   const kept = new Map<string, HTMLElement>();
-  // With a role picked, only what you and it said, and the app's lines that name it.
-  const only = view.open?.direct;
+  const open = view.open;
+  const chat = open?.chat ?? [];
+  const only = open?.direct;
+  // A private chat has what was said in it; the open chat has everything else.
   const mine = (entry: ChatEntry) =>
-    !only || entry.from === only || !!entry.to?.includes(only) || (entry.kind === "notice" && new RegExp(`(^|[^a-z-])${only}($|[^a-z-])`).test(entry.text));
-  const entries = (view.open?.chat ?? []).filter(mine).map((entry) => {
-    const i = view.open!.chat.indexOf(entry);
-    const key = JSON.stringify([view.open!.project, view.open!.session, i, entry, new Date().toDateString()]);
-    const node = shownEntries.get(key) ?? chatEntry(entry);
-    kept.set(key, node);
-    return node;
-  });
-  shownEntries = kept;
-  const runs = (view.open?.live ?? []).filter((run) => !only || run.role === only);
+    entry.dm
+      ? entry.dm === only
+      : !only ||
+        (!entry.channel && entry.thread === undefined && (entry.from === only || !!entry.to?.includes(only))) ||
+        (entry.kind === "notice" && new RegExp(`(^|[^a-z-])${only}($|[^a-z-])`).test(entry.text));
+  const node = (entry: ChatEntry, i: number): HTMLElement => {
+    const key = JSON.stringify([open!.project, open!.session, i, entry, new Date().toDateString()]);
+    const made = shownEntries.get(key) ?? chatEntry(entry, i);
+    kept.set(key, made);
+    return made;
+  };
+  const runs = (open?.live ?? []).filter((run) => (only ? run.dm === only || (run.role === only && run.thread === undefined) : !run.dm));
   for (const id of liveNodes.keys()) if (!runs.some((run) => run.id === id)) liveNodes.delete(id);
-  entries.push(...runs.map(liveEntry));
-  if (!view.open) entries.push(element("div", "entry notice", view.sessionError || "Create a project, or open a feature on the left."));
+  const live = (run: LiveRun): HTMLElement => {
+    const made = liveEntry(run);
+    made.classList.toggle("in-thread", run.thread !== undefined);
+    return made;
+  };
+
+  const entries: HTMLElement[] = [];
+  const shown = chat.map((entry, i) => ({ entry, i })).filter(({ entry }) => mine(entry));
+  if (only) {
+    const project = view.projects.find((p) => p.id === open!.project)!;
+    const links = (open!.links ?? []).filter((link) => link.role === only);
+    const all = [
+      ...shown.map(({ entry, i }) => ({ at: entry.at, make: () => node(entry, i) })),
+      ...links.map((link) => ({
+        at: link.at,
+        make: () => {
+          const key = JSON.stringify([open!.project, link, project.titles[link.session], new Date().toDateString()]);
+          const made = shownEntries.get(key) ?? linkEntry(link, project);
+          kept.set(key, made);
+          return made;
+        },
+      })),
+    ];
+    entries.push(...all.sort((a, b) => a.at.localeCompare(b.at)).map((item) => item.make()), ...runs.map(live));
+  } else {
+    // Each message, then its thread.
+    const roots = new Set(shown.filter(({ entry }) => entry.thread === undefined).map(({ i }) => i));
+    for (const { entry, i } of shown) {
+      if (entry.thread !== undefined && roots.has(entry.thread)) continue;
+      entries.push(node(entry, i));
+      for (const reply of shown.filter((r) => r.entry.thread === i)) entries.push(node(reply.entry, reply.i));
+      entries.push(...runs.filter((run) => run.thread === i).map(live));
+    }
+    entries.push(...runs.filter((run) => run.thread === undefined || !roots.has(run.thread)).map(live));
+  }
+  shownEntries = kept;
+  if (!open) entries.push(element("div", "entry notice", view.sessionError || "Create a project, or open a feature on the left."));
   // Nodes that stay are not moved: moving one reloads its preview frame.
   const wanted = new Set<Element>(entries);
   for (const old of [...chatBox.children]) if (!wanted.has(old)) old.remove();
-  entries.forEach((node, i) => {
-    if (chatBox.children[i] !== node) chatBox.insertBefore(node, chatBox.children[i] ?? null);
+  entries.forEach((entry, i) => {
+    if (chatBox.children[i] !== entry) chatBox.insertBefore(entry, chatBox.children[i] ?? null);
   });
-  if (atEnd) chatBox.scrollTop = chatBox.scrollHeight;
+  const target = showThread === undefined || only ? null : chatBox.querySelector(`[data-entry="${showThread}"]`);
+  if (target) {
+    showThread = undefined;
+    target.scrollIntoView({ block: "start" });
+  } else if (atEnd) chatBox.scrollTop = chatBox.scrollHeight;
 }
 
 // Text arrives often: only the reply being written is drawn again.
@@ -303,8 +457,21 @@ function drawBar(view: TeamView): void {
     // A command has the folder, or the same role of another feature is using it.
     parts.push(element("span", "", `${queued} waiting for this project folder`), act("Stop", "stop"));
   }
-  const target = command?.replyRole ?? view.open?.direct ?? view.open?.asking;
-  message.placeholder = target ? "Reply to " + target : `Message ${LEAD_ROLE}, start with @role, or type / for commands`;
+  const target = command?.replyRole ?? view.open?.direct;
+  message.placeholder = target
+    ? "Reply to " + target
+    : replyThread !== undefined
+      ? "Reply in the thread, or @role"
+      : "Message every role, @role needs an answer, / for commands";
+  const asked = view.open?.askingThread;
+  if (asked !== undefined && !view.open?.direct && replyThread !== asked) {
+    const answer = button("Reply", () => {
+      replyThread = asked;
+      drawReplyTo();
+      message.focus();
+    });
+    parts.push(element("span", "", `${view.open!.asking} asked you in a thread`), answer);
+  }
   if (command?.replyRole) parts.push(element("span", "", "Reply to " + command.replyRole));
   else if (view.open?.direct) parts.push(element("span", "", `Private conversation with ${view.open.direct}`), act("Show all roles", "talk"));
   barBox.replaceChildren(...parts);
@@ -601,6 +768,9 @@ async function drawTeam(): Promise<void> {
     drawHeader();
     drawAccountChoices("model", teamView.accounts);
     drawProjects(teamView);
+    followThread(teamView);
+    drawChannelHead(teamView);
+    drawReplyTo();
     drawChat(teamView);
     drawSteps(teamView);
     drawBar(teamView);
@@ -621,6 +791,11 @@ team.onChanged(() => {
   }, 50);
 });
 
+byId("reply-to-cancel").addEventListener("click", () => {
+  replyThread = undefined;
+  drawReplyTo();
+  message.focus();
+});
 byId("compact-all").addEventListener("click", () => void request(() => team.act("compact-all")));
 byId("docs-browse").addEventListener("click", () => {
   const role = editing;
@@ -652,7 +827,9 @@ function sendMessage(): void {
   const text = message.value;
   if (!teamView?.open || !text.trim()) return;
   void request(async () => {
-    await team.send(text);
+    await team.send(text, replyThread);
+    replyThread = undefined;
+    drawReplyTo();
     message.value = "";
     drawSuggestions();
     chatBox.scrollTop = chatBox.scrollHeight;

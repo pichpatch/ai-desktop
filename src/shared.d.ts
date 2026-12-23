@@ -193,6 +193,31 @@ interface LiveRun {
   text: string;
   /** Epoch milliseconds. */
   startedAt: number;
+  /** Where the reply will go. */
+  thread?: number;
+  dm?: string;
+}
+
+/** In a role's private chat: a thread of a feature's or the project's chat it replied in. */
+interface ThreadLink {
+  /** "project", or a feature's folder name. */
+  session: string;
+  thread: number;
+  role: string;
+  /** When the role first replied. */
+  at: string;
+  title: string;
+}
+
+/** A markdown file of the project, for the Docs tree. */
+interface DocFile {
+  path: string;
+  title: string;
+  summary: string;
+  owner: string;
+  updated: string;
+  /** Has the document template's title and summary. */
+  templated: boolean;
 }
 
 /** A conversation between two roles, relayed by the app. */
@@ -213,6 +238,14 @@ interface ChatEntry {
   kind: "message" | "notice";
   /** The roles it is for, besides its writer; a role is sent only what it wrote or is for. */
   to?: string[];
+  /** Said in a role's private chat: only that role reads it. */
+  dm?: string;
+  /** Your message in a feature's or the project's chat, which every role reads. */
+  channel?: boolean;
+  /** A reply in the thread of the message at this place in the chat. */
+  thread?: number;
+  /** Who reacted, by emoji name: role names and "you". */
+  reactions?: Record<string, string[]>;
   model?: string;
   api?: boolean;
   tokens?: TokenUse;
@@ -268,8 +301,9 @@ interface CommandView {
 
 interface SessionView {
   direct?: string;
-  /** The role that waits for your answer, if any. */
+  /** The role that waits for your answer, if any, and the thread it asked in. */
   asking?: string;
+  askingThread?: number;
   chat: ChatEntry[];
   roles: RoleView[];
   /** The roles at work, each with how many of your messages wait to cut in. */
@@ -302,7 +336,7 @@ interface TeamView {
   accounts: AccountView[];
   /** What typing "/" lists; `refused` says why a file cannot be used. */
   commands: { name: string; about: string; refused?: string }[];
-  open?: SessionView & { project: string; session: string };
+  open?: SessionView & { project: string; session: string; links?: ThreadLink[] };
 }
 
 type TeamAction = "talk" | "stop" | "switch" | "continue" | "retry" | "try-again" | "compact" | "compact-all" | "new" | "interrupt" | "refresh-skill";
@@ -319,7 +353,13 @@ interface TeamApi {
   deleteSession(project: string, session: string): Promise<void>;
   /** A new feature with the same models, chat members and conversation; its roles start new AI sessions. */
   forkSession(project: string, session: string): Promise<void>;
-  send(text: string): Promise<void>;
+  /** `thread` replies under the message at that place in the chat. */
+  send(text: string, thread?: number): Promise<void>;
+  /** Puts your reaction on a message, or takes it off. */
+  react(entry: number, emoji: string): Promise<void>;
+  /** The markdown files of the open project. */
+  docs(): Promise<DocFile[]>;
+  readDoc(path: string): Promise<string>;
   /** `role` only for "try-again" from the roles panel. */
   act(action: TeamAction, role?: string): Promise<void>;
   /** A button of the step bar. */

@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { Catalog, type Get } from "./catalog";
 import { subAgentSection } from "./sub-agents";
-import { createFolder, defaultFolder, documentsFolder } from "./docs";
+import { createFolder, defaultFolder, DOC_TEMPLATE, documentsFolder, projectDocs, readDocument } from "./docs";
 import { findCli, type Verdict } from "../clis";
 import { childEnv, findBinary, searchPath } from "../env";
 import type { Vault } from "../opencode-usage";
@@ -22,7 +22,7 @@ import { allRoles, defaultModels, LEAD, nameAccounts, nameRoles, ROLES } from ".
 import { type Handle, runCli, stopAllRuns } from "./runner";
 import { buildSkillIndex } from "./skill-index";
 import { buildSkills, readRole } from "./skills";
-import { Store } from "./store";
+import { PROJECT_CHAT, Store } from "./store";
 
 const GIT_MAX = 20_000;
 
@@ -85,6 +85,8 @@ export class TeamApp {
   private readonly accounts: Accounts;
   private readonly meter: Meter;
   private agyList: string[] = [];
+  /** Every role reads a feature's and the project's chat; a test of something else turns it off. */
+  everyone = true;
 
   /** Side effect: creates the app folder. Checked by: pnpm smoke:team. */
   constructor(
@@ -334,11 +336,11 @@ export class TeamApp {
   private documentsSection(project: string, role: string): string {
     const folders = this.store.docsFolders(project);
     const others = Object.entries(folders).filter(([name]) => name !== role && allRoles().includes(name));
-    if (!folders[role] && !others.length) return "";
     return [
       "## Documents in this project",
       folders[role] ? `Your documents folder: \`${folders[role]}/\`.` : "",
       others.length ? `Other roles' documents: ${others.map(([name, folder]) => `${name} \`${folder}/\``).join(", ")}.` : "",
+      DOC_TEMPLATE,
     ]
       .filter(Boolean)
       .join("\n");
@@ -416,7 +418,7 @@ export class TeamApp {
     const deps: Deps = {
       store: this.store,
       sessionDir,
-      project: found,
+      project: { ...found, channel: session === PROJECT_CHAT },
       skills: {
         dir: this.skillsDir,
         roleFile: (role, ai) => {
@@ -439,6 +441,7 @@ export class TeamApp {
         return this.meter.track(sessionDir, whole, onUpdate, (update) => this.run(whole, update));
       },
       gitState,
+      everyone: this.everyone,
       availability: this.availability,
       lock: this.lock,
       changed: this.changed,
@@ -536,7 +539,7 @@ export class TeamApp {
         const used = this.meter.usage(this.store.sessionDir(this.opened.project, this.opened.session));
         const folders = this.store.docsFolders(this.opened.project);
         const roles = session.roles.map((role) => ({ ...role, tokens: used[role.name], docs: folders[role.name] }));
-        open = { ...this.opened, ...session, roles, live: this.live(), command: this.runner().view() };
+        open = { ...this.opened, ...session, roles, live: this.live(), command: this.runner().view(), links: this.links(this.opened.project, this.opened.session) };
       }
     } catch (error) {
       // A damaged session file must not take the project list with it.
@@ -584,6 +587,7 @@ export class TeamApp {
 
   /** Names a feature. Side effect: writes feature.yaml. Test: test/team-app.test.ts */
   renameSession(project: unknown, session: unknown, name: unknown): void {
+    if (session === PROJECT_CHAT) return;
     this.store.renameSession(String(project), String(session), String(name ?? ""));
     this.changed();
   }
@@ -613,6 +617,7 @@ export class TeamApp {
    * conversation. Side effect: writes files. Test: test/team-app.test.ts
    */
   forkSession(project: unknown, session: unknown): void {
+    if (session === PROJECT_CHAT) throw new Error("The project chat cannot be forked.");
     const from = this.store.sessionDir(String(project), String(session));
     const found = this.store.projects().find((p) => p.id === String(project))!;
     const { roles, members } = this.store.read<{ roles?: unknown; members?: unknown }>(join(from, "config.yaml"), {});
@@ -630,7 +635,7 @@ export class TeamApp {
    * Your message to the open session: a command when it starts with "/", an answer when a
    * command asks, else a message to the roles. Side effect: starts runs. Checked by: pnpm smoke:team.
    */
-  async send(text: unknown): Promise<void> {
+  async send(text: unknown, thread?: unknown): Promise<void> {
     if (typeof text !== "string") return;
     const message = text.slice(0, 20_000).trim();
     const decision = /^\/decide\s+(\d+)\s+([\s\S]+)$/.exec(message);
@@ -652,7 +657,50 @@ export class TeamApp {
     const command = /^\/([a-z0-9-]+)(?:\s+([\s\S]*))?$/.exec(message);
     if (command) this.current().endTalk();
     if (command) return this.runner().start(command[1], command[2]?.trim() ?? "");
-    if (!this.runner().message(message)) this.current().send(message);
+    const under = Number.isInteger(thread) ? (thread as number) : undefined;
+    // A reply in a thread is for the roles there, not for a command that asks.
+    if (under !== undefined || !this.runner().message(message)) this.current().send(message, under);
+  }
+
+  /** Your reaction on a message of the open chat. Side effect: writes the chat. */
+  react(entry: unknown, emoji: unknown): void {
+    if (Number.isInteger(entry)) this.current().react(entry as number, String(emoji));
+  }
+
+  /** The open project's folder. */
+  private openDirectory(): string {
+    const found = this.store.projects().find((p) => p.id === this.opened?.project);
+    if (!found) throw new Error("No session is open");
+    return found.directory;
+  }
+
+  /** Every markdown document of the open project. Side effect: reads files. */
+  docs(): DocFile[] {
+    return projectDocs(this.openDirectory());
+  }
+
+  /** One of them. Side effect: reads the file. */
+  readDoc(path: unknown): string {
+    return readDocument(this.openDirectory(), String(path));
+  }
+
+  /** The threads of this feature's chat and the project's that roles replied in, for their private chats. */
+  private links(project: string, session: string): ThreadLink[] {
+    return [...new Set([session, PROJECT_CHAT])].flatMap((id) => {
+      let chat: ChatEntry[];
+      try {
+        chat = this.store.read<ChatEntry[]>(join(this.store.sessionDir(project, id), "conversation.yaml"), []);
+      } catch {
+        return [];
+      }
+      const seen = new Set<string>();
+      return chat.flatMap((entry) => {
+        const root = entry.thread === undefined ? undefined : chat[entry.thread];
+        if (!root || entry.kind !== "message" || entry.from === "you" || seen.has(`${entry.thread} ${entry.from}`)) return [];
+        seen.add(`${entry.thread} ${entry.from}`);
+        return [{ session: id, thread: entry.thread!, role: entry.from, at: entry.at, title: String(root.text).slice(0, 100) }];
+      });
+    });
   }
 
   /** A button of the status bar or the roles panel. Checked by: pnpm smoke:team. */

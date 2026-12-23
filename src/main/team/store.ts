@@ -13,6 +13,9 @@ import { codexAgentFile, defaultSubAgents, subAgentList } from "./sub-agents";
 const RESERVED = ["skills", "commands", "accounts", "roles", "plug-in"];
 const SKILL_MAX = 60_000;
 const SESSION = /^session-\d+$/;
+/** The session id of the project's own chat, and its folder. It is not a feature. */
+export const PROJECT_CHAT = "project";
+const PROJECT_FOLDER = "project-chat";
 
 /** A folder name from any text: small latin letters, digits and dashes. Test: test/team-files.test.ts */
 function slug(text: string): string {
@@ -194,7 +197,7 @@ export class Store {
   /** Changes every feature's config of every project; a damaged file is left as it is. */
   private eachConfig(change: (config: { roles?: Record<string, unknown>; sessions?: Record<string, unknown>; members?: unknown }, dir: string) => void): void {
     for (const project of this.projects()) {
-      for (const session of project.sessions) {
+      for (const session of [...project.sessions, PROJECT_FOLDER]) {
         const dir = join(this.root, project.id, session);
         const file = join(dir, "config.yaml");
         try {
@@ -383,12 +386,18 @@ export class Store {
 
   /** Deletes a feature's folder with everything the app kept for it. Side effect: removes files. Test: test/team-files.test.ts */
   deleteSession(project: string, session: string): void {
+    if (session === PROJECT_CHAT) throw new Error("The project chat stays with its project.");
     rmSync(this.sessionDir(project, session), { recursive: true, force: true });
   }
 
   /** The folder of an existing session; throws for any other name. Test: test/team-files.test.ts */
   sessionDir(project: string, session: string): string {
     const found = this.projects().find((p) => p.id === project);
+    if (found && session === PROJECT_CHAT) {
+      const dir = join(this.root, project, PROJECT_FOLDER);
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      return dir;
+    }
     if (!found?.sessions.includes(session)) throw new Error("Unknown session");
     return join(this.root, project, session);
   }

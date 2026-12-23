@@ -23,6 +23,9 @@ export interface RunSpec {
   team?: TeamTools;
   /** The role's sub-agents; `file` is the Codex config file of one. */
   agents?: (SubAgent & { file?: string })[];
+  /** Where the reply will be shown: a thread, or the role's private chat. The CLI is not told. */
+  thread?: number;
+  dm?: string;
 }
 
 export interface TeamTools {

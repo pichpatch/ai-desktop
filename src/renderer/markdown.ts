@@ -41,11 +41,24 @@ function linked(text: string): DocumentFragment {
   return parts;
 }
 
+/** The emoji a reaction or a `:name:` in a message stands for. */
+const EMOJI_GLYPHS = new Map([
+  ["eyes", "👀"],
+  ["thumbsup", "👍"],
+  ["white_check_mark", "✅"],
+  ["heart", "❤️"],
+  ["tada", "🎉"],
+  ["thinking", "🤔"],
+]);
+
+/** `:eyes:` in words becomes its emoji; other names stay as written. */
+const emojied = (text: string): string => text.replace(/:([a-z_]+):/g, (all, name) => EMOJI_GLYPHS.get(name) ?? all);
+
 function inline(into: HTMLElement, text: string, depth = 0): void {
   let at = 0;
   for (const found of depth < MD_DEPTH ? text.matchAll(INLINE) : []) {
     const [whole, code, strong, strong2, struck, em, em2, label, url, bare] = found;
-    into.append(text.slice(at, found.index));
+    into.append(emojied(text.slice(at, found.index)));
     at = found.index + whole.length;
     if (code !== undefined) into.append(WEB.test(code) ? webLink(code, element("code", "", code)) : element("code", "", code));
     else if (bare !== undefined) into.append(webLink(bare, bare));
@@ -62,7 +75,7 @@ function inline(into: HTMLElement, text: string, depth = 0): void {
       into.append(part);
     }
   }
-  into.append(text.slice(at));
+  into.append(emojied(text.slice(at)));
 }
 
 function highlighted(code: string, language: string): HTMLElement {

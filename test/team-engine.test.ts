@@ -150,9 +150,10 @@ describe("sessions and prompts", () => {
     expect(h.calls[1].prompt).toContain("second task");
   });
 
-  it("keeps each role's conversation private, with its own saved session", async () => {
+  it("keeps each role's private chat private, with its own saved session", async () => {
     const h = harness((spec) => ({ reply: "fine", sessionId: `session-${spec.role}` }));
-    h.engine.send("@dev the conversation so far");
+    h.engine.talk("dev");
+    h.engine.send("the conversation so far");
     await h.engine.settled();
     h.engine.send("@qa review it");
     await h.engine.settled();
@@ -467,7 +468,9 @@ describe("review findings on PR #10", () => {
     const h = harness(() => {
       if (first) {
         first = false;
-        engine.send("@qa also check the login page");
+        engine.talk("qa");
+        engine.send("also check the login page");
+        engine.talk();
       }
       return say("my own reply");
     });
@@ -642,20 +645,20 @@ describe("interrupt and helpers (Issue #7)", () => {
     h.engine.send("@design what is the date?");
     await h.engine.settled();
     expect(h.roles()).toEqual(["dev", "qa", "design"]);
-    // The view follows your message; go back to qa to answer it.
-    expect(h.engine.view().direct).toBe("design");
-    h.engine.talk("qa");
-    h.engine.send("the first");
+    // qa still waits, in the thread of your first message.
+    expect(h.engine.view().direct).toBeUndefined();
+    expect(h.engine.view()).toMatchObject({ asking: "qa", askingThread: 0 });
+    h.engine.send("the first", 0);
     await h.engine.settled();
     expect(h.roles()).toEqual(["dev", "qa", "design", "qa", "dev"]);
   });
 
-  it("brings a role asking a question into direct talk", async () => {
+  it("leaves a role's question in the thread it was asked in, where your reply answers it", async () => {
     const h = harness((_spec,n) => ({reply:n === 1 ? "Which field?\nResult: waiting for user" : "done",sessionId:"same"}));
     h.engine.send("@qa plan");
     await h.engine.settled();
-    expect(h.engine.view().direct).toBe("qa");
-    h.engine.send("name");
+    expect(h.engine.view().direct).toBeUndefined();
+    h.engine.send("name", 0);
     await h.engine.settled();
     expect(h.calls[1]).toMatchObject({role:"qa",sessionId:"same"});
   });

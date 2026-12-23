@@ -8,6 +8,7 @@ import type { CompactResult } from "./compaction";
 import { contextDir, linkedContext, readContext, savePrompt } from "./context";
 import { teamLines } from "./mentions";
 import { buildPrompt, TEAM_LINES } from "./prompt";
+import { EMOJI } from "./reactions";
 import { choiceKey, choiceLabel } from "./roles";
 import type { RunResult } from "./runner";
 import type { Outcome, Topic, Topics, TurnResult } from "./topics";
@@ -59,6 +60,8 @@ export interface TurnState {
   asked?: { to: string; question: string; refs: string[] };
   done?: number;
   outcome?: Outcome;
+  /** The emoji the role put on the message it was sent. */
+  reaction?: string;
 }
 
 export interface Once {
@@ -137,6 +140,13 @@ export class Turns {
   /** One team tool call. Throws a message the role reads as the tool's error. Test: test/team-sessions.test.ts */
   private async call(state: TurnState, tool: string, args: any): Promise<string> {
     const topics = this.ctx.topics();
+    if (tool === "team_react") {
+      if (state.kind !== "main") throw new Error("There is no message to react to here.");
+      const emoji = str(args?.emoji, 40).replaceAll(":", "");
+      if (!EMOJI.includes(emoji)) throw new Error(`Use one of: ${EMOJI.join(", ")}.`);
+      state.reaction = emoji;
+      return emoji === "eyes" ? "Reaction recorded. If this is not your task, reply with only `not related` now." : "Reaction recorded.";
+    }
     if (tool === "team_ask") {
       if (state.kind === "fork") {
         throw new Error("You are a consultant for this topic and may not ask another role. State an assumption in your outcome note and say who must confirm it.");

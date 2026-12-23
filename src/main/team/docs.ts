@@ -1,6 +1,7 @@
 // The project's documents: each role has a folder you chose. What a turn wrote outside its own,
 // left unlisted or broke is reported.
-import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { parse } from "yaml";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const PROBLEMS_MAX = 5;
@@ -106,4 +107,107 @@ export function docProblems(project: string, role: string, files: string[], fold
     }
   }
   return found.length > PROBLEMS_MAX ? [...found.slice(0, PROBLEMS_MAX), `and ${found.length - PROBLEMS_MAX} more`] : found;
+}
+
+const DOCS_MAX = 2000;
+const DOC_BYTES = 500_000;
+// Not documents: working files, packages and build output.
+const SKIPPED = new Set(["node_modules", "dist", "build", "out", "vendor", "target", "coverage"]);
+// Files a CLI reads as its instructions have their own format.
+const TOOL_FILES = new Set(["claude.md", "agents.md", "gemini.md", "skill.md"]);
+
+/** What every role is told to put at the top of a markdown file, so the app can list it. */
+export const DOC_TEMPLATE = [
+  "Every markdown document you write starts with this block, which the app uses for its document tree:",
+  "```",
+  "---",
+  "title: Short name of the document",
+  "summary: One line saying what a reader finds here",
+  "owner: your role name",
+  "updated: YYYY-MM-DD",
+  "---",
+  "```",
+  "Then a `# Title` heading. Update `updated` when you change the file, and list the file in its folder's README.md.",
+].join("\n");
+
+/** The template block's fields and the text after it; no fields when there is no readable block. */
+function frontMatter(body: string): { fields: Record<string, string>; rest: string } {
+  const found = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(body);
+  if (!found) return { fields: {}, rest: body };
+  let data: unknown;
+  try {
+    // No aliases: a document must not be able to make the app build a huge value.
+    data = parse(found[1], { maxAliasCount: 0, schema: "failsafe" });
+  } catch {
+    return { fields: {}, rest: body };
+  }
+  const fields = Object.entries(data && typeof data === "object" ? data : {}).flatMap(([key, value]) => (typeof value === "string" ? [[key, value.slice(0, 300)]] : []));
+  return { fields: Object.fromEntries(fields), rest: body.slice(found[0].length) };
+}
+
+/** A file inside the project, followed through links, or "". */
+function inside(project: string, path: string): string {
+  try {
+    const file = realpathSync(resolve(project, path));
+    const to = relative(realpathSync(project), file);
+    return to && !to.startsWith("..") && !isAbsolute(to) && /\.md$/i.test(file) && statSync(file).size <= DOC_BYTES ? file : "";
+  } catch {
+    return "";
+  }
+}
+
+/** Every markdown document of a project, by path. Links to folders are not followed. Test: test/team-docs.test.ts */
+export function projectDocs(project: string): DocFile[] {
+  const paths: string[] = [];
+  const walk = (folder: string, depth: number): void => {
+    let entries;
+    try {
+      entries = readdirSync(join(project, folder), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (paths.length >= DOCS_MAX || entry.name.startsWith(".")) continue;
+      const path = folder ? `${folder}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (depth < 8 && !SKIPPED.has(entry.name)) walk(path, depth + 1);
+      } else if (/\.md$/i.test(entry.name)) paths.push(path);
+    }
+  };
+  walk("", 0);
+  return paths.sort().flatMap((path) => {
+    const file = inside(project, path);
+    if (!file) return [];
+    const { fields, rest } = frontMatter(text(file));
+    const heading = /^#\s+(.+)$/m.exec(rest)?.[1].trim().slice(0, 300);
+    return [
+      {
+        path,
+        title: fields.title || heading || path.split("/").pop()!,
+        summary: fields.summary ?? "",
+        owner: fields.owner ?? "",
+        updated: fields.updated ?? "",
+        templated: !!(fields.title && fields.summary),
+      },
+    ];
+  });
+}
+
+/** One document's text; refused for anything but a markdown file inside the project. Test: test/team-docs.test.ts */
+export function readDocument(project: string, path: string): string {
+  const file = inside(project, path);
+  if (!file) throw new Error("That document cannot be shown.");
+  return text(file);
+}
+
+/** The markdown files among `files` without the template's title and summary. Test: test/team-docs.test.ts */
+export function templateProblems(project: string, files: string[]): string[] {
+  const found = [...new Set(files.map((f) => posix(relative(project, resolve(project, f)))))].filter((file) => {
+    if (!/\.md$/i.test(file) || file.startsWith("..") || file.split("/").some((part) => part.startsWith("."))) return false;
+    if (TOOL_FILES.has(file.split("/").pop()!.toLowerCase()) || !inside(project, file)) return false;
+    const { fields } = frontMatter(text(join(project, file)));
+    return !(fields.title && fields.summary);
+  });
+  const lines = found.map((file) => `${file} has no title and summary block (the document template)`);
+  return lines.length > PROBLEMS_MAX ? [...lines.slice(0, PROBLEMS_MAX), `and ${lines.length - PROBLEMS_MAX} more`] : lines;
 }

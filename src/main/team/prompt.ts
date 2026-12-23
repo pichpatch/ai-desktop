@@ -35,7 +35,8 @@ const CHAT_MAX = 60_000;
 /** For an AI that cannot be given the team tools: how it uses them in its reply. */
 export const TEAM_LINES = [
   "## The team tools on this AI",
-  "You have no team_ask, team_done or team_outcome tool here. To use one, write it as the very last lines of your reply, outside any code block, one line each:",
+  "You have no team_react, team_ask, team_done or team_outcome tool here. To use one, write it as the very last lines of your reply, outside any code block, one line each:",
+  'Team: {"tool":"team_react","emoji":"eyes"}',
   'Team: {"tool":"team_ask","to":"qa","question":"..."}',
   'Team: {"tool":"team_done","topic":1}',
   'Team: {"tool":"team_outcome","topic":1,"status":"decided","decision":"...","reason":"..."}',

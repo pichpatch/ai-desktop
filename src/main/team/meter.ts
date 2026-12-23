@@ -33,7 +33,7 @@ export class Meter {
   /** Starts a run of a session through `start` and follows it. Test: test/team-meter.test.ts */
   track(dir: string, spec: RunSpec, onUpdate: (update: Update) => void, start: (onUpdate: (update: Update) => void) => Handle): Handle {
     const id = this.next++;
-    const run: LiveRun = { id, role: spec.role, model: choiceLabel(spec.choice), text: "", startedAt: Date.now() };
+    const run: LiveRun = { id, role: spec.role, model: choiceLabel(spec.choice), text: "", startedAt: Date.now(), thread: spec.thread, dm: spec.dm };
     let session = spec.sessionId;
     let used: TokenUse | undefined;
     let total = false;

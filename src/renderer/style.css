@@ -289,3 +289,32 @@ aside { position: relative; }
 #skill-detail ul.tags button:hover, #skill-detail ul.tags button:focus-visible { background: #444b57; opacity: 1; }
 #skill-detail ul.tags li.small { background: transparent; border: 0; padding: 0; }
 .tag { display: inline-block; border: 1px solid var(--line); border-radius: 999px; background: #2a2f38; padding: 2px 8px; margin: 0 4px 4px 0; white-space: nowrap; font-size: 11px; }
+
+/* The chats of a project, and which one is open. */
+.project-channels { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.project-channels button { width: 100%; text-align: left; }
+button.channel::before { content: "# "; color: var(--muted); }
+#channel-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+#channel-head[hidden], #reply-to[hidden] { display: none; }
+#reply-to { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; border-top: 1px solid var(--line); background: var(--panel); color: var(--muted); }
+#reply-to span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.entry.in-thread { margin-left: 24px; padding-left: 10px; border-left: 2px solid var(--line); }
+.reactions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
+.reactions button { font-size: 12px; padding: 0 8px; border-radius: 999px; }
+.reactions button[aria-pressed="true"] { border-color: #6cb6ff; }
+.reactions .add-reaction, .reactions .reply { background: none; border-color: transparent; color: var(--muted); opacity: 0; }
+.entry:hover .add-reaction, .entry:hover .reply, .reactions button:focus-visible { opacity: 1; }
+.picker { display: inline-flex; gap: 2px; }
+.picker[hidden] { display: none; }
+.thread-link, .doc-link { background: none; border: 0; padding: 0; color: #6cb6ff; text-align: left; text-decoration: underline; font-style: normal; }
+.thread-link:hover, .doc-link:hover { background: none; }
+#docs-search { flex: 1; max-width: 360px; }
+#docs-body { display: grid; grid-template-columns: 260px minmax(0, 1fr); flex: 1; min-height: 0; }
+#docs-tree { overflow: auto; padding: 8px; border-right: 1px solid var(--line); }
+#docs-tree button { display: block; width: 100%; text-align: left; background: none; border-color: transparent; }
+#docs-tree button[aria-current="true"] { border-color: var(--green); }
+#docs-tree details details, #docs-tree details > button { margin-left: 10px; }
+#docs-tree summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
+#docs-page { overflow: auto; padding: 16px; }
+.doc-head { margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.doc-summary { margin-top: 4px; }

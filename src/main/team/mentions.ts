@@ -20,8 +20,12 @@ export function audience(entry: ChatEntry): string[] {
   return roles.length ? roles : [LEAD];
 }
 
-/** Whether an entry is part of a role's private conversation: it wrote it, or it is for it. */
-export const visibleTo = (entry: ChatEntry, role: string): boolean => entry.from === role || audience(entry).includes(role);
+/**
+ * Whether a role reads an entry: everything in a feature's or the project's chat, and of the
+ * private chats only its own.
+ */
+export const visibleTo = (entry: ChatEntry, role: string): boolean =>
+  !entry.dm || entry.dm === role || entry.from === role || audience(entry).includes(role);
 
 const REQUEST = /^@([a-z-]+):\s*(.*)$/;
 // The other lines the app reads at the end of a reply; they may follow the requests.

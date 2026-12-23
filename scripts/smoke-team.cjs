@@ -66,6 +66,8 @@ require("../dist/main/team/app.js").TeamApp.prototype.run = function (spec, onUp
   const app = this;
   // A command's calls answer at once and are not counted.
   if (spec.prompt.includes("Command /")) return { result: Promise.resolve({ reply: "Written." }), stop: () => {} };
+  // A role that was not named only looks: it reacts and stays out.
+  if (spec.prompt.includes("reply with only `not related`") && !spec.prompt.includes("You are the lead role")) return { result: Promise.resolve({ reply: "not related" }), stop: () => {} };
   calls.push(`${spec.role}:${spec.choice.cli}`);
   let end;
   const result = new Promise((done) => (end = done));
@@ -93,7 +95,11 @@ async function main() {
   window.webContents.on("console-message", (event) => {
     if (event.level === "error" || event.level === "warning") errors.push(event.message);
   });
-  const page = (code) => window.webContents.executeJavaScript(code);
+  const page = (code) =>
+    window.webContents.executeJavaScript(code).catch((error) => {
+      failed.push(`page script failed: ${code.slice(0, 200)}`);
+      throw error;
+    });
   const until = async (code, label, ms = 10_000) => {
     const end = Date.now() + ms;
     while (Date.now() < end) {
@@ -158,7 +164,10 @@ async function main() {
 
   // Issue #7: a message to a busy role can cut in, and a role you call joins the chat.
   const bar = "document.getElementById('bar').innerText";
-  const press = (label) => page(`[...document.querySelectorAll('#bar button')].find(b => b.textContent === '${label}').click()`);
+  const press = async (label) => {
+    const found = await page(`(() => { const b = [...document.querySelectorAll('#bar button')].find(b => b.textContent === '${label}'); b?.click(); return !!b; })()`);
+    if (!found) failed.push(`no ${label} button; bar: ${await page(bar)}`);
+  };
   await send("@design first");
   await until(`${bar}.includes('design is working')`, "design runs");
   await send("@design no, second");
@@ -175,16 +184,36 @@ async function main() {
   await send("@qa test the page");
   await until(`${bar}.includes('design is working') && ${bar}.includes('qa is working')`, "two roles work at once");
   await page("[...document.querySelectorAll('#roles button')].find(b => b.innerText.trim().startsWith('qa')).click()");
-  await until(`${bar}.includes('Private conversation with qa') && ${chat}.includes('test the page') && !${chat}.includes('draw the page') && !${chat}.includes('add a button')`, "qa's conversation is private");
+  await until(`${bar}.includes('Private conversation with qa') && ![...document.querySelectorAll('#chat .entry.you')].some(e => e.innerText.includes('draw the page') || e.innerText.includes('add a button'))`, "the feature's chat is not in qa's private chat");
+  await send("only for qa");
+  await until(`${chat}.includes('only for qa') && ${bar}.includes('qa is working')`, "qa's private chat takes a message");
   await shot("team-private.png");
-  // dev is private like the others, and the feature's name brings back the session chat.
+  // dev is private like the others; the threads it replied in are linked, and the feature's name brings the chat back.
   await page("[...document.querySelectorAll('#roles button')].find(b => b.innerText.trim().startsWith('dev')).click()");
-  await until(`${bar}.includes('Private conversation with dev') && ${chat}.includes('add a button') && !${chat}.includes('draw the page') && !${chat}.includes('test the page')`, "dev's conversation is private");
-  await page("document.querySelector('#projects .sessions button[aria-current=true]').click()");
-  await until(`!${bar}.includes('Private conversation') && ${chat}.includes('draw the page') && ${chat}.includes('add a button')`, "the feature shows the session chat");
+  await until(`${bar}.includes('Private conversation with dev') && !${chat}.includes('only for qa') && !!document.querySelector('#chat .thread-link')`, "dev's private chat links its threads");
+  await page("document.querySelector('#chat .thread-link').click()");
+  await until(`!${bar}.includes('Private conversation') && ${chat}.includes('draw the page') && ${chat}.includes('add a button') && !${chat}.includes('only for qa')`, "a link opens the thread in the feature's chat");
+  await until("[...document.querySelectorAll('#chat .reactions button')].some(b => b.textContent.startsWith('👀') && b.textContent.includes('design'))", "a role that only looked leaves its eyes");
+  if (!(await page("!!document.querySelector('#chat .entry.agent.in-thread')"))) failed.push("replies are in a thread");
+  await shot("team-threads.png");
+  // The project's own chat and its documents.
+  writeFileSync(join(project, "README.md"), "---\ntitle: Demo guide\nsummary: Where to start\n---\n# Demo\nSee [the plan](docs/plan.md).\n");
+  writeFileSync(join(project, "docs", "plan.md"), "# The plan\n");
+  await page("[...document.querySelectorAll('.project-channels button')].find(b => b.textContent === 'project chat').click()");
+  await until("document.getElementById('channel-name').textContent === '#project chat'", "the project has its own chat");
+  await page("[...document.querySelectorAll('.project-channels button')].find(b => b.textContent.includes('Documents')).click()");
+  await until("document.getElementById('docs-tree').innerText.includes('Demo guide') && document.getElementById('docs-tree').innerText.includes('The plan') && document.getElementById('docs-page').innerText.includes('Where to start')", "the documents are a tree");
+  await page("document.querySelector('#docs-page .doc-link').click()");
+  await until("document.querySelector('#docs-page .doc-head').innerText.includes('docs/plan.md')", "a link opens the other document");
+  await shot("team-docs.png");
+  await page("document.querySelector('#projects .sessions button').click()");
+  await until("!document.getElementById('page-chat').hidden && document.getElementById('channel-name').textContent.startsWith('#Feature')", "back to the feature");
   if (!(await page("(() => { const who = document.querySelector('.entry.agent .who'); return getComputedStyle(who).color === 'rgb(250, 204, 21)' && getComputedStyle(who.querySelector('.time')).color !== 'rgb(250, 204, 21)'; })()"))) failed.push("a role's name line is yellow and its time is not");
   await press("Stop");
   await until(`!${bar}.includes('design is working') || !${bar}.includes('qa is working')`, "one role stops alone");
+  await press("Stop");
+  // The message of qa's private chat was waiting, and starts now.
+  await until(`${bar}.includes('qa is working') && !${bar}.includes('design is working')`, "the private message runs next");
   await press("Stop");
   await until("document.getElementById('bar').hidden", "both are stopped");
 
@@ -206,7 +235,7 @@ async function main() {
   await page("document.getElementById('model-name').value = 'glm-5.3-flash'; document.getElementById('model-form').requestSubmit()");
   await until("document.querySelectorAll('#models li')[1]?.innerText.startsWith('Fallback 1: opencode · opencode-go/glm-5.3-flash')", "a second agent is the first fallback");
   await until("[...document.querySelectorAll('#roles li')].every(li => [...li.querySelectorAll('button')].some(b => b.textContent === 'Compact'))", "every role has a Compact button");
-  await page("[...document.querySelectorAll('#roles button')].find(b => b.innerText.trim() === 'cybersecurity').click()");
+  await page("[...document.querySelectorAll('#roles button')].find(b => b.innerText.trim().startsWith('cybersecurity')).click()");
   await until(bar + ".includes('Private conversation with cybersecurity')", "direct chat with a role");
   await press("Show all roles");
   await shot("team-models.png");

@@ -2,8 +2,15 @@
 // call to the app over a local socket. It is started by the CLI, with TEAM_SOCKET and TEAM_TOKEN
 // in its environment. Test: test/team-bridge.test.ts
 import { connect } from "node:net";
+import { EMOJI } from "./reactions";
 
 export const TOOLS = [
+  {
+    name: "team_react",
+    description:
+      "Put an emoji on the message you were just sent, as in Slack. Use `eyes` to say you saw it and it is not your task, and then reply with only `not related`.",
+    inputSchema: { type: "object", properties: { emoji: { type: "string", enum: EMOJI } }, required: ["emoji"] },
+  },
   {
     name: "team_ask",
     description:
