@@ -4,7 +4,7 @@ summary: Threat model, trust assumptions, general security requirements, privacy
 owner: cybersecurity
 feature: project
 updated: 2026-12-23
-verified: fbe2019
+verified: aa55d2d
 ---
 
 # Project security policy
@@ -30,7 +30,7 @@ Unknown: no evidence establishes a multi-user server, tenant isolation, an app-m
 - Require a testable SEC requirement in the Issue for changes involving credentials, permissions, private data, paid usage, filesystem access, external actions or new IPC surfaces. Include input, safe outcome and what data may be stored or returned.
 - Verify the exact PR head and each security requirement against the diff, then record code evidence and test results. Critical and high findings block release. Only the owner accepts risk. Retest original evidence on a fix before closure.
 - Review identity, provenance, maintenance, advisories, license, install scripts and transitive changes before approving an added or upgraded dependency. A conditional approval names the exact pinned version.
-- Keep exploit details in a private, git-ignored working report if the repository is public or widely shared. Public Issues carry sanitized summaries. Never record actual credentials or real personal data.
+- Keep detailed penetration-test artifacts in a private, git-ignored `.pentest/` working directory. Keep ordinary tests in `.test/` eligible for version control. Verify that no private artifact is already tracked before publication. Public Issues carry sanitized summaries. Never record actual credentials or real personal data.
 - Active penetration tests require explicit owner consent naming the application and target and a disposable local copy. Verify the local target before each new scope. No production, shared environment, destructive or denial-of-service tests. For AI Desktop, use stand-in CLIs, dummy data and isolated application storage.
 - For a product API document, add a Security section linking its requirements and controls to the relevant checklist. Electron IPC constitutes the application's privileged interface. External providers have their own authentication and authorization.
 
@@ -45,8 +45,15 @@ Project text, code, chat messages, session identifiers and role memory may conta
 
 ## Risk decisions
 
-No explicit owner risk acceptance was available for this documentation baseline. Ordinary agent runs deliberately have broad permissions in the current architecture. Their operational trust assumptions and the limits of consultant restrictions are documented in [team.md](team.md). Other open gaps are recorded in the feature checklists.
+The owner made these decisions on 2026-12-23:
+
+- The app retains `/pentest` target-specific confirmation for nonlocal targets, with corrected local hostname classification. Cybersecurity's active-testing policy remains local-only and requires explicit owner consent. See [commands.md](commands.md).
+- Ordinary permission confirmations may automatically answer Yes after 30 minutes. Recommended choices are first and may be selected automatically. Production access and writes and paid-key runs must wait for explicit owner input. Cybersecurity's explicit consent requirements for active testing and reading real credential files continue to apply. Missing required input must wait for a real answer.
+- Full-permission roles may read each other's on-disk private chats. Privacy in the app denotes automatic prompt routing. See [chats.md](chats.md).
+- The owner accepted CLI run tokens in process arguments under the single-owner trust model. The bridge must still enforce per-run identity and token invalidation. See [team.md](team.md).
+
+Other open gaps are recorded in the feature checklists.
 
 ## Verification scope
 
-Documentation baseline checked against commit `fbe2019` on 2026-12-23 using repository source, existing documentation and test source. Concurrent working-tree changes were present. The controls described here are limited to behavior present at that commit. No application was started, no service probed, no real credential or production configuration inspected, and no external vulnerability or dependency advisory check performed.
+Documentation baseline checked against commit `fbe2019` on 2026-12-23 using repository source, existing documentation and test source. Concurrent working-tree changes were present. The owner decisions and pending command requirements were updated against `aa55d2d` on 2026-12-23. Other feature baselines retain their own verified commits. No application was started, no service probed, no real credential or production configuration inspected, and no external vulnerability or dependency advisory check performed.

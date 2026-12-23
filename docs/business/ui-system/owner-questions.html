@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wireframe: owner questions</title>
+<!-- owner: design · feature: owner-questions · updated: 2026-12-23 · verified: fbe2019 · status: layout approved 2026-12-23 -->
+<style>
+  :root { --bg:#14161a; --panel:#1b1e24; --line:#4a5261; --text:#e8eaed; --muted:#9aa3b2; --green:#3fb950; --red:#f85149; --gray:#6e7681; }
+  body { background:var(--bg); color:var(--text); font:14px/1.45 -apple-system, system-ui, sans-serif; margin:24px; max-width:1100px; }
+  h1 { font-size:20px; } h2 { font-size:15px; margin:32px 0 8px; color:var(--muted); font-weight:600; }
+  .note { color:var(--muted); font-size:12px; }
+  .frame { border:1px dashed var(--line); border-radius:8px; padding:12px; background:var(--panel); }
+  .row { display:flex; gap:16px; align-items:flex-start; }
+  /* new component: QuestionCard (organism) */
+  .q { border:1px solid var(--line); border-left:3px solid var(--text); border-radius:6px; padding:10px 12px; background:var(--bg); margin-bottom:8px; }
+  .q-head { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--muted); }
+  .q-head .spacer { flex:1; }
+  .q-title { margin:6px 0 8px; font-weight:600; }
+  .choice { display:flex; align-items:center; gap:10px; width:100%; text-align:left; background:#2a2f38; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:8px 10px; margin-bottom:6px; font:inherit; min-height:36px; }
+  .choice:focus-visible, button:focus-visible, input:focus-visible { outline:2px solid var(--text); outline-offset:2px; }
+  .key { display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border:1px solid var(--line); border-radius:4px; font-weight:600; flex:none; }
+  .badge { margin-left:auto; font-size:11px; border:1px solid var(--line); border-radius:10px; padding:1px 8px; color:var(--text); }
+  .why { font-size:12px; color:var(--muted); margin:-2px 0 8px 32px; }
+  .other { display:flex; gap:8px; align-items:center; }
+  .other input { flex:1; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:7px 10px; font:inherit; }
+  button.plain { background:#2a2f38; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 10px; font:inherit; min-height:28px; }
+  .composer { display:flex; gap:8px; border-top:1px solid var(--line); padding-top:10px; align-items:center; }
+  .composer .fake { flex:1; border:1px solid var(--line); border-radius:6px; padding:8px; color:var(--muted); }
+  .msg { padding:6px 0; } .who { font-weight:600; }
+  .answered { font-size:12px; color:var(--muted); border-left:3px solid var(--gray); padding:4px 8px; margin:6px 0; }
+  .side { width:220px; } .side div { display:flex; align-items:center; gap:8px; padding:5px 8px; }
+  .count { margin-left:auto; font-size:11px; border:1px solid var(--text); border-radius:10px; padding:0 7px; }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--green); }
+  table { border-collapse:collapse; font-size:13px; } td, th { border:1px solid var(--line); padding:4px 8px; text-align:left; }
+</style>
+</head>
+<body>
+<h1>Owner questions — wireframe</h1>
+<p class="note">Layout approved by the owner on 2026-12-23. Business rules: <a style="color:var(--text)" href="../owner-questions.md">owner-questions.md</a>. Uses today's tokens from <code>src/renderer/style.css</code>; no new token.</p>
+
+<h2>Components</h2>
+<table>
+  <tr><th>Component</th><th>Status</th><th>Notes</th></tr>
+  <tr><td>QuestionCard</td><td>new</td><td>Organism: header (role · where · n of m · Skip), title, ChoiceButton × 2–3, Other row. Test id <code>question-card</code>.</td></tr>
+  <tr><td>ChoiceButton</td><td>new</td><td>Molecule: letter key + text + optional “Recommended” badge (text, not colour). Test id <code>question-choice-a|b|c</code>.</td></tr>
+  <tr><td>Other row</td><td>extended</td><td>Existing text field + button. Test id <code>question-other</code>, <code>question-other-send</code>.</td></tr>
+  <tr><td>Yes / No row</td><td>extended</td><td>Two existing buttons. Test ids <code>question-yes</code>, <code>question-no</code>.</td></tr>
+  <tr><td>Timer</td><td>new</td><td>Text in the card header: “A in 24 min”, “Yes in 30 min” or “Waits for you”. Test id <code>question-timer</code>.</td></tr>
+  <tr><td>Skip</td><td>existing button</td><td>Test id <code>question-skip</code>.</td></tr>
+  <tr><td>Count badge</td><td>new</td><td>On a feature (left panel) and a role (Roles list). Test id <code>question-count</code>.</td></tr>
+  <tr><td>Command ask step</td><td>replaced</td><td>Today’s step-bar buttons become a QuestionCard (BR-8).</td></tr>
+</table>
+
+<h2>1. Default — one open question, a recommendation</h2>
+<div class="frame">
+  <div class="msg"><span class="who">dev</span> … the full reply stays in the thread as today.</div>
+  <div class="q" data-testid="question-card">
+    <div class="q-head"><span>dev asks · thread</span><span class="spacer"></span><span data-testid="question-timer">A in 24 min</span><button class="plain" data-testid="question-skip">Skip</button></div>
+    <div class="q-title">Which rule should <code>/pentest</code> follow for targets?</div>
+    <button class="choice" data-testid="question-choice-a"><span class="key">A</span>Only this machine, always after <code>yes {target}</code><span class="badge">Recommended</span></button>
+    <div class="why">Matches the cybersecurity skill; refuses any other host.</div>
+    <button class="choice" data-testid="question-choice-b"><span class="key">B</span>Keep today’s rule and fix the <code>.test</code> hole</button>
+    <div class="other"><span class="key">…</span><input data-testid="question-other" placeholder="Other: write your own answer" aria-label="Other answer"><button class="plain" data-testid="question-other-send">Send</button></div>
+  </div>
+  <div class="composer"><div class="fake">Reply in the thread, or @role</div><button class="plain">Send</button></div>
+</div>
+<p class="note">Keyboard: Tab reaches the card first; A, B, C and O (Other) work when focus is inside the card, never while typing in the composer. Esc leaves the card open. Full-width choices, min 36 px tall.</p>
+
+<h2>1b. Permission — Yes / No only</h2>
+<div class="frame">
+  <div class="q" data-testid="question-card"><div class="q-head"><span>qa asks · thread</span><span class="spacer"></span><span>Yes in 30 min</span><button class="plain">Skip</button></div>
+    <div class="q-title">Push branch <code>docs/project-docs</code> to <code>pichpatch/ai-desktop</code> and open its PR?</div>
+    <div class="other"><button class="plain" data-testid="question-yes">Yes</button><button class="plain" data-testid="question-no">No</button></div>
+  </div>
+  <div class="q"><div class="q-head"><span>dev asks · private</span><span class="spacer"></span><span>Waits for you</span><button class="plain">Skip</button></div>
+    <div class="q-title">Read the production database, read-only, to check order 1042?</div>
+    <div class="other"><button class="plain">Yes</button><button class="plain">No</button></div>
+  </div>
+</div>
+<p class="note">Production and pay-as-you-go permissions say “Waits for you” instead of a timer and are never answered automatically (BR-5).</p>
+
+<h2>1c. Open question — free text only, never automatic</h2>
+<div class="frame">
+  <div class="q"><div class="q-head"><span>dev asks · thread</span><span class="spacer"></span><span>Waits for you</span><button class="plain">Skip</button></div>
+    <div class="q-title">Which server should this deploy to?</div>
+    <div class="other"><input data-testid="question-text" placeholder="Your answer" aria-label="Your answer"><button class="plain">Send</button></div>
+  </div>
+</div>
+
+<h2>2. Several open — stacked, oldest first</h2>
+<div class="frame">
+  <div class="q"><div class="q-head"><span>dev asks · thread</span><span>· 1 of 3</span><span class="spacer"></span><button class="plain">Skip</button></div>
+    <div class="q-title">Confirm the feature names for every role?</div>
+    <button class="choice"><span class="key">A</span>Yes: team, chats, documents, commands, skill-index, clis-and-accounts</button>
+    <button class="choice"><span class="key">B</span>No, I will rename some</button>
+    <div class="other"><span class="key">…</span><input placeholder="Other: write your own answer" aria-label="Other answer"><button class="plain">Send</button></div>
+  </div>
+  <div class="q"><div class="q-head"><span>dev asks · thread</span><span>· 2 of 3</span><span class="spacer"></span><button class="plain">Skip</button></div>
+    <div class="q-title">How should the documents be committed?</div><span class="note">… collapsed to its title when more than two are open; click to expand.</span></div>
+  <div class="q"><div class="q-head"><span>qa asks · private</span><span>· 3 of 3</span><span class="spacer"></span><button class="plain">Skip</button></div>
+    <div class="q-title">Run the full test on head 3f2a1c?</div><span class="note">collapsed</span></div>
+</div>
+
+<h2>3. Answered and skipped — what stays in the chat</h2>
+<div class="frame">
+  <div class="answered">You chose <b>B</b> for “Which rule should /pentest follow?”: keep today’s rule and fix the .test hole</div>
+  <div class="answered"><b>A</b> chosen automatically after 30 min for “Confirm the feature names?”</div>
+  <div class="answered">You skipped “Run the full test on head 3f2a1c?”</div>
+</div>
+
+<h2>4. Counts — the question keeps showing elsewhere</h2>
+<div class="row">
+  <div class="frame side"><b>Features</b><div>documents-pass <span class="count" data-testid="question-count">3 questions</span></div><div>payments</div></div>
+  <div class="frame side"><b>Roles</b><div><span class="dot"></span>dev <span class="count">2</span></div><div><span class="dot"></span>qa <span class="count">1</span></div><div><span class="dot"></span>design</div></div>
+</div>
+<p class="note">The count is a text badge, not a colour; screen readers read “3 open questions”. Clicking it opens the chat and focuses the oldest card.</p>
+
+<h2>5. Very long choice text</h2>
+<div class="frame" style="max-width:420px">
+  <div class="q"><div class="q-title">Which problems become Issues?</div>
+  <button class="choice"><span class="key">A</span>Problems 1 to 3: skill-install check, OpenCode team tools, unreadable yes/no answer counted as yes</button>
+  <p class="note">Text wraps; the letter key stays at the top of the row, aligned to the first line.</p></div>
+</div>
+</body>
+</html>

@@ -19,6 +19,7 @@ AI Desktop is a macOS app that runs the official `claude`, `codex`, `opencode` a
 | `chats` | Feature chat, project chat, private chat with one role, threads, reactions, `@role` routing | Center of the Team view | [chats.md](chats.md) |
 | `documents` | The project's `.md` files as a tree with search, the template block, document reports after a turn | **▤ Documents** under a project | [documents.md](documents.md) |
 | `commands` | `/issue`, `/review-issue`, `/implement`, `/review-pr`, `/brainstorm`, `/my-doc`, `/pentest` and your own | Type `/` in a chat; **Commands** screen | [commands.md](commands.md) |
+| `owner-questions` | Proposed: every question to the owner as choices A, B, C and Other, kept until answered or skipped | Card above the composer; count on the feature and the role | [owner-questions.md](owner-questions.md) |
 | `skill-index` | Install skills from public plugin sources and give them to a role | **Settings → General** | [skill-index.md](skill-index.md) |
 | `clis-and-accounts` | Login status, usage, the terminal, API keys, default models, skills folder, Sync | CLIs view, header, **Settings** | [clis-and-accounts.md](clis-and-accounts.md) |
 
