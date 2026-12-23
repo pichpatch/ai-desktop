@@ -97,7 +97,7 @@ Each feature has a chat, and each project has one project chat. Every role reads
 - Only `@role` words at the start of your message pick roles -> `src/main/team/mentions.ts:ownerTargets`
 - A role sees open-chat entries, its own private chat, and what it wrote or is addressed by -> `src/main/team/mentions.ts:visibleTo`
 - Agent requests only from the reply's end, outside code fences -> `src/main/team/mentions.ts:agentRequests`
-- At most 3 levels and 5 asks per call -> `src/main/team/engine.ts:MAX_LEVELS`, `MAX_ROUNDS`, `Engine.finish`
+- At most 3 levels, 5 asks per call and 50 runs per owner message -> `src/main/team/engine.ts:MAX_LEVELS`, `MAX_ROUNDS`, `MAX_RUNS`, `Engine.step`, `Engine.finish`
 - A role may not ask itself or an unknown role -> `src/main/team/roles.ts:mayCall`
 - One call per role at a time; roles share the folder -> `src/main/team/engine.ts:Engine.ready`, `createLock`
 - Fallback order is the role's list; a model is skipped while marked -> `src/main/team/engine.ts:Engine.current`, `Engine.call`
