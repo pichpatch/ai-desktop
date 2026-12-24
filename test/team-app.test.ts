@@ -92,11 +92,11 @@ describe("accounts and settings in the app (Issue #8)", () => {
     const { root, team, ended } = make();
     expect(team.addAccount("work", "claude", KEY, "")).toBe("");
     const [account] = team.settings().accounts;
-    const result = await run(team, root, { cli: "claude", model: "claude-opus-5-5", effort: "", account: account.id });
+    const result = await run(team, root, { cli: "claude", model: "claude-opus-5-6", effort: "", account: account.id });
     expect(result.reply).toBe("your key is [key]");
     expect(readFileSync(join(root, "keys"), "utf8")).toBe(`${KEY}|||`);
     expect(readFileSync(join(root, "args"), "utf8")).not.toContain(KEY);
-    await run(team, root, { cli: "claude", model: "claude-opus-5-5", effort: "" });
+    await run(team, root, { cli: "claude", model: "claude-opus-5-6", effort: "" });
     expect(readFileSync(join(root, "keys"), "utf8")).toBe("|||");
     expect(ended()).toBe(2);
     // Nothing the window gets holds the key.
@@ -108,7 +108,7 @@ describe("accounts and settings in the app (Issue #8)", () => {
     team.addAccount("g", "agy", KEY, "");
     const [account] = team.settings().accounts;
     for (const id of [account.id, "acc-00000000", "invalid"]) {
-      const result = await run(team, root, { cli: "claude", model: "claude-opus-5-5", effort: "", account: id });
+      const result = await run(team, root, { cli: "claude", model: "claude-opus-5-6", effort: "", account: id });
       expect(result.error).toMatch(/this model is /);
     }
     expect(existsSync(join(root, "keys"))).toBe(false);
@@ -168,7 +168,7 @@ describe("accounts and settings in the app (Issue #8)", () => {
     team.pickFolder(root);
     team.createProject("Demo", "");
     const file = join(root, "app", "demo", "session-1", "config.yaml");
-    writeFileSync(file, stringify({ roles: { dev: [{ cli: "claude", model: "claude-opus-5-5", effort: "", account: "../x" }] } }));
+    writeFileSync(file, stringify({ roles: { dev: [{ cli: "claude", model: "claude-opus-5-6", effort: "", account: "../x" }] } }));
     const dev = team.view().open!.roles.find((r) => r.name === "dev")!;
     expect(dev.models).toEqual([expect.objectContaining({ account: "invalid", problem: "missing its account", api: true })]);
     expect(dev.state).toBe("blocked");

@@ -252,7 +252,7 @@ async function main() {
   await until("document.getElementById('docs-folder').textContent === 'Documents: docs/' && document.getElementById('docs-error').textContent === ''", "Browse picks the documents folder");
   await until("document.querySelector('#models li').innerText.startsWith('Primary: ') && document.querySelector('#models li').innerText.includes('in use')", "the first agent is the primary, in use");
   await page("{ const e = document.getElementById('model-cli'); e.value = 'opencode-claude'; e.dispatchEvent(new Event('change')); } true");
-  await until("[...document.querySelectorAll('#model-names option')].map(o => o.value).join() === 'anthropic/claude-fable-5-2,anthropic/claude-sonnet-5-5,anthropic/claude-opus-5-5,anthropic/claude-haiku-5-5'", "opencode claude lists the four Claude models");
+  await until("[...document.querySelectorAll('#model-names option')].map(o => o.value).join() === 'anthropic/claude-fable-5-2,anthropic/claude-sonnet-5-5,anthropic/claude-opus-5-6,anthropic/claude-haiku-5-5'", "opencode claude lists the four Claude models");
   await page("{ const e = document.getElementById('model-cli'); e.value = 'opencode-go'; e.dispatchEvent(new Event('change')); } true");
   await until("document.querySelectorAll('#model-names option').length === 5", "opencode-go lists its five models");
   await page("document.getElementById('model-name').value = 'glm-5.3-flash'; document.getElementById('model-form').requestSubmit()");

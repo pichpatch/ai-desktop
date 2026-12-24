@@ -78,7 +78,7 @@ async function harness(behave: Behave, models: Record<string, ModelChoice[]> = {
   };
 }
 
-const claude = (model = "claude-opus-5-5"): ModelChoice[] => [{ cli: "claude", model, effort: "" }];
+const claude = (model = "claude-opus-5-6"): ModelChoice[] => [{ cli: "claude", model, effort: "" }];
 const codex = (): ModelChoice[] => [{ cli: "codex", model: "gpt-6-luna", effort: "" }];
 const flush = async (n = 30) => {
   for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 2));
