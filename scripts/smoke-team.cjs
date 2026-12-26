@@ -264,7 +264,11 @@ async function main() {
   await shot("team-models.png");
 
   await page("const m = document.getElementById('message'); m.value = '/'; m.dispatchEvent(new Event('input'))");
-  await until("document.querySelectorAll('#command-list li').length === 8", "/ lists the commands");
+  // The built-in commands, this run's own /note, and /discuss, which the app adds and has no file.
+  const builtIn = Object.keys(require("../dist/main/team/commands.js").DEFAULTS);
+  const names = (buttons) => `[...document.querySelectorAll('${buttons}')].map((b) => b.textContent).sort().join()`;
+  const typedList = [...builtIn, "note", "discuss"].map((name) => `/${name}`).sort().join();
+  await until(`${names("#command-list button")} === '${typedList}'`, `/ lists the commands: ${typedList}`);
   await shot("team-commands.png");
   await send("/issue an idea");
   await until(`${chat}.includes('did not start')`, "a folder without git is named");
@@ -282,7 +286,8 @@ async function main() {
   const listed = "document.getElementById('command-files').innerText";
   const shown = "document.getElementById('command-error').innerText";
   await click("tab-commands");
-  await until("document.querySelectorAll('#command-files li').length === 7", "Commands screen lists them");
+  const fileList = [...builtIn, "note"].map((name) => `/${name}`).sort().join();
+  await until(`${names("#command-files button")} === '${fileList}'`, `Commands screen lists them: ${fileList}`);
   await click("command-new");
   await type("name: tidy\nabout: Tidy up\nsteps:\n  - {role: tehc-lead, do: x}\n");
   await click("command-save");
