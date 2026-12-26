@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wireframe: tutorial</title>
+<!-- owner: design · feature: tutorial · updated: 2026-12-26 · verified: e5dd248 · status: waiting for the owner's approval -->
+<style>
+  :root { --bg:#14161a; --panel:#1b1e24; --line:#4a5261; --text:#e8eaed; --muted:#9aa3b2; --green:#3fb950; --red:#f85149; --gray:#6e7681; color-scheme:dark; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; }
+  body { display:flex; flex-direction:column; background:var(--bg); color:var(--text); font:15px/1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+  [hidden] { display:none !important; }
+  button { background:#2a2f38; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 10px; font:inherit; cursor:pointer; }
+  button:hover { background:#343a45; }
+  button:disabled { opacity:.5; cursor:default; }
+  button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline:2px solid var(--text); outline-offset:2px; }
+  input, textarea, select { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; min-width:0; }
+  h1 { margin:0; font-size:16px; } h2 { margin:0; font-size:15px; }
+  ul, ol { list-style:none; margin:0; padding:0; }
+  .small { font-size:12px; color:var(--muted); }
+  .line { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .spacer { flex:1; }
+  code { font-size:13px; }
+
+  /* The bar above the app is the wireframe's own; it is not part of the product. */
+  #demo { border-bottom:1px dashed var(--line); padding:8px 12px; font-size:13px; }
+  #demo summary { cursor:pointer; color:var(--muted); }
+  #demo table { border-collapse:collapse; margin:8px 0; } #demo td, #demo th { border:1px solid var(--line); padding:3px 8px; text-align:left; vertical-align:top; }
+  #demo .notes { max-height:38vh; overflow:auto; }
+  [aria-pressed="true"] { background:#414958; font-weight:600; }
+
+  /* The app, as src/renderer/style.css lays it out. */
+  #app { flex:1; min-height:0; display:grid; grid-template-columns:240px minmax(0,1fr) 290px; }
+  aside { display:flex; flex-direction:column; background:var(--panel); min-height:0; }
+  #panel-projects { border-right:1px solid var(--line); } #panel-roles { border-left:1px solid var(--line); overflow:auto; }
+  aside > header, .subnav { display:flex; align-items:center; gap:8px; padding:12px; border-bottom:1px solid var(--line); }
+  #projects { flex:1; overflow:auto; }
+  #projects li { padding:6px 12px; display:flex; align-items:center; gap:8px; }
+  #projects li.project { font-weight:600; padding-top:12px; }
+  #projects li button.row { flex:1; text-align:left; background:none; border-color:transparent; padding:3px 6px; }
+  #projects li button.row[aria-current="true"] { background:#414958; }
+  #project-form { display:grid; gap:6px; padding:12px; border-bottom:1px solid var(--line); }
+  #panel-projects footer { display:grid; gap:6px; padding:10px 12px; border-top:1px solid var(--line); }
+  main { display:flex; flex-direction:column; min-width:0; min-height:0; }
+  .page { flex:1; min-height:0; display:flex; flex-direction:column; }
+  #channel-head { padding:10px 12px; border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:baseline; }
+  #chat { flex:1; overflow:auto; padding:12px; }
+  .entry { padding:8px 0; } .who { font-weight:600; margin-right:6px; }
+  .notice { color:var(--muted); display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .reply { margin:6px 0 0 14px; padding-left:10px; border-left:2px solid var(--line); }
+  .chips { display:flex; gap:6px; align-items:center; margin-top:4px; flex-wrap:wrap; }
+  .chip { border:1px solid var(--line); border-radius:10px; padding:0 8px; font-size:12px; }
+  .tokens { font-size:12px; color:var(--muted); margin-left:8px; }
+  .chips button, .role button { font-size:12px; padding:2px 8px; }
+  #steps, #bar { margin:0 12px 8px; padding:6px 10px; border:1px solid var(--line); border-radius:6px; font-size:13px; display:flex; gap:10px; align-items:center; }
+  #command-list { margin:0 12px 6px; border:1px solid var(--line); border-radius:6px; background:var(--panel); }
+  #command-list li { padding:5px 10px; cursor:pointer; display:flex; gap:10px; }
+  #command-list li:hover { background:#343a45; }
+  #composer { display:flex; gap:8px; padding:12px; border-top:1px solid var(--line); align-items:flex-end; }
+  #composer textarea { flex:1; resize:none; }
+  .role { padding:10px 12px; border-bottom:1px solid var(--line); }
+  .role .name { display:flex; align-items:center; gap:6px; font-weight:600; flex-wrap:wrap; }
+  .role .name button.who-btn { background:none; border-color:transparent; font-weight:600; font-size:15px; padding:2px 4px; }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--gray); flex:none; }
+  .dot.free { background:var(--green); } .dot.working { background:var(--red); }
+  .state { font-weight:400; color:var(--muted); font-size:12px; }
+  .role-tokens { font-size:12px; color:var(--muted); margin:4px 0 0 17px; }
+  #editor { padding:12px; border-bottom:1px solid var(--line); display:grid; gap:8px; }
+  #models li { padding:4px 0; display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:13px; }
+  #model-form { display:flex; gap:6px; flex-wrap:wrap; } #model-form select, #model-form input { font-size:12px; padding:3px 6px; width:84px; }
+  #usage { padding:12px; display:grid; gap:6px; font-size:12px; color:var(--muted); }
+  .window { display:grid; grid-template-columns:70px 1fr 40px; gap:8px; align-items:center; } .window meter { width:100%; }
+  .list li { padding:10px 12px; border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:center; }
+  #docs-body { display:grid; grid-template-columns:220px 1fr; flex:1; min-height:0; } #docs-tree { border-right:1px solid var(--line); padding:12px; } #docs-page { padding:12px; }
+
+  /* New: the Tutorial page. */
+  #tutorial-body { padding:16px; overflow:auto; }
+  #cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(250px, 1fr)); gap:12px; margin-top:12px; }
+  .card { border:1px solid var(--line); border-radius:8px; background:var(--panel); padding:12px; display:flex; flex-direction:column; gap:6px; }
+  .card p { margin:0; color:var(--muted); font-size:13px; flex:1; }
+  .card .foot { display:flex; align-items:center; gap:8px; margin-top:4px; }
+  .card .why { color:var(--muted); font-size:12px; }
+
+  /* New: the tour. Four dim blocks leave the real control open; a ring marks it. */
+  .dim { position:fixed; background:rgba(20,22,26,.72); z-index:20; }
+  #ring { position:fixed; border:2px solid var(--text); border-radius:8px; pointer-events:none; z-index:21; }
+  #pop { position:fixed; z-index:22; width:320px; background:var(--panel); border:1px solid var(--text); border-radius:8px; padding:12px; display:grid; gap:8px; }
+  #pop p { margin:0; font-size:14px; }
+  #pop .primary { background:#414958; font-weight:600; }
+
+  body.empty .has-project { display:none !important; }
+  body:not(.empty) .no-project { display:none !important; }
+</style>
+</head>
+<body>
+
+<div id="demo">
+  <div class="line">
+    <strong>Wireframe: tutorial</strong>
+    <span class="small">Not part of the app: this bar. Everything below is synthetic and sends nothing.</span>
+    <span class="spacer"></span>
+    <span class="small">Show the app as:</span>
+    <button id="state-full" type="button" aria-pressed="true">An owner with a project</button>
+    <button id="state-empty" type="button" aria-pressed="false">First run, no project</button>
+  </div>
+  <details>
+    <summary>Notes for dev and qa: parts, components, states, rules</summary>
+    <div class="notes">
+      <p><b>Parts, in order.</b> Left panel footer: <b>? Tutorial</b> above <b>⚙ Settings</b>. Center: the Tutorial page (subnav with <b>← Back to chat</b>, title, one line, the cards). During a tour: the dim, the ring around one real control, the step box beside it. Desktop app only; there is no mobile width. At the narrowest window the cards go to one column and the step box stays inside the window.</p>
+      <table>
+        <tr><th>Component</th><th>Status</th><th>States and notes</th></tr>
+        <tr><td>Tutorial button</td><td>existing button</td><td>Test id <code>tutorial-open</code>. Pressed while the page is open.</td></tr>
+        <tr><td>Tutorial page</td><td>new page, existing page frame and subnav</td><td>Test id <code>tutorial-page</code>. Static content: nothing loads, so no loading or error state.</td></tr>
+        <tr><td>TutorialCard</td><td>new</td><td>Title, one line, step count, <b>Show me</b>. States: ready; not ready (button disabled, the reason in words beside it). Test ids <code>tutorial-card-{id}</code>, <code>tutorial-start-{id}</code>.</td></tr>
+        <tr><td>Tour step box</td><td>new</td><td>A dialog with a title, “Step n of m”, the text, <b>Back</b>, <b>Next</b> (last step: <b>Done</b>), <b>End tour</b>. Test ids <code>tour-step</code>, <code>tour-back</code>, <code>tour-next</code>, <code>tour-end</code>.</td></tr>
+        <tr><td>Dim and ring</td><td>new</td><td>The dim is <code>--bg</code> at 72 %, the ring is 2 px <code>--text</code>. No new token.</td></tr>
+        <tr><td>First-run notice</td><td>extended</td><td>Today’s “Create a project, or open a feature on the left.” gains <b>Show me how</b>, which starts the project tour. Test id <code>tutorial-first-run</code>.</td></tr>
+        <tr><td>Real controls</td><td>extended</td><td>Each control a step points at gets <code>data-tutorial-target="…"</code>; the names are in this file.</td></tr>
+      </table>
+      <p><b>Rules.</b> 1. A tour only points: it may switch the page, open the project form or a role’s Agents, and nothing else. It never sends a message, creates, deletes or saves, so it uses no quota. 2. The control inside the ring works; the rest of the window does not until the tour ends. 3. Keyboard: focus moves to <b>Next</b> at each step; → and ← move, Esc ends, and focus returns to <b>? Tutorial</b>. 4. A step whose control is not on screen is skipped; a tour that needs a feature is not ready until one exists. 5. No animation. 6. A change a user can see updates its card and steps in the same commit.</p>
+    </div>
+  </details>
+</div>
+
+<div id="app">
+  <aside id="panel-projects">
+    <header><h1>Projects</h1><span class="spacer"></span><button id="new-project" type="button" data-tutorial-target="new-project">New</button></header>
+    <form id="project-form" data-tutorial-target="project-form" hidden>
+      <input placeholder="Name" aria-label="Project name">
+      <textarea placeholder="Brief (what is this project?)" aria-label="Project brief" rows="2"></textarea>
+      <button type="button">Choose folder…</button>
+      <button type="button">Create</button>
+    </form>
+    <ul id="projects">
+      <li class="project has-project"><span>shop-web</span><span class="spacer"></span><button type="button" title="New feature" aria-label="New feature in shop-web" data-tutorial-target="new-feature">+</button></li>
+      <li class="has-project"><button class="row" type="button"># project chat</button></li>
+      <li class="has-project"><button class="row" type="button" data-tutorial-target="documents" id="open-docs">▤ Documents</button></li>
+      <li class="has-project"><button class="row" type="button" aria-current="true" data-tutorial-target="feature-row" title="Right-click to rename, fork or delete">checkout</button></li>
+      <li class="has-project"><button class="row" type="button">Feature 2</button></li>
+    </ul>
+    <footer>
+      <button id="tab-tutorial" type="button" aria-pressed="false" data-testid="tutorial-open">? Tutorial</button>
+      <button id="tab-settings" type="button" aria-pressed="false" data-tutorial-target="settings">⚙ Settings</button>
+    </footer>
+  </aside>
+
+  <main>
+    <div id="page-chat" class="page">
+      <div id="channel-head" class="has-project"><strong id="channel-name">#checkout</strong><span id="channel-about" class="small">This feature. Every role reads it: @role must answer, the others react 👀 or reply in a thread.</span></div>
+      <div id="chat">
+        <div class="entry notice no-project" data-testid="tutorial-first-run"><span>Create a project, or open a feature on the left.</span><button id="first-run" type="button">Show me how</button></div>
+        <div id="chat-all" class="has-project">
+          <div class="entry"><span class="who">You</span>The total on the cart page looks wrong on a narrow window.
+            <div class="chips"><span class="chip">👀 dev</span><span class="chip">👀 cybersecurity</span><button type="button" data-tutorial-target="reply-in-thread">Reply in thread</button></div>
+            <div class="reply"><span class="who">qa</span>Reproduced at 375 px wide: the total wraps under the button. One reply in the thread.<span class="tokens" data-tutorial-target="reply-tokens" title="12,300 tokens read (cached included), 850 written">R:12.3k / W:850</span></div>
+          </div>
+          <div class="entry"><span class="who">You</span>@dev add a discount code field to the cart.
+            <div class="reply"><span class="who">dev</span>Done on branch feat/discount-code, tests pass.<span class="tokens">R:31.0k / W:4.1k</span></div>
+          </div>
+        </div>
+        <div id="chat-direct" hidden>
+          <div class="entry"><span class="who">You</span>Which widths do you test at?
+            <div class="reply"><span class="who">qa</span>375, 768 and 1280 px.<span class="tokens">R:2.1k / W:120</span></div></div>
+        </div>
+      </div>
+      <div id="steps" role="status" data-tutorial-target="command-steps" hidden><b>/issue</b><span>step 2 of 4</span><span>dev writes the Issue</span><span class="spacer"></span><span class="small">waits for you at a question</span></div>
+      <div id="bar" role="status" hidden><span>Private conversation with qa</span><span class="spacer"></span><button id="show-all" type="button" data-tutorial-target="show-all-roles">Show all roles</button></div>
+      <ul id="command-list" hidden></ul>
+      <form id="composer" class="has-project" data-tutorial-target="composer">
+        <textarea id="message" rows="2" aria-label="Message" placeholder="Message the team, start with @role, or type / for commands"></textarea>
+        <button type="submit">Send</button>
+      </form>
+    </div>
+
+    <div id="page-tutorial" class="page" data-testid="tutorial-page" hidden>
+      <div class="subnav"><button class="back" type="button">← Back to chat</button></div>
+      <div id="tutorial-body">
+        <h1>Tutorial</h1>
+        <p class="small" style="font-size:13px">Each tour points at the real controls, one step at a time. A tour sends no message and changes nothing, so it uses no quota.</p>
+        <div id="cards"></div>
+      </div>
+    </div>
+
+    <div id="page-settings" class="page" hidden>
+      <div class="subnav">
+        <button class="back" type="button">← Back to chat</button>
+        <button type="button" class="tab" data-tab="general" aria-pressed="false">General</button>
+        <button type="button" class="tab" data-tab="commands" aria-pressed="false" data-tutorial-target="tab-commands">Commands</button>
+        <button type="button" class="tab" data-tab="clis" aria-pressed="false" data-tutorial-target="tab-clis">CLIs</button>
+      </div>
+      <ul class="list" id="set-general"><li class="small">Accounts, Roles and Skill index are here in the app. Not drawn in this wireframe.</li></ul>
+      <ul class="list" id="set-commands" data-tutorial-target="command-files" hidden>
+        <li><code>/issue</code><span class="small">an idea becomes a GitHub Issue</span></li>
+        <li><code>/implement</code><span class="small">builds a ready Issue on its own branch</span></li>
+        <li><code>/review-pr</code><span class="small">a second, fresh review of a PR</span></li>
+        <li><span class="spacer"></span><button type="button">New</button></li>
+      </ul>
+      <ul class="list" id="set-clis" hidden>
+        <li><span class="dot free"></span><b>claude</b><span class="state">logged in</span></li>
+        <li data-tutorial-target="cli-logged-out"><span class="dot working"></span><b>codex</b><span class="state">logged out</span><span class="spacer"></span><button type="button">Open</button></li>
+        <li><span class="dot free"></span><b>opencode</b><span class="state">logged in</span></li>
+        <li><span class="dot"></span><b>agy</b><span class="state">not installed</span></li>
+      </ul>
+    </div>
+
+    <div id="page-docs" class="page" hidden>
+      <div class="subnav"><button class="back" type="button">← Back to chat</button><input type="search" placeholder="Search title, summary or path" aria-label="Search documents" data-tutorial-target="docs-search" style="flex:1"><button type="button">Refresh</button></div>
+      <div id="docs-body">
+        <div id="docs-tree" class="small" data-tutorial-target="docs-tree">docs/business/<br>&nbsp;&nbsp;README.md<br>&nbsp;&nbsp;cart.md<br>docs/tech/<br>&nbsp;&nbsp;cart.md<br>docs/qa/<br>&nbsp;&nbsp;cart.md</div>
+        <article id="docs-page"><h2>Cart</h2><p class="small">Owner: design · feature: cart · also: tech, qa</p><p>BR-1: A discount code applies once per order.</p></article>
+      </div>
+    </div>
+  </main>
+
+  <aside id="panel-roles">
+    <header><h1>Roles</h1><span class="spacer"></span><button type="button" class="has-project">Compact all</button></header>
+    <ul id="roles" class="has-project"></ul>
+    <section id="editor" hidden>
+      <strong>dev: primary agent, then its fallbacks</strong>
+      <div class="line small"><span>Documents: docs/tech/</span><button type="button">Browse…</button></div>
+      <ol id="models" data-tutorial-target="models">
+        <li>1. claude · large · medium <span class="small">primary</span></li>
+        <li>2. codex · standard · medium <span class="small">not available until 14:30</span><button type="button">Try again</button></li>
+        <li>3. opencode-go · standard</li>
+      </ol>
+      <form id="model-form" data-tutorial-target="model-form">
+        <select aria-label="AI"><option>claude</option><option>codex</option><option>opencode-go</option></select>
+        <input placeholder="model" aria-label="Model">
+        <select aria-label="Effort"><option>medium</option><option>high</option></select>
+        <button type="button">Add</button>
+      </form>
+      <button type="button">Refresh skill</button>
+    </section>
+    <div id="usage" class="has-project" aria-label="Usage left" data-tutorial-target="usage">
+      <span>Usage left</span>
+      <div class="window"><span>claude</span><meter min="0" max="100" value="62"></meter><span>62%</span></div>
+      <div class="window"><span>codex</span><meter min="0" max="100" value="18"></meter><span>18%</span></div>
+    </div>
+  </aside>
+</div>
+
+<div id="tour" hidden>
+  <div class="dim"></div><div class="dim"></div><div class="dim"></div><div class="dim"></div>
+  <div id="ring"></div>
+  <div id="pop" role="dialog" aria-labelledby="pop-title" aria-describedby="pop-text" data-testid="tour-step">
+    <div class="line"><h2 id="pop-title"></h2><span class="spacer"></span><span id="pop-count" class="small"></span></div>
+    <p id="pop-text"></p>
+    <div class="line"><button id="tour-end" type="button" data-testid="tour-end">End tour</button><span class="spacer"></span><button id="tour-back" type="button" data-testid="tour-back">Back</button><button id="tour-next" type="button" class="primary" data-testid="tour-next">Next</button></div>
+  </div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+const target = (name) => $(`[data-tutorial-target="${name}"]`);
+
+// ---- The mock app -------------------------------------------------------
+const ROLES = [
+  { name: "dev", state: "free", word: "free", tokens: "R:48.1k / W:6.2k" },
+  { name: "design", state: "working", word: "working", tokens: "R:9.4k / W:1.0k" },
+  { name: "qa", state: "free", word: "free", tokens: "R:14.4k / W:970" },
+  { name: "cybersecurity", state: "", word: "needs fixing", tokens: "R:0 / W:0" },
+];
+const COMMANDS = ["/issue", "/review-issue", "/implement", "/review-pr", "/brainstorm", "/my-doc", "/pentest"];
+
+$("#roles").innerHTML = ROLES.map((r) => `
+  <li class="role" data-tutorial-target="role-${r.name}">
+    <div class="name"><span class="dot ${r.state}"></span><button type="button" class="who-btn" data-direct="${r.name}" title="Private chat with ${r.name}">${r.name}</button><span class="state">${r.word}</span><span class="spacer"></span>
+      <button type="button">Compact</button><button type="button" data-agents="${r.name}" ${r.name === "dev" ? 'data-tutorial-target="agents"' : ""}>Agents</button></div>
+    <div class="role-tokens" ${r.name === "dev" ? 'data-tutorial-target="role-tokens"' : ""}>this feature ${r.tokens}</div>
+  </li>`).join("");
+
+function page(name) {
+  for (const p of ["chat", "tutorial", "settings", "docs"]) $(`#page-${p}`).hidden = p !== name;
+  $("#tab-tutorial").setAttribute("aria-pressed", String(name === "tutorial"));
+  $("#tab-settings").setAttribute("aria-pressed", String(name === "settings"));
+}
+function settingsTab(name) {
+  page("settings");
+  for (const t of ["general", "commands", "clis"]) $(`#set-${t}`).hidden = t !== name;
+  for (const b of $$(".tab")) b.setAttribute("aria-pressed", String(b.dataset.tab === name));
+}
+function direct(role) {
+  $("#chat-all").hidden = !!role; $("#chat-direct").hidden = !role; $("#bar").hidden = !role;
+  $("#channel-name").textContent = role ? `@ ${role}` : "#checkout";
+  $("#channel-about").textContent = role ? `Private: only ${role} reads this.` : "This feature. Every role reads it: @role must answer, the others react 👀 or reply in a thread.";
+}
+function suggest() {
+  const text = $("#message").value, list = $("#command-list");
+  const from = text.startsWith("/") ? COMMANDS : text.startsWith("@") ? ROLES.map((r) => "@" + r.name) : [];
+  const hits = from.filter((x) => x.startsWith(text.split(/\s/)[0]) && !/\s/.test(text));
+  list.hidden = !hits.length;
+  list.innerHTML = hits.map((x) => `<li>${x}</li>`).join("");
+}
+/** The app as it is before any step: the chat, nothing open. */
+function reset() {
+  page("chat"); direct(""); $("#project-form").hidden = true; $("#editor").hidden = true; $("#steps").hidden = true;
+  $("#message").value = ""; suggest();
+}
+
+$("#message").addEventListener("input", suggest);
+$("#command-list").addEventListener("click", (e) => { const li = e.target.closest("li"); if (li) { $("#message").value = li.textContent + " "; suggest(); $("#message").focus(); } });
+$("#composer").addEventListener("submit", (e) => { e.preventDefault(); $("#message").value = ""; $("#message").placeholder = "The wireframe sends nothing."; suggest(); });
+$("#new-project").addEventListener("click", () => ($("#project-form").hidden = !$("#project-form").hidden));
+$("#tab-tutorial").addEventListener("click", () => page("tutorial"));
+$("#tab-settings").addEventListener("click", () => settingsTab("general"));
+$("#open-docs").addEventListener("click", () => page("docs"));
+$("#show-all").addEventListener("click", () => direct(""));
+for (const b of $$(".back")) b.addEventListener("click", () => page("chat"));
+for (const b of $$(".tab")) b.addEventListener("click", () => settingsTab(b.dataset.tab));
+$("#roles").addEventListener("click", (e) => {
+  if (e.target.dataset.direct) direct(e.target.dataset.direct);
+  if (e.target.dataset.agents) $("#editor").hidden = !$("#editor").hidden;
+});
+function setState(empty) {
+  endTour(); reset();
+  document.body.classList.toggle("empty", empty);
+  $("#state-empty").setAttribute("aria-pressed", String(empty));
+  $("#state-full").setAttribute("aria-pressed", String(!empty));
+  cards();
+}
+$("#state-empty").addEventListener("click", () => setState(true));
+$("#state-full").addEventListener("click", () => setState(false));
+
+// ---- The tutorial's content: one card per task, steps in the order of the screen
+const TOURS = [
+  { id: "sign-in", title: "Sign in to your AIs", about: "See which AI can work, and sign in to one that cannot.", steps: [
+    { at: "settings", title: "Open Settings", text: "The AIs the team runs on are listed under Settings." },
+    { at: "tab-clis", before: () => settingsTab("clis"), title: "CLIs", text: "Each AI shows logged in, logged out or not installed." },
+    { at: "cli-logged-out", before: () => settingsTab("clis"), title: "Sign in in its terminal", text: "Press Open on a logged-out AI and sign in there. The app never reads or keeps your subscription token." },
+  ] },
+  { id: "project", title: "Create a project and a feature", about: "A project is a folder on this Mac. A feature is one piece of work with its own chat.", steps: [
+    { at: "new-project", title: "New project", text: "Press New to add a project." },
+    { at: "project-form", before: () => ($("#project-form").hidden = false), title: "Name, brief and folder", text: "Give it a name, say in a few lines what it is, and choose its folder. Commands that open Issues or PRs need a GitHub repository." },
+    { at: "new-feature", needs: true, title: "Add a feature", text: "Press + beside the project. A new feature starts with dev, design, qa and cybersecurity." },
+    { at: "feature-row", needs: true, title: "Open, rename, fork or delete", text: "Click a feature to open its chat. Right-click it to rename, fork or delete it." },
+  ] },
+  { id: "talk", needs: true, title: "Talk to the team", about: "Write to everyone, name the role that must answer, or talk to one role in private.", steps: [
+    { at: "composer", title: "Write to everyone", text: "Without a name, design answers first unless the task is clearly another role's. The others react 👀." },
+    { at: "composer", title: "Name who must answer", text: "Start the message with @ and a role. Try it: type @ in the box and pick one. Nothing is sent." },
+    { at: "reply-in-thread", title: "Answers are in a thread", text: "The roles answer under your message. Reply in thread continues with the roles in it." },
+    { at: "role-qa", title: "Private chat with one role", text: "Click a role's name. Only that role reads the private chat." },
+    { at: "show-all-roles", before: () => direct("qa"), title: "Back to the whole team", text: "Show all roles returns to the feature chat." },
+  ] },
+  { id: "command", needs: true, title: "Run a command", about: "Repeatable work, such as writing an Issue or building it, runs the roles in order.", steps: [
+    { at: "composer", title: "Type /", text: "A list of commands appears. Try it: type / in the box. Only your own message starts a command." },
+    { at: "command-steps", before: () => ($("#steps").hidden = false), title: "It stops where you decide", text: "This bar shows the step and who is working. A command waits for you at a question, and nothing merges." },
+    { at: "tab-commands", before: () => settingsTab("commands"), title: "Change or add your own", text: "Settings, then Commands: each command is a file you can read, edit, copy or add." },
+  ] },
+  { id: "cost", needs: true, title: "See what it costs", about: "Tokens for each reply and each role, and how much of each AI is left.", steps: [
+    { at: "reply-tokens", title: "Each reply", text: "R is tokens read, W is tokens written. Point at it for the exact numbers." },
+    { at: "role-tokens", title: "Each role in this feature", text: "The same count, added up for the role in this feature." },
+    { at: "usage", title: "Usage left", text: "What remains of each AI. Point at one for each window and when it resets." },
+  ] },
+  { id: "agents", needs: true, title: "Keep working when an AI reaches its limit", about: "Give a role a primary agent and fallbacks; the next one picks up the same work.", steps: [
+    { at: "agents", title: "Agents", text: "Press Agents on a role to see what it runs on." },
+    { at: "models", before: () => ($("#editor").hidden = false), title: "Primary, then fallbacks", text: "The first agent is used first. When it is not available, the next one continues from the files. Try again checks it now." },
+    { at: "model-form", before: () => ($("#editor").hidden = false), title: "Add or change an agent", text: "Choose the AI, the model and the effort, then Add. A role has up to three fallbacks." },
+    { at: "role-cybersecurity", title: "Gray: needs fixing", text: "No agent of this role is available, so it waits for you. The other roles keep working." },
+  ] },
+  { id: "documents", needs: true, title: "Find what the team knows", about: "Every document the roles keep about the project, with search.", steps: [
+    { at: "documents", title: "Documents", text: "Opens every markdown document of the project." },
+    { at: "docs-search", before: () => page("docs"), title: "Search", text: "Search by title, summary or path." },
+    { at: "docs-tree", before: () => page("docs"), title: "One folder per role", text: "Each role writes only in its own folder. An open document links to the same feature in the others." },
+  ] },
+];
+
+function cards() {
+  const empty = document.body.classList.contains("empty");
+  $("#cards").innerHTML = TOURS.map((t) => {
+    const ready = !(t.needs && empty), n = t.steps.filter((s) => !(s.needs && empty)).length;
+    return `<div class="card" data-testid="tutorial-card-${t.id}"><h2>${t.title}</h2><p>${t.about}</p>
+      <div class="foot"><button type="button" data-start="${t.id}" data-testid="tutorial-start-${t.id}" ${ready ? "" : "disabled"}>Show me</button>
+      <span class="why">${ready ? `${n} steps` : "Needs a feature: create one first."}</span></div></div>`;
+  }).join("");
+}
+$("#cards").addEventListener("click", (e) => { if (e.target.dataset.start) startTour(e.target.dataset.start); });
+$("#first-run").addEventListener("click", () => startTour("project"));
+
+// ---- The tour -----------------------------------------------------------
+let steps = [], at = 0, on = false;
+function startTour(id) {
+  const empty = document.body.classList.contains("empty");
+  steps = TOURS.find((t) => t.id === id).steps.filter((s) => !(s.needs && empty));
+  at = 0; on = true; $("#tour").hidden = false; show();
+}
+function endTour() {
+  if (!on) return;
+  on = false; $("#tour").hidden = true; $("#tab-tutorial").focus();
+}
+function show() {
+  const step = steps[at];
+  reset(); if (step.before) step.before();
+  $("#pop-title").textContent = step.title;
+  $("#pop-text").textContent = step.text;
+  $("#pop-count").textContent = `Step ${at + 1} of ${steps.length}`;
+  $("#tour-back").disabled = at === 0;
+  $("#tour-next").textContent = at === steps.length - 1 ? "Done" : "Next";
+  target(step.at).scrollIntoView({ block: "nearest" });
+  place(); $("#tour-next").focus();
+}
+function place() {
+  if (!on) return;
+  const el = target(steps[at].at), r = el.getBoundingClientRect(), pad = 5, W = innerWidth, H = innerHeight;
+  const box = { l: Math.max(0, r.left - pad), t: Math.max(0, r.top - pad), r: Math.min(W, r.right + pad), b: Math.min(H, r.bottom + pad) };
+  const [top, bottom, left, right] = $$(".dim");
+  top.style.cssText = `left:0;top:0;width:${W}px;height:${box.t}px`;
+  bottom.style.cssText = `left:0;top:${box.b}px;width:${W}px;height:${H - box.b}px`;
+  left.style.cssText = `left:0;top:${box.t}px;width:${box.l}px;height:${box.b - box.t}px`;
+  right.style.cssText = `left:${box.r}px;top:${box.t}px;width:${W - box.r}px;height:${box.b - box.t}px`;
+  $("#ring").style.cssText = `left:${box.l}px;top:${box.t}px;width:${box.r - box.l}px;height:${box.b - box.t}px`;
+  const pop = $("#pop"), pw = pop.offsetWidth, ph = pop.offsetHeight, gap = 12;
+  const clamp = (v, max) => Math.max(8, Math.min(v, max - 8));
+  let x, y;
+  if (box.b + gap + ph <= H - 8) { x = clamp(box.l, W - pw); y = box.b + gap; }
+  else if (box.t - gap - ph >= 8) { x = clamp(box.l, W - pw); y = box.t - gap - ph; }
+  else if (box.r + gap + pw <= W - 8) { x = box.r + gap; y = clamp(box.t, H - ph); }
+  else { x = Math.max(8, box.l - gap - pw); y = clamp(box.t, H - ph); }
+  pop.style.left = x + "px"; pop.style.top = y + "px";
+}
+const next = () => (at === steps.length - 1 ? endTour() : (at++, show()));
+const back = () => { if (at > 0) { at--; show(); } };
+$("#tour-next").addEventListener("click", next);
+$("#tour-back").addEventListener("click", back);
+$("#tour-end").addEventListener("click", endTour);
+addEventListener("resize", place);
+addEventListener("keydown", (e) => {
+  if (!on) return;
+  if (e.key === "Escape") endTour();
+  // Arrows move the tour only when the owner is not typing in the control it points at.
+  if (/^(TEXTAREA|INPUT|SELECT)$/.test(document.activeElement.tagName)) return;
+  if (e.key === "ArrowRight") next();
+  if (e.key === "ArrowLeft") back();
+});
+
+cards();
+</script>
+</body>
+</html>
