@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Wireframe: tutorial</title>
-<!-- owner: design · feature: tutorial · updated: 2026-12-26 · verified: e5dd248 · status: approved by the owner 2026-12-26; revised after qa's review of Issue 37 -->
+<!-- owner: design · feature: tutorial · updated: 2026-12-26 · verified: e5dd248 · status: approved by the owner 2026-12-26; revised after qa's review of Issue 37; built in src/renderer/tutorial.ts, where an answer and its tokens are in the Thread panel, not in the chat as drawn here -->
 <style>
   :root { --bg:#14161a; --panel:#1b1e24; --line:#4a5261; --text:#e8eaed; --muted:#9aa3b2; --green:#3fb950; --red:#f85149; --gray:#6e7681; color-scheme:dark; }
   * { box-sizing:border-box; }
@@ -264,8 +264,8 @@ const ROLES = [
 ];
 const COMMANDS = ["/issue", "/review-issue", "/implement", "/review-pr", "/brainstorm", "/my-doc", "/pentest"];
 
-$("#roles").innerHTML = ROLES.map((r) => `
-  <li class="role" data-tutorial-target="role-${r.name}">
+$("#roles").innerHTML = ROLES.map((r, n) => `
+  <li class="role" ${n === 0 ? 'data-tutorial-target="role-row"' : r.state === "" ? 'data-tutorial-target="role-gray"' : ""}>
     <div class="name"><span class="dot ${r.state}"></span><button type="button" class="who-btn" data-direct="${r.name}" title="Private chat with ${r.name}">${r.name}</button><span class="state">${r.word}</span><span class="spacer"></span>
       <button type="button">Compact</button><button type="button" data-agents="${r.name}" ${r.name === "dev" ? 'data-tutorial-target="agents"' : ""}>Agents</button></div>
     <div class="role-tokens" ${r.name === "dev" ? 'data-tutorial-target="role-tokens"' : ""}>this feature ${r.tokens}</div>
@@ -329,7 +329,7 @@ const TOURS = [
   { id: "sign-in", title: "Sign in to your AIs", about: "See which AI can work, and sign in to one that cannot.", steps: [
     { at: "settings", title: "Open Settings", text: "The AIs the team runs on are listed under Settings." },
     { at: "tab-clis", before: () => settingsTab("clis"), title: "CLIs", text: "Each AI shows logged in, logged out or not installed." },
-    { at: "cli-list", before: () => settingsTab("clis"), title: "Sign in in its terminal", text: "A logged-out AI has an Open button: press it and sign in there. The app never reads or keeps your subscription token." },
+    { at: "cli-list", before: () => settingsTab("clis"), title: "Sign in in its terminal", text: "A logged-out AI has a Sign in button: press it and sign in there. The app never reads or keeps your subscription token." },
   ] },
   { id: "project", title: "Create a project and a feature", about: "A project is a folder on this Mac. A feature is one piece of work with its own chat.", steps: [
     { at: "new-project", title: "New project", text: "Press New to add a project." },
@@ -341,7 +341,7 @@ const TOURS = [
     { at: "composer", title: "Write to everyone", text: "Without a name, design answers first unless the task is clearly another role's. The others react 👀." },
     { at: "composer", title: "Name who must answer", text: "Start the message with @ and a role. Try it: type @ in the box and pick one. Nothing is sent.", try: true },
     { at: "reply-in-thread", title: "Answers are in a thread", text: "The roles answer under your message. Reply in thread continues with the roles in it." },
-    { at: "role-qa", title: "Private chat with one role", text: "Click a role's name. Only that role reads the private chat. Show all roles brings you back." },
+    { at: "role-row", title: "Private chat with one role", text: "Click a role's name. Only that role reads the private chat. Show all roles brings you back." },
   ] },
   { id: "command", needs: true, title: "Run a command", about: "Repeatable work, such as writing an Issue or building it, runs the roles in order.", steps: [
     { at: "composer", title: "Type /", text: "A list of commands appears. Try it: type / in the box. Only your own message starts a command.", try: true },
@@ -357,7 +357,7 @@ const TOURS = [
     { at: "agents", title: "Agents", text: "Press Agents on a role to see what it runs on." },
     { at: "models", before: () => ($("#editor").hidden = false), title: "Primary, then fallbacks", text: "The first agent is used first. When it is not available, the next one continues from the files. Try again checks it now." },
     { at: "model-form", before: () => ($("#editor").hidden = false), title: "Add or change an agent", text: "Choose the AI, the model and the effort, then Add. A role has up to three fallbacks." },
-    { at: "role-cybersecurity", title: "Gray: needs fixing", text: "No agent of this role is available, so it waits for you. The other roles keep working." },
+    { at: "role-gray", title: "Gray: needs fixing", text: "No agent of this role is available, so it waits for you. The other roles keep working." },
   ] },
   { id: "documents", needs: true, title: "Find what the team knows", about: "Every document the roles keep about the project, with search.", steps: [
     { at: "documents", title: "Documents", text: "Opens every markdown document of the project." },

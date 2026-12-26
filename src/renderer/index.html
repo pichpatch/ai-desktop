@@ -14,8 +14,8 @@
     <button id="show-projects" type="button" class="edge left" aria-controls="panel-projects" title="Show projects" aria-label="Show projects" hidden>›</button>
     <div id="view-team" class="view">
       <aside id="panel-projects">
-        <header><h1>Projects</h1><button id="new-project" type="button">New</button><button id="toggle-projects" type="button" class="panel-toggle" aria-controls="panel-projects" title="Hide projects" aria-label="Hide projects">‹</button></header>
-        <form id="project-form" hidden>
+        <header><h1>Projects</h1><button id="new-project" type="button" data-tutorial-target="new-project">New</button><button id="toggle-projects" type="button" class="panel-toggle" aria-controls="panel-projects" title="Hide projects" aria-label="Hide projects">‹</button></header>
+        <form id="project-form" data-tutorial-target="project-form" hidden>
           <input id="project-name" placeholder="Name" aria-label="Project name" maxlength="100" required />
           <textarea id="project-brief" placeholder="Brief (what is this project?)" aria-label="Project brief" rows="3" maxlength="4000"></textarea>
           <button id="project-folder" type="button">Choose folder…</button>
@@ -25,17 +25,18 @@
         <ul id="projects"></ul>
         <footer>
           <button id="skills-error" type="button" role="alert" hidden>⚠ Skills folder needs setup</button>
-          <button id="tab-settings" type="button" aria-pressed="false">⚙ Settings</button>
+          <button id="tab-tutorial" type="button" aria-pressed="false" data-testid="tutorial-open">? Tutorial</button>
+          <button id="tab-settings" type="button" aria-pressed="false" data-tutorial-target="settings">⚙ Settings</button>
         </footer>
       </aside>
       <main id="center">
         <div id="page-chat" class="page">
         <div id="channel-head" hidden><strong id="channel-name"></strong><span id="channel-about" class="small"></span></div>
         <div id="chat" aria-live="polite"></div>
-        <div id="steps" role="status" hidden></div>
+        <div id="steps" role="status" data-tutorial-target="command-steps" hidden></div>
         <div id="bar" role="status" hidden></div>
         <ul id="command-list" hidden></ul>
-        <form id="composer">
+        <form id="composer" data-tutorial-target="composer">
           <textarea id="message" rows="3" aria-label="Message" placeholder="Message dev, start with @role, or type / for commands"></textarea>
           <button type="submit">Send</button>
         </form>
@@ -43,20 +44,30 @@
         <div id="page-docs" class="page" hidden>
           <div class="subnav">
             <button id="docs-back" type="button">← Back to chat</button>
-            <input id="docs-search" type="search" placeholder="Search title, summary or path" aria-label="Search documents" />
+            <input id="docs-search" data-tutorial-target="docs-search" type="search" placeholder="Search title, summary or path" aria-label="Search documents" />
             <button id="docs-reload" type="button">Refresh</button>
           </div>
           <div id="docs-body">
-            <div id="docs-tree" role="navigation" aria-label="Documents"></div>
+            <div id="docs-tree" role="navigation" aria-label="Documents" data-tutorial-target="docs-tree"></div>
             <article id="docs-page"></article>
+          </div>
+        </div>
+        <div id="page-tutorial" class="page" data-testid="tutorial-page" hidden>
+          <div class="subnav">
+            <button id="tutorial-back" type="button">← Back to chat</button>
+          </div>
+          <div id="tutorial-body">
+            <h1>Tutorial</h1>
+            <p class="small">Each tour points at the real controls, one step at a time. A tour sends no message and changes nothing, so it uses no quota.</p>
+            <div id="tutorial-cards"></div>
           </div>
         </div>
         <div id="page-settings" class="page" hidden>
           <div class="subnav">
             <button id="tab-team" type="button">← Back to chat</button>
             <button id="tab-general" type="button" class="tab" aria-pressed="true">General</button>
-            <button id="tab-commands" type="button" class="tab" aria-pressed="false">Commands</button>
-            <button id="tab-clis" type="button" class="tab" aria-pressed="false">CLIs</button>
+            <button id="tab-commands" type="button" class="tab" aria-pressed="false" data-tutorial-target="tab-commands">Commands</button>
+            <button id="tab-clis" type="button" class="tab" aria-pressed="false" data-tutorial-target="tab-clis">CLIs</button>
           </div>
     <div id="view-settings" class="view">
       <aside>
@@ -257,7 +268,7 @@
         <h1>AI Desktop</h1>
         <button id="refresh" type="button">Check again</button>
       </header>
-      <ul id="clis" aria-live="polite"></ul>
+      <ul id="clis" aria-live="polite" data-tutorial-target="cli-list"></ul>
       <section class="folder">
         <span class="label">Open in folder</span>
         <span id="folder"></span>
@@ -297,8 +308,8 @@
           <p id="docs-error" class="warning" role="alert"></p>
           <div id="session-box"></div>
           <p id="editor-warning" class="warning" hidden></p>
-          <ol id="models"></ol>
-          <form id="model-form">
+          <ol id="models" data-tutorial-target="models"></ol>
+          <form id="model-form" data-tutorial-target="model-form">
             <select id="model-cli" aria-label="AI">
               <option value="claude">claude</option>
               <option value="codex">codex</option>
@@ -320,8 +331,17 @@
           </form>
           <button id="refresh-skill" type="button" title="A new session now, from this role's skill, its context files and the conversation">Refresh skill</button>
         </section>
-        <div id="usage" aria-label="Usage left"></div>
+        <div id="usage" aria-label="Usage left" data-tutorial-target="usage"></div>
       </aside>
+    </div>
+    <div id="tour" hidden>
+      <div class="tour-dim"></div><div class="tour-dim"></div><div class="tour-dim"></div><div class="tour-dim"></div>
+      <div id="tour-ring"></div>
+      <div id="tour-box" role="dialog" aria-labelledby="tour-title" aria-describedby="tour-text" data-testid="tour-step">
+        <div class="line"><h2 id="tour-title"></h2><span id="tour-count" class="small"></span></div>
+        <p id="tour-text"></p>
+        <div class="line"><button id="tour-end" type="button" data-testid="tour-end">End tour</button><button id="tour-back" type="button" data-testid="tour-back">Back</button><button id="tour-next" type="button" data-testid="tour-next">Next</button></div>
+      </div>
     </div>
     <script src="vendor/xterm.js"></script>
     <script src="vendor/addon-fit.js"></script>
@@ -332,5 +352,6 @@
     <script src="docs.js"></script>
     <script src="settings.js"></script>
     <script src="catalog.js"></script>
+    <script type="module" src="tutorial.js"></script>
   </body>
 </html>

@@ -1,6 +1,10 @@
 // Drives the built Team view with stand-in CLIs: no model, quota or real project is used.
 // Run: pnpm smoke:team [output folder]
-const { app, BrowserWindow, dialog, safeStorage, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } = require("electron");
+// Every request the window makes of the main process is noted, for the tutorial's check that a tour only reads.
+const asked = [];
+const handle = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = (channel, run) => handle(channel, (...args) => (asked.push(channel), run(...args)));
 // Nothing is opened for real: the addresses handed to the browser are noted.
 const opened = [];
 shell.openExternal = async (url) => void opened.push(url);
@@ -64,6 +68,14 @@ require("../dist/main/team/app.js").TeamApp.prototype.ready = async () => ({ ok:
 const calls = [];
 require("../dist/main/team/app.js").TeamApp.prototype.run = function (spec, onUpdate) {
   const app = this;
+  // The tutorial's section needs an answer that says what it cost; no earlier check sees it.
+  if (spec.prompt.includes("tutorial tokens") && spec.role === "design") {
+    // The count comes as it does from a CLI: an update during the run.
+    onUpdate({ tokens: true, read: 12300, write: 850 });
+    const result = new Promise((done) => setTimeout(() => done({ reply: "Counted.", sessionId: "t" }), 100));
+    void result.then(() => app.ran());
+    return { result, stop: () => {} };
+  }
   // A command's calls answer at once and are not counted.
   if (spec.prompt.includes("Command /")) return { result: Promise.resolve({ reply: "Written." }), stop: () => {} };
   // A role that was not named only looks: it reacts and stays out.
@@ -112,6 +124,27 @@ async function main() {
   // The chat and the thread panel beside it: replies are in the thread.
   const chat = "(document.getElementById('chat').innerText + document.getElementById('thread-messages').innerText)";
   const send = (text) => page(`document.getElementById('message').value = ${JSON.stringify(text)}; document.getElementById('composer').requestSubmit()`);
+
+  // The tutorial (Issue #37), before any project: the first two cards only, and the tour of the project form.
+  const tourOn = "!document.getElementById('tour').hidden";
+  const tourCount = "document.getElementById('tour-count').textContent";
+  const tourPress = (id) => page(`document.getElementById('tour-${id}').click(); true`);
+  const startButton = (id) => `document.querySelector('[data-testid=tutorial-start-${id}]')`;
+  await until("!!document.querySelector('[data-testid=tutorial-first-run] button')", "TC-25 with no chat open the notice offers Show me how");
+  await page("document.getElementById('tab-tutorial').click(); true");
+  await until(`!document.getElementById('page-tutorial').hidden && !${startButton("sign-in")}.disabled && !${startButton("project")}.disabled`, "TC-04 the first two cards are ready with no project");
+  if (!(await page(`['talk', 'command', 'cost', 'agents', 'documents'].every((id) => { const b = document.querySelector('[data-testid=tutorial-start-' + id + ']'); b.click(); return b.disabled && b.nextElementSibling.textContent === 'Needs a feature: create one first.'; }) && document.getElementById('tour').hidden`))) failed.push("TC-26 a card that needs a feature is disabled, says why and starts nothing");
+  await page("document.getElementById('tutorial-back').click(); true");
+  await page("document.querySelector('[data-testid=tutorial-first-run] button').click(); true");
+  await until(`${tourOn} && ${tourCount} === 'Step 1 of 2' && document.getElementById('tour-ring').dataset.at === 'new-project'`, "TC-25 Show me how starts the project tour with 2 steps");
+  await tourPress("next");
+  await until(`${tourCount} === 'Step 2 of 2' && !document.getElementById('project-form').hidden && document.getElementById('tour-next').textContent === 'Done'`, "the second step shows the project form");
+  await shot("team-tour-first-run.png");
+  await tourPress("next");
+  await until(`!${tourOn} && document.getElementById('project-form').hidden && !document.getElementById('page-chat').hidden`, "TC-40 Done puts the form away and stays on the chat");
+  await page("teamView.sessionError = 'no session'; drawChat(teamView); true");
+  if (await page("!!document.querySelector('#chat button')")) failed.push("TC-26 an error in place of the notice has no Show me how");
+  await page("drawTeam().then(() => true)");
 
   await page("document.getElementById('new-project').click(); document.getElementById('project-name').value = 'Demo'; document.getElementById('project-folder').click()");
   await sleep(300);
@@ -466,6 +499,215 @@ async function main() {
   await sleep(300);
   await shot("team-roles-panel.png");
   if (!(await page("document.getElementById('skills-error').hidden && typeof team.pathForFile === 'function'"))) failed.push("no skills error, and dropped files have a path");
+
+  await tutorial({ window, page, until, shot, click, typed, keyDown, send, tourOn, tourCount, tourPress, startButton });
+}
+
+/** The tutorial (Issue #37) in a feature with answers: the page, every tour, and that a tour changes nothing. */
+async function tutorial({ window, page, until, shot, click, typed, keyDown, send, tourOn, tourCount, tourPress, startButton }) {
+  const TOURS = ["sign-in", "project", "talk", "command", "cost", "agents", "documents"];
+  // What a tour may ask of the main process: reads only.
+  const READS = ["team-view", "team-docs", "team-read-doc", "team-command-files", "team-settings", "team-agy-models", "status", "folder"];
+  const entries = "document.querySelectorAll('#chat .entry, #thread-messages .entry').length";
+  const stored = "JSON.stringify([localStorage.getItem('panel-projects'), localStorage.getItem('panel-roles')])";
+  const rect = (code) => `(({ left, top, right, bottom }) => ({ left, top, right, bottom }))(${code}.getBoundingClientRect())`;
+  // The ring is on the control, 5 px around it and inside the window; the step box is inside the window and clear of the ring.
+  const ringOn = (at) => `(() => { const c = document.querySelector('[data-tutorial-target="${at}"]').getBoundingClientRect(), r = document.getElementById('tour-ring').getBoundingClientRect(); const near = (a, b) => Math.abs(a - b) < 2; return near(r.left, Math.max(0, c.left - 5)) && near(r.top, Math.max(0, c.top - 5)) && near(r.right, Math.min(innerWidth, c.right + 5)) && near(r.bottom, Math.min(innerHeight, c.bottom + 5)); })()`;
+  const boxClear = "(() => { const b = document.getElementById('tour-box').getBoundingClientRect(), r = document.getElementById('tour-ring').getBoundingClientRect(); return b.left >= 8 && b.top >= 8 && b.right <= innerWidth - 8 && b.bottom <= innerHeight - 8 && (b.right <= r.left || b.left >= r.right || b.bottom <= r.top || b.top >= r.bottom); })()";
+  const at = "document.getElementById('tour-ring').dataset.at";
+  const start = async (id) => {
+    await page("showView('tutorial'); true");
+    await until(`!${startButton(id)}.disabled`, `the ${id} card is ready`);
+    await page(`${startButton(id)}.click(); true`);
+    await until(tourOn, `the ${id} tour starts`);
+    await sleep(60);
+  };
+  const end = async () => {
+    await tourPress("end");
+    await until(`!${tourOn}`, "End tour ends it");
+  };
+  // Real input, as the owner's hand gives it: a script's click() still reaches a control that is held.
+  const realClick = async ([x, y]) => {
+    for (const type of ["mouseDown", "mouseUp"]) window.webContents.sendInputEvent({ type, x: Math.round(x), y: Math.round(y), button: "left", clickCount: 1 });
+    await sleep(150);
+  };
+  const realKey = async (keyCode) => {
+    for (const type of ["keyDown", "char", "keyUp"]) window.webContents.sendInputEvent({ type, keyCode });
+    await sleep(150);
+  };
+  const centre = (code) => page(`(() => { const r = ${code}.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+  const target = (name) => `document.querySelector('[data-tutorial-target="${name}"]')`;
+
+  // Back in the feature's chat with no role's Agents open, and an answer that says what it cost.
+  await page("edit(''); true");
+  await page("[...document.querySelectorAll('#bar button')].find((b) => b.textContent === 'Show all roles')?.click(); true");
+  await until("!document.getElementById('channel-name').textContent.startsWith('@')", "the feature chat is back");
+  await send("@design tutorial tokens");
+  await until(`!!${target("reply-tokens")} && !!${target("role-tokens")}`, "TC-45 an answer and its role show their tokens");
+
+  // TC-11: the page opens from the chat, Documents and Settings, and Back returns to the chat.
+  for (const from of ["document.getElementById('tutorial-back')", target("documents"), "document.getElementById('tab-settings')"]) {
+    await page(`${from}.click(); true`);
+    await sleep(150);
+    await click("tab-tutorial");
+    await until("!document.getElementById('page-tutorial').hidden && document.getElementById('page-chat').hidden && document.getElementById('page-docs').hidden && document.getElementById('page-settings').hidden && document.getElementById('tab-tutorial').getAttribute('aria-pressed') === 'true' && document.getElementById('tab-settings').getAttribute('aria-pressed') === 'false' && document.querySelectorAll('.tutorial-card').length === 7", "TC-11 the Tutorial page opens with seven cards, its button pressed and Settings not");
+  }
+  await sleep(300);
+  await shot("team-tutorial.png");
+  await click("tutorial-back");
+  // Documents opened the project's own chat: the feature's is opened again.
+  await page("document.querySelector('.sessions button').click(); true");
+  await until("document.getElementById('channel-name').textContent === '#Feature 1'", "the feature chat is open again");
+  await until("document.getElementById('page-tutorial').hidden && !document.getElementById('page-chat').hidden && document.getElementById('tab-tutorial').getAttribute('aria-pressed') === 'false'", "TC-11 Back to chat returns to the chat");
+
+  // TC-12, TC-47: leaving an unsaved command for the tutorial asks first, as leaving it always did.
+  await click("tab-settings");
+  await click("tab-commands");
+  await until("document.getElementById('command-text').value.length > 0", "a command file is open");
+  await page("document.getElementById('command-text').value += '\\n# edit'; window.confirm = () => false; true");
+  await click("tab-tutorial");
+  if (!(await page("document.getElementById('page-tutorial').hidden && document.getElementById('command-text').value.endsWith('# edit')"))) failed.push("TC-12 Cancel stays on the command and keeps the edit");
+  await page("window.confirm = () => true; true");
+  await click("tab-tutorial");
+  if (!(await page("!document.getElementById('page-tutorial').hidden && !document.getElementById('command-text').value.endsWith('# edit')"))) failed.push("TC-47 OK opens the Tutorial page and drops the edit");
+
+  // TC-13: a control's name is on at most one element, and on exactly one for what is always there.
+  const always = ["settings", "tab-clis", "cli-list", "new-project", "project-form", "new-feature", "feature-row", "composer", "reply-in-thread", "role-row", "command-steps", "tab-commands", "reply-tokens", "role-tokens", "usage", "agents", "models", "model-form", "documents", "docs-search", "docs-tree"];
+  const counts = await page(`Object.fromEntries(${JSON.stringify([...always, "role-gray"])}.map((name) => [name, document.querySelectorAll('[data-tutorial-target="' + name + '"]').length]))`);
+  for (const name of always) if (counts[name] !== 1) failed.push(`TC-13 ${name} is on ${counts[name]} elements`);
+  if (counts["role-gray"] > 1) failed.push("TC-13 role-gray is on more than one element");
+
+  // TC-09, TC-38: every tour to Done, then each ended at its first step. Nothing but reads is asked, nothing stored changes.
+  const before = { asked: asked.length, stored: await page(stored), entries: await page(entries), right: await page("document.getElementById('menu-roles').getAttribute('aria-expanded')") };
+  const steps = {};
+  for (const id of TOURS) {
+    await start(id);
+    steps[id] = await page(tourCount);
+    for (let n = 0; n < 6 && (await page(tourOn)); n++) {
+      const name = await page(at);
+      await sleep(250);
+      if (!(await page(`${ringOn(name)} && ${boxClear} && document.activeElement === document.getElementById('tour-next')`))) failed.push(`TC-15 ${id} step ${n + 1}: the ring is on ${name}, the box is clear of it and focus is on Next`);
+      if (id === "agents" && n === 1) await shot("team-tour.png");
+      await tourPress("next");
+      await sleep(60);
+    }
+    if (!(await page(`!${tourOn} && !document.getElementById('page-tutorial').hidden && document.getElementById('project-form').hidden && document.getElementById('editor').hidden && document.activeElement === document.getElementById('tab-tutorial')`))) failed.push(`TC-38 Done of ${id} returns to the Tutorial page with nothing left open and focus on its button`);
+    await start(id);
+    await end();
+  }
+  const want = { "sign-in": "Step 1 of 3", project: "Step 1 of 4", talk: "Step 1 of 4", command: "Step 1 of 2", cost: "Step 1 of 3", agents: "Step 1 of 3", documents: "Step 1 of 3" };
+  if (JSON.stringify(steps) !== JSON.stringify(want)) failed.push(`TC-29, TC-45 the tours have the steps that are there: ${JSON.stringify(steps)}`);
+  const writes = asked.slice(before.asked).filter((channel) => !READS.includes(channel));
+  if (writes.length) failed.push(`TC-09 a tour asked for more than reads: ${[...new Set(writes)].join()}`);
+  if ((await page(stored)) !== before.stored || (await page(entries)) !== before.entries || (await page("document.getElementById('menu-roles').getAttribute('aria-expanded')")) !== before.right) failed.push("TC-09, TC-38 the tours left the stored panels, the chat and the right panel as they were");
+
+  // TC-39, TC-44, TC-48, TC-20: a draft is put aside in a "Try it" step, a role is completed, and nothing is sent.
+  await click("tutorial-back");
+  await typed("abc");
+  await start("talk");
+  await tourPress("next");
+  await until(`${tourCount} === 'Step 2 of 4' && document.getElementById('message').value === ''`, "TC-44 the message box is empty in a Try it step");
+  await page("document.getElementById('message').focus(); true");
+  await typed("@d");
+  await until("!document.getElementById('command-list').hidden", "TC-19 typing @ shows the roles in the tour");
+  await sleep(250);
+  if (!(await page(`${boxClear} && document.getElementById('tour-ring').getBoundingClientRect().top <= document.getElementById('command-list').getBoundingClientRect().top`))) failed.push("TC-19 the ring holds the open list and the step box is clear of it");
+  await keyDown("Tab");
+  await until("document.getElementById('message').value === '@dev '", "TC-48 Tab completes the role in the tour");
+  const sent = asked.length;
+  await typed("@dev hi");
+  window.webContents.focus();
+  await realKey("Enter");
+  await realClick(await centre("document.querySelector('#composer button')"));
+  await end();
+  await start("command");
+  await page("document.getElementById('message').focus(); true");
+  await typed("/note");
+  await realKey("Enter");
+  if (asked.slice(sent).some((channel) => channel === "team-send" || channel === "team-command") || (await page(entries)) !== before.entries || (await page("!document.getElementById('steps').hidden"))) failed.push("TC-20 Enter and Send in a Try it step send nothing and start no command");
+
+  // TC-43: at the smallest window every row of the list that is in view is on top, not under the dim or the step box.
+  const size = window.getContentSize();
+  window.setContentSize(900, 560);
+  await sleep(400);
+  await typed("/");
+  await until("document.querySelectorAll('#command-list li').length >= 7", "TC-19 typing / lists the commands in the tour");
+  await sleep(250);
+  if (!(await page(`${boxClear} && (() => { const list = document.getElementById('command-list'), box = list.getBoundingClientRect(); return [...list.children].every((row) => { const r = row.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; return y < box.top || y > box.bottom || row.contains(document.elementFromPoint(x, y)); }) && [[box.left + 3, box.top + 3], [box.right - 3, box.bottom - 3]].every(([x, y]) => list.contains(document.elementFromPoint(x, y))); })()`))) failed.push("TC-43 at 900 × 560 the list is on top of the dim and clear of the step box");
+  await shot("team-tour-try-it.png");
+  await end();
+  window.setContentSize(...size);
+  await sleep(300);
+  if (!(await page("document.getElementById('message').value === 'abc'"))) failed.push("TC-39 the draft is back after the tour");
+  await typed("");
+
+  // TC-22: a real click and a real Enter on the ringed control do nothing.
+  await start("agents");
+  const held = asked.length;
+  await realClick(await centre(target("agents")));
+  if (!(await page(`document.getElementById('editor').hidden && ${tourCount} === 'Step 1 of 3'`))) failed.push("TC-22 a real click on the ringed Agents button opens nothing");
+  await end();
+  await start("talk");
+  for (let n = 0; n < 3; n++) await tourPress("next");
+  await until(`${at} === 'role-row'`, "the talk tour reaches the role");
+  await sleep(250);
+  await realClick(await centre(target("role-row")));
+  // TC-32: the row is drawn again while it is ringed, and the ring is on the new one.
+  await page("drawRoles(teamView); true");
+  await sleep(250);
+  if (!(await page(ringOn("role-row")))) failed.push("TC-32 the ring follows a role row that is drawn again");
+  await end();
+  if (asked.slice(held).some((channel) => !READS.includes(channel)) || (await page("document.getElementById('channel-name').textContent.startsWith('@')"))) failed.push("TC-22 a real click on a ringed control asks nothing and opens no private chat");
+
+  // TC-50, TC-46: the cost tour shows the thread for the answer's count, then the roles, and puts the panel back.
+  await start("cost");
+  await sleep(300);
+  if (!(await page(`!document.getElementById('panel-thread').hidden && document.getElementById('view-team').classList.contains('thread-open') && ${ringOn("reply-tokens")}`))) failed.push("TC-50 step 1 shows the Thread panel with the ring on the answer's tokens");
+  await page("document.getElementById('thread-messages').scrollTop -= 40; true");
+  await sleep(250);
+  if (!(await page(ringOn("reply-tokens")))) failed.push("TC-46 the ring follows the count when the thread scrolls");
+  await tourPress("next");
+  await sleep(300);
+  if (!(await page(`!document.getElementById('panel-roles').hidden && document.getElementById('panel-thread').hidden && ${ringOn("role-tokens")}`))) failed.push("TC-50 step 2 shows the Roles panel with the ring on the role's tokens");
+  await end();
+  if ((await page(stored)) !== before.stored || (await page("document.getElementById('menu-roles').getAttribute('aria-expanded')")) !== before.right) failed.push("TC-50 the end puts the right panel and what is stored back");
+
+  // TC-51: with the right panels hidden a step slides Roles in, and the ring is on the control when it stops.
+  await click("tutorial-back");
+  await click("toggle-roles");
+  await sleep(300);
+  await start("agents");
+  await sleep(300);
+  if (!(await page(ringOn("agents")))) failed.push("TC-51 the ring is on the control after the panel has slid in");
+  await end();
+  await sleep(300);
+  if (!(await page("document.getElementById('menu-roles').getAttribute('aria-expanded') === 'false' && localStorage.getItem('panel-roles') === 'hidden'"))) failed.push("TC-38 a hidden Roles panel is hidden again after the tour");
+  await click("menu-roles");
+
+  // TC-45, TC-30: a command waiting at its question gives the command tour its middle step; closing it moves the tour on.
+  await click("tutorial-back");
+  await send("/note");
+  await until("!document.getElementById('steps').hidden && document.getElementById('steps').innerText.includes('Keep')", "the command waits at its question");
+  await start("command");
+  if ((await page(tourCount)) !== "Step 1 of 3") failed.push("TC-45 a waiting command gives the command tour 3 steps");
+  await tourPress("next");
+  await sleep(250);
+  if (!(await page(`${at} === 'command-steps' && ${ringOn("command-steps")}`))) failed.push("TC-45 step 2 rings the steps bar");
+  await page("[...document.querySelectorAll('#steps button')].find((b) => b.textContent === 'Keep').click(); true");
+  await until("document.getElementById('steps').innerText.includes('done')", "the command ends");
+  await page("[...document.querySelectorAll('#steps button')].find((b) => b.textContent === 'Close').click(); true");
+  await until(`${at} === 'tab-commands' && ${tourCount} === 'Step 2 of 2'`, "TC-30 the tour moves on when its control goes away");
+  await end();
+
+  // TC-18: Escape ends a tour, and with the projects panel hidden focus goes to what brings it back.
+  await click("tutorial-back");
+  await click("toggle-projects");
+  await sleep(300);
+  await page("tutorialHooks.start('sign-in'); true");
+  await until(tourOn, "a tour starts with the projects panel hidden");
+  await page("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); true");
+  await until(`!${tourOn} && document.getElementById('panel-projects').inert && document.activeElement === document.getElementById('show-projects')`, "TC-18 Escape ends the tour, the panel is hidden again and focus is on its edge button");
+  await click("show-projects");
 }
 
 main()

@@ -3,7 +3,7 @@ title: Technical documents
 summary: Index of dev's technical documents for AI Desktop, one line per file with the words to search for
 owner: dev
 feature: project
-updated: 2026-12-23
+updated: 2026-12-26
 verified: fbe2019
 ---
 
@@ -21,5 +21,6 @@ Start with [project.md](project.md), then the document of the feature you need. 
 - [commands-run.md](commands-run.md) — how a command runs: steps, review rounds, discussions, questions to the owner, branches, PRs, git and gh; search words: CommandRunner, command-run.ts, consult, discuss, github.ts, endings, ai-desktop/issue-N branch, pentest target
 - [skill-index.md](skill-index.md) — built-in and own roles, building a role's skill file, Sync, sub-agents, the skill index and installing official skills safely; search words: roles.ts, skills.ts, sub-agents, skill-index, catalog, plug-in, {BASE}, replace list, .edited.md, settings.ts
 - [documents.md](documents.md) — each role's documents folder per project, the template block, reports after a turn, the Documents tree; search words: docs.ts, DOC_TEMPLATE, frontMatter, templateProblems, no template, index check, broken link, renderer docs.ts
+- [tutorial.md](tutorial.md) — the Tutorial page and its tours: the content table, the pure rules, the shell, the control names; search words: tutorial-core.ts, tutorial.ts, TOURS, runTour, placeBox, data-tutorial-target, tutorialHooks, Show me, Try it
 - [note.md](note.md) — owner preferences and where this repository differs from the dev-team conventions; search words: pnpm, yarn, conventions, exceptions, plan.md, sessions.md, research.md
 - [infra/README.md](infra/README.md) — index of runbooks: build, run and test; search words: infra, runbook
