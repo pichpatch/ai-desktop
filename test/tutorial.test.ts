@@ -1,5 +1,7 @@
 // The tutorial's rules (Issue #37): its content, which steps and cards are available, where the
 // step box goes, the keys, and what a tour may do to the app. No page is needed for any of them.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ENDED, GAP, MARGIN, type Rect, SHOWS, TOURS, type TourStep, availableSteps, cardState, nextIndex, nextLabel, placeBox, runTour, stepCount } from "../src/renderer/tutorial-core";
 
@@ -7,7 +9,34 @@ const tour = (id: string) => TOURS.find((t) => t.id === id)!;
 const all = (): boolean => true;
 const without = (...gone: string[]) => (at: string): boolean => !gone.includes(at);
 
+// The wireframe the owner confirmed: every card and step is written there as it is here.
+const demo = readFileSync(join(__dirname, "../docs/business/ui-system/tutorial.html"), "utf8");
+
 describe("tutorial content", () => {
+  it("TC-01 TC-02 every card and step has the id, control, title and text of the confirmed demo, in its order", () => {
+    let from = 0;
+    const next = (text: string): void => {
+      const found = demo.indexOf(JSON.stringify(text), from);
+      expect(found, `${text} is in the demo, after what comes before it`).toBeGreaterThan(-1);
+      from = found;
+    };
+    for (const t of TOURS) {
+      next(t.id);
+      next(t.title);
+      next(t.about);
+      for (const step of t.steps) {
+        from = demo.indexOf(`{ at: ${JSON.stringify(step.at)}`, from);
+        expect(from, `${t.id}: a step at ${step.at}`).toBeGreaterThan(-1);
+        next(step.title);
+        next(step.text);
+      }
+    }
+    // The demo has no card or step that is missing here.
+    expect(demo.match(/\{ at: "/g)).toHaveLength(24);
+    expect(demo.match(/\{ id: "/g)).toHaveLength(7);
+    expect(demo).toContain("Needs a feature: create one first.");
+  });
+
   it("TC-01 the card list is the seven tasks of the demo, in order", () => {
     expect(TOURS.map((t) => t.id)).toEqual(["sign-in", "project", "talk", "command", "cost", "agents", "documents"]);
     expect(TOURS.map((t) => t.title)).toEqual([

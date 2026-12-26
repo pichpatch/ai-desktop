@@ -34,7 +34,7 @@ Business rules: [../business/tutorial.md](../business/tutorial.md). Everything i
 
 ## Control names
 
-`data-tutorial-target` on the control. Static, in `index.html`: `settings`, `tab-clis`, `cli-list`, `new-project`, `project-form`, `composer`, `command-steps`, `tab-commands`, `usage`, `models`, `model-form`, `docs-search`, `docs-tree`. Set when a list is drawn, on the first that fits: `new-feature`, `documents`, `feature-row` (the open chat's project, else the first; the open feature, else the first) in `drawProjects`; `role-row`, `agents`, `role-tokens`, `role-gray` in `drawRoles`; `reply-in-thread` in `drawChat`; `reply-tokens` in `drawThread`. A new step needs its name in one of these places.
+`data-tutorial-target` on the control. Static, in `index.html`: `settings`, `tab-clis`, `cli-list`, `new-project`, `project-form`, `composer`, `command-steps`, `tab-commands`, `usage`, `models`, `model-form`, `docs-search`, `docs-tree`. Set when a list is drawn, on the first that fits: `new-feature`, `documents`, `feature-row` (the open chat's project, else the first; the open feature, else the first) in `drawProjects`; `role-row`, `agents`, `role-tokens`, `role-gray` in `drawRoles`; `reply-in-thread` in `drawChat`, on the first message that has a reply; `reply-tokens` in `drawThread`. A new step needs its name in one of these places.
 
 ## Tests
 

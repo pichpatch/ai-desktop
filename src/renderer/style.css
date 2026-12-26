@@ -348,10 +348,11 @@ button.channel::before { content: "# "; color: var(--muted); }
 /* A tour: four dim blocks leave one control open, a ring marks it and the step box sits beside it. No animation. */
 #tour { position: fixed; inset: 0; z-index: 30; pointer-events: none; }
 #tour[hidden] { display: none; }
-.tour-dim { position: fixed; background: rgb(20 22 26 / 72%); pointer-events: auto; }
+.tour-dim { position: fixed; background: color-mix(in srgb, var(--bg) 72%, transparent); pointer-events: auto; }
 #tour-ring { position: fixed; border: 2px solid var(--text); border-radius: 8px; pointer-events: auto; }
 /* In a "Try it" step the message box and its list take typing and clicks through the ring. */
 #tour-ring.open { pointer-events: none; }
+#tour-words { display: grid; gap: 8px; }
 #tour-box { position: fixed; width: 320px; display: grid; gap: 8px; padding: 12px; background: var(--panel); border: 1px solid var(--text); border-radius: 8px; pointer-events: auto; }
 #tour-box h2 { margin: 0 auto 0 0; font-size: 15px; }
 #tour-box p { margin: 0; }

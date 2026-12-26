@@ -337,9 +337,12 @@
     <div id="tour" hidden>
       <div class="tour-dim"></div><div class="tour-dim"></div><div class="tour-dim"></div><div class="tour-dim"></div>
       <div id="tour-ring"></div>
-      <div id="tour-box" role="dialog" aria-labelledby="tour-title" aria-describedby="tour-text" data-testid="tour-step">
-        <div class="line"><h2 id="tour-title"></h2><span id="tour-count" class="small"></span></div>
-        <p id="tour-text"></p>
+      <div id="tour-box" role="dialog" aria-modal="true" aria-labelledby="tour-title" aria-describedby="tour-text" data-testid="tour-step">
+        <!-- Focus stays on Next between steps, so the new words are read out from here. -->
+        <div id="tour-words" aria-live="polite">
+          <div class="line"><h2 id="tour-title"></h2><span id="tour-count" class="small"></span></div>
+          <p id="tour-text"></p>
+        </div>
         <div class="line"><button id="tour-end" type="button" data-testid="tour-end">End tour</button><button id="tour-back" type="button" data-testid="tour-back">Back</button><button id="tour-next" type="button" data-testid="tour-next">Next</button></div>
       </div>
     </div>

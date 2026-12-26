@@ -577,6 +577,11 @@ async function tutorial({ window, page, until, shot, click, typed, keyDown, send
   for (const name of always) if (counts[name] !== 1) failed.push(`TC-13 ${name} is on ${counts[name]} elements`);
   if (counts["role-gray"] > 1) failed.push("TC-13 role-gray is on more than one element");
 
+  // TC-13, TC-49: with a second project and two gray roles, each name is still on one element: the open project's, and the first gray role.
+  const drawn = await page(`(() => { const view = structuredClone(teamView); view.projects.push({ ...view.projects[0], id: 'second', name: 'Second' }); view.open.roles[1].state = view.open.roles[2].state = 'blocked'; drawProjects(view); drawRoles(view); const n = (name) => document.querySelectorAll('[data-tutorial-target="' + name + '"]').length; const rows = [...document.querySelectorAll('#roles li')]; return { counts: ['new-feature', 'documents', 'feature-row', 'role-row', 'agents', 'role-tokens', 'role-gray'].map(n).join(), project: document.querySelector('[data-tutorial-target=new-feature]').closest('li') === document.querySelector('#projects li'), feature: document.querySelector('[data-tutorial-target=feature-row]').getAttribute('aria-current'), gray: rows.indexOf(document.querySelector('[data-tutorial-target=role-gray]')) === rows.findIndex((row) => row.querySelector('.dot.blocked')) }; })()`);
+  if (JSON.stringify(drawn) !== JSON.stringify({ counts: "1,1,1,1,1,1,1", project: true, feature: "true", gray: true })) failed.push(`TC-13, TC-49 with two projects and two gray roles the names are on the open project's controls and the first gray role: ${JSON.stringify(drawn)}`);
+  await page("drawTeam().then(() => true)");
+
   // TC-09, TC-38: every tour to Done, then each ended at its first step. Nothing but reads is asked, nothing stored changes.
   const before = { asked: asked.length, stored: await page(stored), entries: await page(entries), right: await page("document.getElementById('menu-roles').getAttribute('aria-expanded')") };
   const steps = {};
@@ -663,9 +668,14 @@ async function tutorial({ window, page, until, shot, click, typed, keyDown, send
   await start("cost");
   await sleep(300);
   if (!(await page(`!document.getElementById('panel-thread').hidden && document.getElementById('view-team').classList.contains('thread-open') && ${ringOn("reply-tokens")}`))) failed.push("TC-50 step 1 shows the Thread panel with the ring on the answer's tokens");
-  await page("document.getElementById('thread-messages').scrollTop -= 40; true");
+  // The thread is made short enough to scroll, so the count really moves.
+  await page("{ const list = document.getElementById('thread-messages'); list.style.flex = 'none'; list.style.height = '150px'; list.scrollTop = list.scrollHeight; } true");
+  await sleep(250);
+  const moved = await page(`(() => { const list = document.getElementById('thread-messages'), top = () => ${target("reply-tokens")}.getBoundingClientRect().top, was = top(); list.scrollTop -= 40; return top() - was; })()`);
+  if (moved !== 40) failed.push(`TC-46 the thread scrolled by ${moved}, not 40`);
   await sleep(250);
   if (!(await page(ringOn("reply-tokens")))) failed.push("TC-46 the ring follows the count when the thread scrolls");
+  await page("{ const list = document.getElementById('thread-messages'); list.style.flex = ''; list.style.height = ''; } true");
   await tourPress("next");
   await sleep(300);
   if (!(await page(`!document.getElementById('panel-roles').hidden && document.getElementById('panel-thread').hidden && ${ringOn("role-tokens")}`))) failed.push("TC-50 step 2 shows the Roles panel with the ring on the role's tokens");
@@ -698,6 +708,20 @@ async function tutorial({ window, page, until, shot, click, typed, keyDown, send
   await page("[...document.querySelectorAll('#steps button')].find((b) => b.textContent === 'Close').click(); true");
   await until(`${at} === 'tab-commands' && ${tourCount} === 'Step 2 of 2'`, "TC-30 the tour moves on when its control goes away");
   await end();
+
+  // TC-29: in a feature whose message has no answer yet, "Answers are in a thread" is left out.
+  await click("tutorial-back");
+  await page("document.querySelector('.project-head button').click(); true");
+  await until("document.querySelectorAll('.sessions button').length === 2 && document.querySelectorAll('.sessions button')[1].getAttribute('aria-current') === 'true' && !document.querySelector('#chat .entry.you')", "a new feature opens");
+  await send("@dev wait");
+  await until("!!document.querySelector('#chat .entry.you .reply')", "the new feature has a message with no answer");
+  if (await page(`!!${target("reply-in-thread")}`)) failed.push("TC-29 a message with no reply does not carry the reply step's name");
+  await start("talk");
+  if ((await page(tourCount)) !== "Step 1 of 3") failed.push(`TC-29 with no reply the talk tour has 3 steps: ${await page(tourCount)}`);
+  await end();
+  await click("tutorial-back");
+  await page("document.querySelector('.sessions button').click(); true");
+  await until("document.getElementById('channel-name').textContent === '#Feature 1'", "the first feature is open again");
 
   // TC-18: Escape ends a tour, and with the projects panel hidden focus goes to what brings it back.
   await click("tutorial-back");

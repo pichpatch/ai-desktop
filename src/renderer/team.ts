@@ -88,9 +88,9 @@ const tutorialHooks: { start(id: string): void; redraw(): void; running(): boole
 /** Names a control for the tutorial's steps (docs/tech/tutorial.md lists the names). */
 const tutorialTarget = (node: Element, name: string): void => node.setAttribute("data-tutorial-target", name);
 
-/** Gives `name` to the first control in `box` that fits, and takes it from any other. */
-function tutorialFirst(box: HTMLElement, selector: string, name: string): void {
-  const first = box.querySelector(selector);
+/** Gives `name` to the first control that fits in `box`, or in `within` when given (none without it), and takes it from any other. */
+function tutorialFirst(box: HTMLElement, selector: string, name: string, ...within: (HTMLElement | undefined)[]): void {
+  const first = within.length ? (within[0]?.querySelector(selector) ?? null) : box.querySelector(selector);
   for (const old of box.querySelectorAll(`[data-tutorial-target="${name}"]`)) if (old !== first) old.removeAttribute("data-tutorial-target");
   if (first) tutorialTarget(first, name);
 }
@@ -482,6 +482,8 @@ function drawChat(view: TeamView): void {
   };
 
   const entries: HTMLElement[] = [];
+  // The first message that has a reply: the tutorial's "Answers are in a thread" points at it.
+  let answered: HTMLElement | undefined;
   const shown = chat.map((entry, i) => ({ entry, i })).filter(({ entry }) => mine(entry));
   if (only) {
     const project = view.projects.find((p) => p.id === open!.project)!;
@@ -504,8 +506,10 @@ function drawChat(view: TeamView): void {
     const roots = new Set(shown.filter(({ entry }) => entry.thread === undefined).map(({ i }) => i));
     for (const { entry, i } of shown) {
       if (entry.thread !== undefined && roots.has(entry.thread)) continue;
-      entries.push(node(entry, i));
+      const made = node(entry, i);
+      entries.push(made);
       const count = shown.filter((r) => r.entry.thread === i && r.entry.kind !== "notice").length;
+      if (count) answered ??= made;
       const working = runs.filter((run) => run.thread === i).map((run) => run.role);
       if (count || working.length) {
         const made = JSON.stringify([open!.project, open!.session, "thread", i, count, working]);
@@ -524,7 +528,7 @@ function drawChat(view: TeamView): void {
   entries.forEach((entry, i) => {
     if (chatBox.children[i] !== entry) chatBox.insertBefore(entry, chatBox.children[i] ?? null);
   });
-  tutorialFirst(chatBox, ".reactions .reply", "reply-in-thread");
+  tutorialFirst(chatBox, ".reactions .reply", "reply-in-thread", answered);
   const target = showThread === undefined || only ? null : chatBox.querySelector(`[data-entry="${showThread}"]`);
   if (target) {
     const root = showThread!;
