@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Wireframe: tutorial</title>
-<!-- owner: design · feature: tutorial · updated: 2026-12-26 · verified: e5dd248 · status: waiting for the owner's approval -->
+<!-- owner: design · feature: tutorial · updated: 2026-12-26 · verified: e5dd248 · status: approved by the owner 2026-12-26; revised after qa's review of Issue 37 -->
 <style>
   :root { --bg:#14161a; --panel:#1b1e24; --line:#4a5261; --text:#e8eaed; --muted:#9aa3b2; --green:#3fb950; --red:#f85149; --gray:#6e7681; color-scheme:dark; }
   * { box-sizing:border-box; }
@@ -83,7 +83,8 @@
 
   /* New: the tour. Four dim blocks leave the real control open; a ring marks it. */
   .dim { position:fixed; background:rgba(20,22,26,.72); z-index:20; }
-  #ring { position:fixed; border:2px solid var(--text); border-radius:8px; pointer-events:none; z-index:21; }
+  #ring { position:fixed; border:2px solid var(--text); border-radius:8px; z-index:21; }
+  #ring.open { pointer-events:none; }
   #pop { position:fixed; z-index:22; width:320px; background:var(--panel); border:1px solid var(--text); border-radius:8px; padding:12px; display:grid; gap:8px; }
   #pop p { margin:0; font-size:14px; }
   #pop .primary { background:#414958; font-weight:600; }
@@ -117,7 +118,7 @@
         <tr><td>First-run notice</td><td>extended</td><td>Today’s “Create a project, or open a feature on the left.” gains <b>Show me how</b>, which starts the project tour. Test id <code>tutorial-first-run</code>.</td></tr>
         <tr><td>Real controls</td><td>extended</td><td>Each control a step points at gets <code>data-tutorial-target="…"</code>; the names are in this file.</td></tr>
       </table>
-      <p><b>Rules.</b> 1. A tour only points: it may switch the page, open the project form or a role’s Agents, and nothing else. It never sends a message, creates, deletes or saves, so it uses no quota. 2. The control inside the ring works; the rest of the window does not until the tour ends. 3. Keyboard: focus moves to <b>Next</b> at each step; → and ← move, Esc ends, and focus returns to <b>? Tutorial</b>. 4. A step whose control is not on screen is skipped; a tour that needs a feature is not ready until one exists. 5. No animation. 6. A change a user can see updates its card and steps in the same commit.</p>
+      <p><b>Rules.</b> 1. A tour only points: it may switch the page, open the project form or a role’s Agents, and nothing else. It never sends a message, creates, deletes or saves, so it uses no quota. 2. Nothing in the window reacts during a tour except the step box. The one exception is the message box in the two “Try it” steps: typing shows the suggestions, and Enter and Send do nothing. 3. Keyboard: focus moves to <b>Next</b> at each step and stays in the step box; → and ← move, Esc closes an open suggestion list and then ends the tour. 4. A step whose control is absent is skipped and never drawn with sample content; a tour that needs a feature is not ready until a feature chat is open. 4b. The end, by <b>Done</b>, <b>End tour</b> or Esc, puts the app back as it was: the page the tour started from, the project form and Agents closed, the panels and the draft in the message box as before; focus returns to <b>? Tutorial</b>. 5. No animation. 6. A change a user can see updates its card and steps in the same commit.</p>
     </div>
   </details>
 </div>
@@ -195,9 +196,9 @@
         <li><code>/review-pr</code><span class="small">a second, fresh review of a PR</span></li>
         <li><span class="spacer"></span><button type="button">New</button></li>
       </ul>
-      <ul class="list" id="set-clis" hidden>
+      <ul class="list" id="set-clis" data-tutorial-target="cli-list" hidden>
         <li><span class="dot free"></span><b>claude</b><span class="state">logged in</span></li>
-        <li data-tutorial-target="cli-logged-out"><span class="dot working"></span><b>codex</b><span class="state">logged out</span><span class="spacer"></span><button type="button">Open</button></li>
+        <li><span class="dot working"></span><b>codex</b><span class="state">logged out</span><span class="spacer"></span><button type="button">Open</button></li>
         <li><span class="dot free"></span><b>opencode</b><span class="state">logged in</span></li>
         <li><span class="dot"></span><b>agy</b><span class="state">not installed</span></li>
       </ul>
@@ -327,7 +328,7 @@ const TOURS = [
   { id: "sign-in", title: "Sign in to your AIs", about: "See which AI can work, and sign in to one that cannot.", steps: [
     { at: "settings", title: "Open Settings", text: "The AIs the team runs on are listed under Settings." },
     { at: "tab-clis", before: () => settingsTab("clis"), title: "CLIs", text: "Each AI shows logged in, logged out or not installed." },
-    { at: "cli-logged-out", before: () => settingsTab("clis"), title: "Sign in in its terminal", text: "Press Open on a logged-out AI and sign in there. The app never reads or keeps your subscription token." },
+    { at: "cli-list", before: () => settingsTab("clis"), title: "Sign in in its terminal", text: "A logged-out AI has an Open button: press it and sign in there. The app never reads or keeps your subscription token." },
   ] },
   { id: "project", title: "Create a project and a feature", about: "A project is a folder on this Mac. A feature is one piece of work with its own chat.", steps: [
     { at: "new-project", title: "New project", text: "Press New to add a project." },
@@ -337,13 +338,12 @@ const TOURS = [
   ] },
   { id: "talk", needs: true, title: "Talk to the team", about: "Write to everyone, name the role that must answer, or talk to one role in private.", steps: [
     { at: "composer", title: "Write to everyone", text: "Without a name, design answers first unless the task is clearly another role's. The others react 👀." },
-    { at: "composer", title: "Name who must answer", text: "Start the message with @ and a role. Try it: type @ in the box and pick one. Nothing is sent." },
+    { at: "composer", title: "Name who must answer", text: "Start the message with @ and a role. Try it: type @ in the box and pick one. Nothing is sent.", try: true },
     { at: "reply-in-thread", title: "Answers are in a thread", text: "The roles answer under your message. Reply in thread continues with the roles in it." },
-    { at: "role-qa", title: "Private chat with one role", text: "Click a role's name. Only that role reads the private chat." },
-    { at: "show-all-roles", before: () => direct("qa"), title: "Back to the whole team", text: "Show all roles returns to the feature chat." },
+    { at: "role-qa", title: "Private chat with one role", text: "Click a role's name. Only that role reads the private chat. Show all roles brings you back." },
   ] },
   { id: "command", needs: true, title: "Run a command", about: "Repeatable work, such as writing an Issue or building it, runs the roles in order.", steps: [
-    { at: "composer", title: "Type /", text: "A list of commands appears. Try it: type / in the box. Only your own message starts a command." },
+    { at: "composer", title: "Type /", text: "A list of commands appears. Try it: type / in the box. Only your own message starts a command.", try: true },
     { at: "command-steps", before: () => ($("#steps").hidden = false), title: "It stops where you decide", text: "This bar shows the step and who is working. A command waits for you at a question, and nothing merges." },
     { at: "tab-commands", before: () => settingsTab("commands"), title: "Change or add your own", text: "Settings, then Commands: each command is a file you can read, edit, copy or add." },
   ] },
@@ -378,15 +378,16 @@ $("#cards").addEventListener("click", (e) => { if (e.target.dataset.start) start
 $("#first-run").addEventListener("click", () => startTour("project"));
 
 // ---- The tour -----------------------------------------------------------
-let steps = [], at = 0, on = false;
+let steps = [], at = 0, on = false, startedOn = "chat";
 function startTour(id) {
   const empty = document.body.classList.contains("empty");
   steps = TOURS.find((t) => t.id === id).steps.filter((s) => !(s.needs && empty));
+  startedOn = $("#page-tutorial").hidden ? "chat" : "tutorial";
   at = 0; on = true; $("#tour").hidden = false; show();
 }
 function endTour() {
   if (!on) return;
-  on = false; $("#tour").hidden = true; $("#tab-tutorial").focus();
+  on = false; $("#tour").hidden = true; reset(); page(startedOn); $("#tab-tutorial").focus();
 }
 function show() {
   const step = steps[at];
@@ -397,6 +398,7 @@ function show() {
   $("#tour-back").disabled = at === 0;
   $("#tour-next").textContent = at === steps.length - 1 ? "Done" : "Next";
   target(step.at).scrollIntoView({ block: "nearest" });
+  $("#ring").classList.toggle("open", !!step.try);
   place(); $("#tour-next").focus();
 }
 function place() {
@@ -426,7 +428,8 @@ $("#tour-end").addEventListener("click", endTour);
 addEventListener("resize", place);
 addEventListener("keydown", (e) => {
   if (!on) return;
-  if (e.key === "Escape") endTour();
+  // Esc first closes an open suggestion list, then ends the tour.
+  if (e.key === "Escape") { if (!$("#command-list").hidden) { $("#message").value = ""; suggest(); } else endTour(); }
   // Arrows move the tour only when the owner is not typing in the control it points at.
   if (/^(TEXTAREA|INPUT|SELECT)$/.test(document.activeElement.tagName)) return;
   if (e.key === "ArrowRight") next();
