@@ -118,7 +118,7 @@
         <tr><td>First-run notice</td><td>extended</td><td>Today’s “Create a project, or open a feature on the left.” gains <b>Show me how</b>, which starts the project tour. Test id <code>tutorial-first-run</code>.</td></tr>
         <tr><td>Real controls</td><td>extended</td><td>Each control a step points at gets <code>data-tutorial-target="…"</code>; the names are in this file.</td></tr>
       </table>
-      <p><b>Rules.</b> 1. A tour only points: it may switch the page, open the project form or a role’s Agents, and nothing else. It never sends a message, creates, deletes or saves, so it uses no quota. 2. Nothing in the window reacts during a tour except the step box. The one exception is the message box in the two “Try it” steps: typing shows the suggestions, and Enter and Send do nothing. 3. Keyboard: focus moves to <b>Next</b> at each step and stays in the step box; → and ← move, Esc closes an open suggestion list and then ends the tour. 4. A step whose control is absent is skipped and never drawn with sample content; a tour that needs a feature is not ready until a feature chat is open. 4b. The end, by <b>Done</b>, <b>End tour</b> or Esc, puts the app back as it was: the page the tour started from, the project form and Agents closed, the panels and the draft in the message box as before; focus returns to <b>? Tutorial</b>. 5. No animation. 6. A change a user can see updates its card and steps in the same commit.</p>
+      <p><b>Rules.</b> 1. A tour only points: it may switch the page, open the project form or a role’s Agents, and nothing else. It never sends a message, creates, deletes or saves, so it uses no quota. 2. Nothing in the window reacts during a tour except the step box. The one exception is the message box in the two “Try it” steps: it is empty, typing shows the suggestions, the ring grows to hold the open list so a row can be clicked, the step box moves clear of both, and Enter and Send never send. 3. Keyboard: focus moves to <b>Next</b> at each step and stays in the step box; → and ← move, Esc closes an open suggestion list and then ends the tour. 4. A step whose control is absent is skipped and never drawn with sample content; a tour that needs a feature is not ready until a feature chat is open. 4b. The end, by <b>Done</b>, <b>End tour</b> or Esc, puts the app back as it was: the page the tour started from, the project form and Agents closed, the panels and the draft in the message box as before; focus returns to <b>? Tutorial</b>. 5. No animation. 6. A change a user can see updates its card and steps in the same commit.</p>
     </div>
   </details>
 </div>
@@ -292,6 +292,7 @@ function suggest() {
   const hits = from.filter((x) => x.startsWith(text.split(/\s/)[0]) && !/\s/.test(text));
   list.hidden = !hits.length;
   list.innerHTML = hits.map((x) => `<li>${x}</li>`).join("");
+  if (typeof on !== "undefined" && on) place();
 }
 /** The app as it is before any step: the chat, nothing open. */
 function reset() {
@@ -403,7 +404,10 @@ function show() {
 }
 function place() {
   if (!on) return;
-  const el = target(steps[at].at), r = el.getBoundingClientRect(), pad = 5, W = innerWidth, H = innerHeight;
+  const el = target(steps[at].at), own = el.getBoundingClientRect(), pad = 5, W = innerWidth, H = innerHeight;
+  // In a "Try it" step the ring holds the message box together with its open suggestion list.
+  const list = $("#command-list"), more = steps[at].try && !list.hidden ? list.getBoundingClientRect() : own;
+  const r = { left: Math.min(own.left, more.left), top: Math.min(own.top, more.top), right: Math.max(own.right, more.right), bottom: Math.max(own.bottom, more.bottom) };
   const box = { l: Math.max(0, r.left - pad), t: Math.max(0, r.top - pad), r: Math.min(W, r.right + pad), b: Math.min(H, r.bottom + pad) };
   const [top, bottom, left, right] = $$(".dim");
   top.style.cssText = `left:0;top:0;width:${W}px;height:${box.t}px`;
