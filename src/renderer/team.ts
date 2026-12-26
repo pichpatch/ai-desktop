@@ -57,7 +57,7 @@ async function request(run: () => Promise<unknown>): Promise<void> {
  * Shows the chat or one page of Settings in the centre; the side panels stay. Leaving unsaved
  * command changes asks first.
  */
-function showView(name: "team" | "docs" | "commands" | "clis" | "settings"): void {
+function showView(name: "team" | "docs" | "tutorial" | "commands" | "clis" | "settings"): void {
   const leaving = !byId("page-settings").hidden && !byId("view-commands").hidden && name !== "commands";
   if (leaving && !mayLeaveCommand()) return;
   // Changes you chose to leave are dropped.
@@ -66,13 +66,33 @@ function showView(name: "team" | "docs" | "commands" | "clis" | "settings"): voi
   if (name === "settings") void drawSettings();
   byId("page-chat").hidden = name !== "team";
   byId("page-docs").hidden = name !== "docs";
-  byId("page-settings").hidden = name === "team" || name === "docs";
-  byId("tab-settings").setAttribute("aria-pressed", String(name !== "team" && name !== "docs"));
-  if (name === "team" || name === "docs") return;
+  byId("page-tutorial").hidden = name !== "tutorial";
+  const plain = name === "team" || name === "docs" || name === "tutorial";
+  byId("page-settings").hidden = plain;
+  byId("tab-settings").setAttribute("aria-pressed", String(!plain));
+  byId("tab-tutorial").setAttribute("aria-pressed", String(name === "tutorial"));
+  if (name === "tutorial") tutorialHooks.redraw();
+  if (plain) return;
   for (const [view, tab] of [["settings", "general"], ["commands", "commands"], ["clis", "clis"]]) {
     byId(`view-${view}`).hidden = view !== name;
     byId(`tab-${tab}`).setAttribute("aria-pressed", String(view === name));
   }
+}
+
+/**
+ * What the tutorial gives this file. tutorial.js loads after it, as a module, and fills these in:
+ * `start` begins a tour, `redraw` draws the cards again, `running` says a tour is on.
+ */
+const tutorialHooks: { start(id: string): void; redraw(): void; running(): boolean } = { start() {}, redraw() {}, running: () => false };
+
+/** Names a control for the tutorial's steps (docs/tech/tutorial.md lists the names). */
+const tutorialTarget = (node: Element, name: string): void => node.setAttribute("data-tutorial-target", name);
+
+/** Gives `name` to the first control that fits in `box`, or in `within` when given (none without it), and takes it from any other. */
+function tutorialFirst(box: HTMLElement, selector: string, name: string, ...within: (HTMLElement | undefined)[]): void {
+  const first = within.length ? (within[0]?.querySelector(selector) ?? null) : box.querySelector(selector);
+  for (const old of box.querySelectorAll(`[data-tutorial-target="${name}"]`)) if (old !== first) old.removeAttribute("data-tutorial-target");
+  if (first) tutorialTarget(first, name);
 }
 
 // The session id of a project's own chat; the same as PROJECT_CHAT in src/main/team/store.ts.
@@ -154,6 +174,8 @@ function renameFeature(project: ProjectView, session: string, row: HTMLElement):
 function drawProjects(view: TeamView): void {
   // A name being typed must survive the redraws that runs cause.
   if (document.querySelector(".feature-rename")) return;
+  // The tutorial points at one project's controls: the open chat's, else the first.
+  const pointed = view.projects.find((p) => p.id === view.open?.project) ?? view.projects[0];
   byId("projects").replaceChildren(
     ...view.projects.map((project) => {
       const row = element("li", "");
@@ -172,6 +194,10 @@ function drawProjects(view: TeamView): void {
       const docs = button("▤ Documents", () => void openChannel(project.id, PROJECT_CHAT).then(() => openDocs()));
       docs.title = "Every markdown document of the project";
       shared.append(chat, docs);
+      if (project === pointed) {
+        tutorialTarget(add, "new-feature");
+        tutorialTarget(docs, "documents");
+      }
       const sessions = element("div", "sessions");
       for (const session of project.sessions) {
         const open = button(featureName(project, session), () => void openChannel(project.id, session));
@@ -180,6 +206,10 @@ function drawProjects(view: TeamView): void {
         open.setAttribute("aria-current", String(view.open?.project === project.id && view.open.session === session));
         open.addEventListener("contextmenu", (event) => featureMenu(event, project, session, open));
         sessions.append(open);
+      }
+      if (project === pointed) {
+        const feature = sessions.querySelector('[aria-current="true"]') ?? sessions.firstElementChild;
+        if (feature) tutorialTarget(feature, "feature-row");
       }
       row.append(head, shared, sessions);
       return row;
@@ -414,8 +444,14 @@ function drawThread(view: TeamView): void {
   entries.forEach((entry, i) => {
     if (threadList.children[i] !== entry) threadList.insertBefore(entry, threadList.children[i] ?? null);
   });
+  tutorialFirst(threadList, ".entry.agent > .tokens", "reply-tokens");
   if (atEnd || moved) threadList.scrollTop = threadList.scrollHeight;
 }
+
+// With no chat open: what to do, and the tutorial's tour of it. One node, so redraws leave it and its focus alone.
+const firstRunNotice = element("div", "entry notice first-run");
+firstRunNotice.dataset.testid = "tutorial-first-run";
+firstRunNotice.append(element("span", "", "Create a project, or open a feature on the left."), button("Show me how", () => tutorialHooks.start("project")));
 
 /** The chat, keeping the reader's place unless they are at the end. */
 function drawChat(view: TeamView): void {
@@ -446,6 +482,8 @@ function drawChat(view: TeamView): void {
   };
 
   const entries: HTMLElement[] = [];
+  // The first message that has a reply: the tutorial's "Answers are in a thread" points at it.
+  let answered: HTMLElement | undefined;
   const shown = chat.map((entry, i) => ({ entry, i })).filter(({ entry }) => mine(entry));
   if (only) {
     const project = view.projects.find((p) => p.id === open!.project)!;
@@ -468,8 +506,10 @@ function drawChat(view: TeamView): void {
     const roots = new Set(shown.filter(({ entry }) => entry.thread === undefined).map(({ i }) => i));
     for (const { entry, i } of shown) {
       if (entry.thread !== undefined && roots.has(entry.thread)) continue;
-      entries.push(node(entry, i));
+      const made = node(entry, i);
+      entries.push(made);
       const count = shown.filter((r) => r.entry.thread === i && r.entry.kind !== "notice").length;
+      if (count) answered ??= made;
       const working = runs.filter((run) => run.thread === i).map((run) => run.role);
       if (count || working.length) {
         const made = JSON.stringify([open!.project, open!.session, "thread", i, count, working]);
@@ -481,13 +521,14 @@ function drawChat(view: TeamView): void {
     entries.push(...runs.filter((run) => run.thread === undefined || !roots.has(run.thread)).map(live));
   }
   shownEntries = kept;
-  if (!open) entries.push(element("div", "entry notice", view.sessionError || "Create a project, or open a feature on the left."));
+  if (!open) entries.push(view.sessionError ? element("div", "entry notice", view.sessionError) : firstRunNotice);
   // Nodes that stay are not moved: moving one reloads its preview frame.
   const wanted = new Set<Element>(entries);
   for (const old of [...chatBox.children]) if (!wanted.has(old)) old.remove();
   entries.forEach((entry, i) => {
     if (chatBox.children[i] !== entry) chatBox.insertBefore(entry, chatBox.children[i] ?? null);
   });
+  tutorialFirst(chatBox, ".reactions .reply", "reply-in-thread", answered);
   const target = showThread === undefined || only ? null : chatBox.querySelector(`[data-entry="${showThread}"]`);
   if (target) {
     const root = showThread!;
@@ -684,11 +725,16 @@ setInterval(() => {
   for (const el of document.querySelectorAll<HTMLElement>(".elapsed[data-since]")) el.textContent = elapsed(Number(el.dataset.since));
 }, 1000);
 
+/** The roles as the list shows them: members of the chat first, the usual order within each group. */
+const rolesInOrder = (view: TeamView): RoleView[] => [...(view.open?.roles ?? [])].sort((a, b) => Number(!!b.member) - Number(!!a.member));
+
 /** The role list with its dots. */
 function drawRoles(view: TeamView): void {
+  // The tutorial points at the first role, the first count of tokens and the first gray role.
+  let grayNamed = false;
+  let tokensNamed = false;
   byId("roles").replaceChildren(
-    // Members of the chat first; sorting keeps the usual order within each group.
-    ...[...(view.open?.roles ?? [])].sort((a, b) => Number(!!b.member) - Number(!!a.member)).map((role) => {
+    ...rolesInOrder(view).map((role, n) => {
       const row = element("li", "");
       const open = button("", () => {
         if (view.open?.command?.replyRole) return message.focus();
@@ -721,6 +767,16 @@ function drawRoles(view: TeamView): void {
         const used = element("div", "role-tokens", "this feature ");
         used.append(tokenText(role.tokens));
         row.append(used);
+        if (!tokensNamed) tutorialTarget(used, "role-tokens");
+        tokensNamed = true;
+      }
+      if (n === 0) {
+        tutorialTarget(open, "role-row");
+        tutorialTarget(agents, "agents");
+      }
+      if (cls === "blocked" && !grayNamed) {
+        tutorialTarget(row, "role-gray");
+        grayNamed = true;
       }
       return row;
     }),
@@ -855,6 +911,7 @@ async function drawTeam(): Promise<void> {
     drawTopics(teamView);
     drawEditor(teamView);
     byId<HTMLButtonElement>("composer").querySelector("button")!.disabled = !teamView.open;
+    tutorialHooks.redraw();
   });
 }
 
@@ -875,6 +932,8 @@ byId("docs-browse").addEventListener("click", () => {
   });
 });
 byId("tab-team").addEventListener("click", () => showView("team"));
+byId("tab-tutorial").addEventListener("click", () => showView(byId("page-tutorial").hidden ? "tutorial" : "team"));
+byId("tutorial-back").addEventListener("click", () => showView("team"));
 byId("tab-commands").addEventListener("click", () => showView("commands"));
 byId("tab-clis").addEventListener("click", () => showView("clis"));
 byId("new-project").addEventListener("click", () => (projectForm.hidden = !projectForm.hidden));
@@ -896,6 +955,8 @@ projectForm.addEventListener("submit", (event) => {
 /** Sends the message box; it is kept when sending fails. */
 function sendMessage(): void {
   const text = message.value;
+  // A tour only points: what is typed in its "Try it" steps is never sent.
+  if (tutorialHooks.running()) return;
   if (!teamView?.open || !text.trim()) return;
   void request(async () => {
     await team.send(text);
@@ -909,7 +970,7 @@ function sendMessage(): void {
 function sendReply(): void {
   const text = threadBox.value;
   const root = openedThread;
-  if (root === undefined || !text.trim()) return;
+  if (tutorialHooks.running() || root === undefined || !text.trim()) return;
   void request(async () => {
     await team.send(text, root);
     threadBox.value = "";

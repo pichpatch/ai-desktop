@@ -333,3 +333,31 @@ button.channel::before { content: "# "; color: var(--muted); }
 #docs-page { overflow: auto; padding: 16px; }
 .doc-head { margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .doc-summary { margin-top: 4px; }
+
+/* The Tutorial page: one card per task. */
+#tab-tutorial { font-weight: 600; padding: 7px 12px; }
+#tab-tutorial[aria-pressed="true"] { background: #414958; }
+#tutorial-body { overflow: auto; padding: 16px; }
+#tutorial-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; margin-top: 12px; }
+.tutorial-card { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.tutorial-card h2 { margin: 0; font-size: 15px; }
+.tutorial-card p { margin: 0; flex: 1; }
+.entry.first-run { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.entry.first-run button { font-style: normal; }
+
+/* A tour: four dim blocks leave one control open, a ring marks it and the step box sits beside it. No animation. */
+#tour { position: fixed; inset: 0; z-index: 30; pointer-events: none; }
+#tour[hidden] { display: none; }
+.tour-dim { position: fixed; background: color-mix(in srgb, var(--bg) 72%, transparent); pointer-events: auto; }
+#tour-ring { position: fixed; border: 2px solid var(--text); border-radius: 8px; pointer-events: auto; }
+/* In a "Try it" step the message box and its list take typing and clicks through the ring. */
+#tour-ring.open { pointer-events: none; }
+#tour-words { display: grid; gap: 8px; }
+#tour-box { position: fixed; width: 320px; display: grid; gap: 8px; padding: 12px; background: var(--panel); border: 1px solid var(--text); border-radius: 8px; pointer-events: auto; }
+#tour-box h2 { margin: 0 auto 0 0; font-size: 15px; }
+#tour-box p { margin: 0; }
+#tour-end { margin-right: auto; }
+#tour-next { background: #414958; font-weight: 600; }
+#tour-box button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+/* What a step points at is seen without the pointer on it. */
+body.touring .reactions .reply { opacity: 1; }

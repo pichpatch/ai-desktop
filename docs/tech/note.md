@@ -3,7 +3,7 @@ title: Notes and agreed exceptions
 summary: Preferences of the owner and exceptions to the dev-team conventions that hold in this repository
 owner: dev
 feature: project
-updated: 2026-12-23
+updated: 2026-12-26
 verified: fbe2019
 ---
 
@@ -19,6 +19,7 @@ verified: fbe2019
 
 ## Owner preferences
 
+- The user's guide is the tutorial inside the app, not a written manual. A change a user can see updates its card and steps in the same commit ([tutorial.md](tutorial.md)).
 - Work is edited on the local `main` checkout and left uncommitted; a branch is created only when the owner asks for a commit, and it reaches `main` through a PR the owner merges.
 - `pnpm smoke` and `pnpm smoke:team` use no model or quota. `scripts/real-handoff.cjs` uses the owner's real subscriptions: ask before running it.
 
