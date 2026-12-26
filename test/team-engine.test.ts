@@ -378,7 +378,7 @@ describe("model lists (AC-03, AC-27)", () => {
     const h = harness(() => say(""));
     const next: ModelChoice[] = [
       { cli: "codex", model: "gpt-6-sol", effort: "high" },
-      { cli: "claude", model: "claude-opus-5-5", effort: "medium" },
+      { cli: "claude", model: "claude-opus-5-6", effort: "medium" },
     ];
     h.engine.setModels("dev", [...next, { cli: "claude", model: "--dangerous", effort: "" }]);
     const dev = new Engine(h.deps).view().roles.find((r) => r.name === "dev")!;

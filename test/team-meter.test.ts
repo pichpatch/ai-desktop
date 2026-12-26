@@ -66,8 +66,8 @@ it("reads the pieces of a Claude reply, not those of its helpers", () => {
 });
 
 it("takes Claude's context window from its reply, and the size from the role's own request only", () => {
-  const result = readEvent("claude", { type: "result", subtype: "success", result: "ok", modelUsage: { "claude-opus-5-5": { contextWindow: 1_000_000 } } });
-  expect(result).toContainEqual({ windows: { "claude-opus-5-5": 1_000_000 } });
+  const result = readEvent("claude", { type: "result", subtype: "success", result: "ok", modelUsage: { "claude-opus-5-6": { contextWindow: 1_000_000 } } });
+  expect(result).toContainEqual({ windows: { "claude-opus-5-6": 1_000_000 } });
   const helper = { type: "assistant", parent_tool_use_id: "toolu_1", message: { usage: { input_tokens: 9 }, content: [] } };
   expect(readEvent("claude", helper)).toEqual([]);
 });

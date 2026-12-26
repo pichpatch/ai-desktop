@@ -4,7 +4,7 @@ declare const team: TeamApi;
 
 // Every function here is checked by `pnpm smoke:team` or by hand.
 
-const CLAUDE_NAMES = ["claude-fable-5-2", "claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
+const CLAUDE_NAMES = ["claude-fable-5-2", "claude-sonnet-5-5", "claude-opus-5-6", "claude-haiku-5-5"];
 
 /**
  * The four places a model comes from, as the AI select names them. `prefix` is what every model
