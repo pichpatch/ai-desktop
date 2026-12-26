@@ -3,7 +3,7 @@ title: Chats
 summary: Feature chat, project chat, private chats, threads, reactions and who answers a message
 owner: design
 feature: chats
-updated: 2026-12-23
+updated: 2026-12-26
 verified: fbe2019
 code: src/main/team/mentions.ts, src/main/team/prompt.ts, src/main/team/engine.ts, src/renderer/team.ts, src/renderer/markdown.ts
 ---
@@ -23,7 +23,7 @@ The owner talks to the whole team or to one role in one place, sees who is answe
 
 - BR-1: Each feature has a chat; each project has a **project chat** for the project and its documents. Every role reads both.
 - BR-2: `@role` words at the start of a message name who must answer; suggestions appear as you type.
-- BR-3: Without a name, `design` answers first unless it is clearly another role's task; the others react with 👀 or reply `not related`.
+- BR-3: Without a name, `design` answers first unless it is clearly another role's task; the others react with 👀 or reply `not related`. A problem seen on a screen is `qa`'s to reproduce first, any other bug is `dev`'s, and a release check, a draft release or a full test is `qa`'s.
 - BR-4: Answers go in a thread under the owner's message; **Reply in thread** continues with the roles in it.
 - BR-5: A private chat with one role is per feature and only that role reads it; it links to the threads that role replied in.
 - BR-6: A role gives another role work only through `@role: request` lines at the end of its final reply; at most 3 levels deep, one call asks again at most 5 times, and one owner message leads to at most 50 runs; the app never asks the owner to continue.
