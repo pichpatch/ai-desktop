@@ -69,6 +69,12 @@ describe("the feature's chat", () => {
     expect(h.chat()[1].thread).toBe(0);
     expect(h.calls.find((c) => c.role === "qa")!.prompt).toContain("Nobody is named");
     for (const call of h.calls) expect(call.prompt).toContain("Exactly one role owns a message that names nobody");
+    // A screen problem is qa's to reproduce, any other bug is dev's, and release work is qa's.
+    const rule = h.calls[0].prompt;
+    expect(rule).toContain("a problem the owner saw on a screen: `qa`");
+    expect(rule).toContain("any other bug, error, wrong data or slowness, or one where it is not clear where it showed: `dev`");
+    expect(rule).toContain("a release check, a draft release or a full test: `qa`");
+    expect(rule.indexOf("saw on a screen")).toBeLessThan(rule.indexOf("any other bug"));
   });
 
   it("makes a named role answer, even with words that would pass", async () => {
