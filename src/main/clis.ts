@@ -65,6 +65,24 @@ export function parseOpencode(output: string, exitCode: number): Verdict {
   return { state: "logged-in", detail: rows.map((m) => m[1]).join(", ") || `${total[1]} providers`, subscriptions };
 }
 
+/** The arguments that make OpenCode 2 list its sign-ins; its own server, so none is left running. */
+export const OPENCODE2_STATUS = ["auth", "list", "--standalone", "--format", "json"];
+
+/** OpenCode 2's list of sign-ins to a verdict; account labels are not kept. Test: test/main.test.ts */
+export function parseOpencode2(output: string, exitCode: number): Verdict {
+  let list: any;
+  try {
+    list = JSON.parse(output.slice(output.indexOf("["), output.lastIndexOf("]") + 1));
+  } catch {
+    return UNKNOWN;
+  }
+  if (exitCode !== 0 || !Array.isArray(list)) return UNKNOWN;
+  const connected = list.filter((p) => typeof p?.id === "string" && p.connections?.length);
+  if (!connected.length) return { state: "logged-out", detail: "No providers" };
+  const subscriptions = connected.filter((p) => p.connections.some((c: any) => c?.method === "oauth")).map((p) => p.id);
+  return { state: "logged-in", detail: connected.map((p) => p.name ?? p.id).join(", "), subscriptions };
+}
+
 const FIVE_HOURS = /^(5|five)[ _-]?h(ours?|rs?)?$|^session$/i;
 
 /** `agy usage --json` to a verdict; logged in only when it shows real usage. Test: test/main.test.ts */

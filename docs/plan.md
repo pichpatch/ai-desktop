@@ -13,7 +13,7 @@ Keep working when one AI hits its limit: another AI picks up the same task from 
 **Accounts**
 
 - Four CLIs: `claude`, `codex`, `opencode`, `agy`. The app never reads, copies or stores a subscription token.
-- One global subscription login per CLI, plus any number of named API-key accounts, added in Settings. A model uses your sign-in or one account of its AI (for OpenCode, of its provider); an account run is paid per use and needs no sign-in. A role's agents come from `claude`, `codex`, `opencode-go/` or `anthropic/` through OpenCode only (2026-12-22); `agy` is no longer offered for a role. **No account has been tried with a real key.**
+- One global subscription login per CLI, plus any number of named API-key accounts, added in Settings. A model uses your sign-in or one account of its AI (for OpenCode, of its provider); an account run is paid per use and needs no sign-in. A role's agents come from `claude`, `codex`, `agy`, and `opencode-go/` or `anthropic/` through OpenCode only (2026-12-27). **No account has been tried with a real key.**
 - Not installed: a button to the official site, then sign in, check, ready. Login is checked at app start, before a run and after a failed run.
 
 **Screens**

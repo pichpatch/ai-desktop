@@ -15,6 +15,11 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 // The login and usage checks that follow a Stop are claude children too, so they are not counted.
 const childPids = () => {
   try {
+    if (process.platform === "win32") {
+      const list = `Get-CimInstance Win32_Process -Filter "ParentProcessId=${process.pid} and Name='claude.exe'" | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }`;
+      return execFileSync("powershell.exe", ["-NoProfile", "-Command", list], { encoding: "utf8", windowsHide: true })
+        .split(/\r?\n/).filter((line) => line && !/auth status|\/usage/.test(line)).map((line) => Number.parseInt(line, 10));
+    }
     return execFileSync("/usr/bin/pgrep", ["-P", String(process.pid), "-lf", "claude"], { encoding: "utf8" })
       .trim().split("\n").filter((line) => !/Electron|Helper|auth status|\/usage/.test(line)).map((line) => Number.parseInt(line, 10));
   } catch {

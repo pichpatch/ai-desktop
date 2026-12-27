@@ -660,7 +660,7 @@ export class CommandRunner {
     const git = (...args: string[]): string | undefined => {
       try {
         // The project's git settings must not make git run a program.
-        return execFileSync("git", ["-c", "core.fsmonitor=false", "-C", directory, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 });
+        return execFileSync("git", ["-c", "core.fsmonitor=false", "-C", directory, ...args], { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 });
       } catch {
         return undefined;
       }

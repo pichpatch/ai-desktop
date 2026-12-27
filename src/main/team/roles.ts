@@ -73,12 +73,16 @@ export function defaultModels(role: string): ModelChoice[] {
  * arguments, so one may not start with "-". Test: test/team-engine.test.ts
  */
 export function validChoice(value: unknown): ModelChoice | undefined {
-  const { cli, model, effort, account } = (value ?? {}) as Partial<ModelChoice>;
-  // Models come from four places only: claude, codex, and OpenCode's `opencode-go/` and `anthropic/`.
-  if (cli !== "claude" && cli !== "codex" && cli !== "opencode") return undefined;
+  const { cli, account } = (value ?? {}) as Partial<ModelChoice>;
+  let { model, effort } = (value ?? {}) as Partial<ModelChoice>;
+  // Models come from five places only: claude, codex, agy, and OpenCode's `opencode-go/` and `anthropic/`.
+  if (cli !== "claude" && cli !== "codex" && cli !== "opencode" && cli !== "agy") return undefined;
   if (typeof model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/:-]{0,99}$/.test(model)) return undefined;
   if (cli === "opencode" && !/^(opencode-go|anthropic)\//.test(model)) return undefined;
   if (typeof effort !== "string" || !/^[a-z]{0,10}$/.test(effort)) return undefined;
+  // `agy models` lists a name per effort, and agy refuses such a name with another `--effort`.
+  const level = cli === "agy" ? /^(.+)-(low|medium|high|xhigh|max)$/.exec(model) : null;
+  if (level) [, model, effort] = level;
   if (account === undefined || account === null || account === "") return { cli, model, effort };
   // A bad account id must not turn into your own sign-in: it stays, and matches no account.
   return { cli, model, effort, account: typeof account === "string" && ACCOUNT_ID.test(account) ? account : "invalid" };

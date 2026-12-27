@@ -1,9 +1,10 @@
 // What a model taking over is told about the project's git state, in temporary folders.
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { standIn as program } from "./stand-in";
 import { parse, stringify } from "yaml";
 import { gitState, TeamApp } from "../src/main/team/app";
 import { ROLES } from "../src/main/team/roles";
@@ -71,20 +72,18 @@ describe("accounts and settings in the app (Issue #8)", () => {
     const bin = join(root, "bin");
     mkdirSync(bin, { recursive: true });
     const script = [
-      "#!/bin/sh",
       "cat >/dev/null",
-      `printf '%s\\n' "$@" > ${join(root, "args")}`,
+      `printf '%s\\n' "$@" > '${join(root, "args")}'`,
       // Only the key variables are written, never the rest of the environment.
-      `printf '%s|%s|%s|%s' "$ANTHROPIC_API_KEY" "$CODEX_API_KEY" "$GEMINI_API_KEY" "$OPENCODE_API_KEY" > ${join(root, "keys")}`,
+      `printf '%s|%s|%s|%s' "$ANTHROPIC_API_KEY" "$CODEX_API_KEY" "$GEMINI_API_KEY" "$OPENCODE_API_KEY" > '${join(root, "keys")}'`,
       `printf '{"type":"result","subtype":"success","result":"your key is %s"}\\n' "$ANTHROPIC_API_KEY"`,
     ].join("\n");
-    writeFileSync(join(bin, "claude"), script);
-    chmodSync(join(bin, "claude"), 0o755);
+    program(bin, "claude", script);
     return bin;
   }
 
   const run = async (team: TeamApp, root: string, choice: ModelChoice) => {
-    (team as any).path = `${standIn(root)}:/usr/bin:/bin`;
+    (team as any).path = [standIn(root), "/usr/bin", "/bin"].join(delimiter);
     return (team as any).run({ role: "dev", choice, prompt: "hi", cwd: root, extraDirs: [] }, () => {}).result;
   };
 

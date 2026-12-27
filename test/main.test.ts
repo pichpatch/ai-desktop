@@ -1,7 +1,14 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { findCli, parseAgy, parseClaude, parseCodex, parseOpencode } from "../src/main/clis";
-import { childEnv, extractPath, findBinary, knownDirs, mergePath } from "../src/main/env";
+import { findCli, parseAgy, parseClaude, parseCodex, parseOpencode, parseOpencode2 } from "../src/main/clis";
+import { childEnv, extractPath, findBinary, knownDirs, mergePath, searchPath } from "../src/main/env";
+import { launch } from "../src/main/process";
 import { isOwnPage, webAddress } from "../src/main/page";
+
+const WINDOWS = process.platform === "win32";
 
 describe("login status", () => {
   it("reads claude without keeping personal fields", () => {
@@ -22,6 +29,15 @@ describe("login status", () => {
     expect(parseOpencode(out, 0)).toEqual({ state: "logged-in", detail: "OpenCode Go, OpenAI", subscriptions: ["openai"] });
     expect(parseOpencode("└  0 credentials\n", 0).state).toBe("logged-out");
     expect(parseOpencode(out, 1).state).toBe("unknown");
+  });
+
+  it("reads OpenCode 2's list without keeping account labels", () => {
+    const provider = (id: string, name: string, method: string) => ({ id, name, connections: [{ type: "credential", id: "c", label: "a@b.test", method }] });
+    const out = JSON.stringify([provider("opencode-go", "OpenCode Go", "key"), provider("openai", "OpenAI", "oauth"), { id: "x", name: "X", connections: [] }]);
+    expect(parseOpencode2(out, 0)).toEqual({ state: "logged-in", detail: "OpenCode Go, OpenAI", subscriptions: ["openai"] });
+    expect(parseOpencode2("[]", 0).state).toBe("logged-out");
+    expect(parseOpencode2("boom", 0).state).toBe("unknown");
+    expect(parseOpencode2(out, 1).state).toBe("unknown");
   });
 
   it("reads agy usage and never guesses logged out", () => {
@@ -51,20 +67,57 @@ describe("environment", () => {
   });
 
   it("merges without duplicates or relative folders", () => {
-    expect(mergePath("/a:/b", "/b:.:bin:/c")).toBe("/a:/b:/c");
+    const list = (...dirs: string[]) => dirs.join(delimiter);
+    expect(mergePath(list("/a", "/b"), list("/b", ".", "bin", "/c"))).toBe(list("/a", "/b", "/c"));
   });
 
-  it("finds only executables", () => {
+  it.runIf(WINDOWS)("starts what an npm or pnpm command file names, never the file itself", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ai-desktop-shim-"));
+    try {
+      mkdirSync(join(dir, "pkg"));
+      for (const file of ["pkg/a.exe", "pkg/b.js", "a", "b"]) writeFileSync(join(dir, file), "");
+      writeFileSync(join(dir, "a.cmd"), '@ECHO off\r\n"%dp0%\\pkg\\a.exe"   %*\r\n');
+      writeFileSync(join(dir, "b.cmd"), '@"%~dp0\\node.exe"  "%~dp0\\pkg\\b.js" %*\r\n');
+      writeFileSync(join(dir, "c.cmd"), "@echo something else %*\r\n");
+      const [a, b] = ["a", "b"].map((name) => findBinary(name, dir)!);
+      expect([a, b, findBinary("c", dir)]).toEqual([join(dir, "pkg", "a.exe"), join(dir, "pkg", "b.js"), undefined]);
+      expect(launch(a, ["x"], {})).toEqual({ file: a, args: ["x"] });
+      expect(launch(b, ["x"], {})).toEqual({ file: expect.stringMatching(/node\.exe$/i), args: [b, "x"] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.runIf(WINDOWS)("finds what was installed after the app was started", async () => {
+    const before = process.env.PATH;
+    process.env.PATH = "C:\\only";
+    try {
+      const path = await searchPath(true);
+      // From the saved PATH alone: this folder is in no list of the app.
+      expect(path.toLowerCase().split(";")).toContain("c:\\windows\\system32");
+      expect(path).toContain("C:\\only");
+    } finally {
+      process.env.PATH = before;
+    }
+  }, 15_000);
+
+  it.runIf(WINDOWS)("keeps one PATH, however Windows spells it", () => {
+    expect(childEnv({ Path: "C:\\old", openai_api_key: "x" }, "C:\\new")).toEqual({ PATH: "C:\\new", TERM: "xterm-256color", LANG: "en_US.UTF-8" });
+  });
+
+  it.skipIf(WINDOWS)("finds only executables", () => {
     expect(findBinary("sh", "/nowhere:/bin")).toBe("/bin/sh");
     expect(findBinary("hosts", "/etc")).toBeUndefined();
   });
 
   it("looks in the usual install folders", () => {
-    expect(knownDirs().some((dir) => dir.endsWith("/.claude/local"))).toBe(true);
+    expect(knownDirs().some((dir) => dir.endsWith(WINDOWS ? "\\.local\\bin" : "/.claude/local"))).toBe(true);
   });
 
   it("accepts only our own page, however its address is encoded", () => {
-    expect(isOwnPage("file:///a%20b/%E0%B8%81/index.html", "/a b/ก/index.html")).toBe(true);
+    const page = join(tmpdir(), "a b", "ก", "index.html");
+    expect(isOwnPage(pathToFileURL(page).href, page)).toBe(true);
+    expect(isOwnPage(pathToFileURL(join(tmpdir(), "other.html")).href, page)).toBe(false);
     expect(isOwnPage("https://example.test/index.html", "/index.html")).toBe(false);
     expect(isOwnPage(undefined, "/index.html")).toBe(false);
   });

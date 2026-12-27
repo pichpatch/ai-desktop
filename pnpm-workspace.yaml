@@ -1,4 +1,6 @@
-# Dependency build scripts stay blocked. node-pty ships prebuilt binaries for macOS;
-# scripts/fix-node-pty.mjs does the one thing still needed.
+# Dependency build scripts stay blocked. node-pty ships prebuilt binaries for macOS and Windows;
+# scripts/fix-node-pty.mjs does the one thing still needed. electron-winstaller comes with
+# electron-builder and is not used: the installer is made with NSIS.
 allowBuilds:
+  electron-winstaller: false
   node-pty: false

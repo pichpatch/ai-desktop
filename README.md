@@ -1,6 +1,6 @@
 # AI Desktop
 
-A macOS app that drives the official `claude`, `codex`, `opencode` and `agy` CLIs as a team of four roles: `dev`, `design`, `qa` and `cybersecurity`. See [docs/plan.md](docs/plan.md).
+A macOS and Windows app that drives the official `claude`, `codex`, `opencode` and `agy` CLIs as a team of four roles: `dev`, `design`, `qa` and `cybersecurity`. See [docs/plan.md](docs/plan.md).
 
 ## What exists today
 
@@ -22,7 +22,7 @@ The app keeps its files in `~/.ai-desktop/`. Role files are built from your dev-
 
 ## Run
 
-Needs Node 22 and pnpm.
+Needs Node 22 and pnpm (`npm install -g pnpm`). The same commands work on macOS and Windows; Windows also needs [Git](https://git-scm.com/download/win).
 
 ```bash
 pnpm install
@@ -31,6 +31,16 @@ pnpm install
 ```bash
 pnpm start
 ```
+
+### Windows installer
+
+```bash
+pnpm dist:win
+```
+
+Writes `release/AI-Desktop-Setup-{version}.exe`, which installs the app for your user, and `release/win-unpacked/AI Desktop.exe`, which runs without installing. Neither is signed, so Windows SmartScreen can warn: **More info**, then **Run anyway**.
+
+On Windows, keys are encrypted by Windows for your user in place of the Keychain, and **Stop** ends a CLI and its programs at once, without asking them first. Small tools of Git's own shell, such as `sleep`, can go on until they end by themselves.
 
 ## Check
 
@@ -46,7 +56,7 @@ pnpm smoke
 pnpm smoke:team
 ```
 
-`pnpm smoke` opens the app as Finder would, reads the four statuses, opens the Claude terminal, presses an arrow key, stops it, then quits with a terminal open and checks that nothing is left running. It signs in to nothing and sends no prompt. It saves screenshots, which can show your account name, to a private temporary folder that it prints.
+`pnpm smoke` opens the app as Finder would (on Windows, directly), reads the four statuses, opens the Claude terminal, presses an arrow key, stops it, then quits with a terminal open and checks that nothing is left running. It signs in to nothing and sends no prompt. It saves screenshots, which can show your account name, to a private temporary folder that it prints.
 
 `pnpm smoke:team` drives the Team view with stand-in CLIs in a temporary folder: no model, quota or real project is used.
 

@@ -40,8 +40,8 @@ let settingsPage: SettingsPage = "accounts";
 /** The sub-agent rows as last filled or saved. */
 let agentsFilled = "[]";
 
-/** The models a sub-agent can name, by the CLI that runs them. */
-const subModels = (): string[] => Object.values(SOURCES).flatMap((source) => source.names.map((name) => `${source.cli}|${name}`));
+/** The models a sub-agent can name, by the CLI that runs them. agy takes no sub-agents. */
+const subModels = (): string[] => Object.values(SOURCES).filter((source) => source.cli !== "agy").flatMap((source) => source.names.map((name) => `${source.cli}|${name}`));
 
 function agentRows(): SubAgent[] {
   return [...byId("agent-list").children].map((row) => {

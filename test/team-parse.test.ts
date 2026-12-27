@@ -57,6 +57,15 @@ describe("commands", () => {
     expect(opencode.args).not.toContain("--variant");
     expect(opencode.args.at(-1)).toBe("PROMPT");
   });
+
+  it("gives each version of OpenCode the options it knows", () => {
+    const choice = { cli: "opencode" as const, model: "a/b", effort: "high" };
+    const one = commandFor(spec("opencode", { choice })).args.join(" ");
+    expect(one).toMatch(/--dir \S+ -m a\/b --auto --variant high/);
+    const two = commandFor(spec("opencode", { choice, opencode2: true })).args;
+    expect(two).toEqual(expect.arrayContaining(["--standalone", "a/b#high"]));
+    for (const gone of ["--dir", "--variant"]) expect(two).not.toContain(gone);
+  });
 });
 
 describe("fork, consultant, compaction and the team tools", () => {
@@ -137,6 +146,11 @@ describe("events", () => {
     expect(readEvent("opencode", tool)).toEqual([{ text: "", replace: true }, { command: "ls" }]);
     const error = { type: "error", error: { name: "APIError", data: { message: "quota exceeded", statusCode: 429 } } };
     expect(readEvent("opencode", error)).toEqual([{ limit: {} }]);
+    // As version 2.0.20 prints them.
+    const write = { type: "tool_use", part: { tool: "write", state: { input: { path: "/p/a.txt", content: "x" } } } };
+    expect(readEvent("opencode", write)).toEqual([{ text: "", replace: true }, { file: "/p/a.txt" }]);
+    expect(readEvent("opencode", { type: "error", error: { type: "provider.quota", message: "no more", status: 429 } })).toEqual([{ limit: {} }]);
+    expect(readEvent("opencode", { type: "error", error: { type: "unknown", message: "broken" } })).toEqual([{ failed: "broken" }]);
   });
 
   it("ignores lines it does not know", () => {

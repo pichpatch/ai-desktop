@@ -1,14 +1,16 @@
 // The terminal lifecycle, with real processes but none of the CLIs.
+import { tmpdir } from "node:os";
 import { afterAll, describe, expect, it } from "vitest";
+import { SH, WINDOWS } from "./stand-in";
 import { hasTerminal, spawnTerminal, stopAllTerminals, stopTerminal, writeTerminal } from "../src/main/terminal";
 
-const ENV = { PATH: "/usr/bin:/bin", TERM: "xterm-256color" };
+const ENV = { PATH: WINDOWS ? process.env.PATH! : "/usr/bin:/bin", TERM: "xterm-256color" };
 
 function start(script: string) {
   let output = "";
   let exit!: (code: number) => void;
   const exited = new Promise<number>((resolve) => (exit = resolve));
-  const session = spawnTerminal("/bin/sh", ["-c", script], "/tmp", ENV, -5, "x", {
+  const session = spawnTerminal(SH, ["-c", script], tmpdir(), ENV, -5, "x", {
     data: (_n, data) => (output += data),
     exit: (_n, code) => exit(code),
   });

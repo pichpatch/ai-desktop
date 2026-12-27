@@ -425,7 +425,7 @@ export class Catalog {
       ? this.text(entry)
       : { text: (await this.file(entry.source, entry.commit, entry.dir, main)).toString(), edited: false };
     const home = homedir() + sep;
-    const base = this.root.startsWith(home) ? `~/${this.root.slice(home.length)}` : this.root;
+    const base = this.root.startsWith(home) ? `~/${this.root.slice(home.length).split(sep).join("/")}` : this.root;
     const parameters = installed
       ? [
           { name: "{BASE}", value: `${base}/` },

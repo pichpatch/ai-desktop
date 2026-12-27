@@ -1,9 +1,10 @@
 import { tmpdir } from "node:os";
 // /brainstorm and /pentest with a fake CLI: no real model is used and nothing is tested for real.
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { linkFolder } from "./stand-in";
 import type { RunSpec } from "../src/main/team/adapters";
 import { saveCommand } from "../src/main/team/commands";
 import { assignedRoles, chosenModels, distinctModels, loopbackOnly, targetOf } from "../src/main/team/discuss";
@@ -244,7 +245,7 @@ describe("/pentest (AC-25)", () => {
     // The session files are in the project folder too, so they move with it.
     cpSync(h.root, join(repository, "app"), { recursive: true });
     rmSync(h.root, { recursive: true, force: true });
-    symlinkSync(join(repository, "app"), h.root);
+    linkFolder(join(repository, "app"), h.root);
     await type(h, "pentest", "localhost");
     expect(h.calls).toEqual([]);
     expect(h.chat()).toContain("already tracked by git");

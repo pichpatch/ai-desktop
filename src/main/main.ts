@@ -127,9 +127,21 @@ function register(): void {
   });
 }
 
+// macOS keeps one copy of an app open by itself. A second one would write the same files.
+const only = process.platform === "darwin" || app.requestSingleInstanceLock();
+if (!only) app.quit();
+app.on("second-instance", () => {
+  if (window?.isMinimized()) window.restore();
+  window?.focus();
+});
+// Windows shows notifications only for a named app; the same name as in electron-builder.yml.
+if (process.platform === "win32") app.setAppUserModelId("com.pichpatch.ai-desktop");
+
 void app.whenReady().then(() => {
+  if (!only) return;
   // No Reload (it would leave the CLI running unseen). Edit is needed for copy and paste.
-  Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }, { role: "windowMenu" }]));
+  const first = { role: process.platform === "darwin" ? "appMenu" : "fileMenu" } as const;
+  Menu.setApplicationMenu(Menu.buildFromTemplate([first, { role: "editMenu" }, { role: "windowMenu" }]));
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, allow) => allow(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
   register();

@@ -2,7 +2,7 @@
 // them. A file is written to a temporary name and then renamed, so a crash leaves it whole.
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { contextDir, ownFiles } from "./context";
 import { allRoles, customName, isRole, MAX_MODELS, modelList, ROLES } from "./roles";
@@ -308,7 +308,7 @@ export class Store {
       return {};
     }
     // Only paths that stay inside the project, whatever the file says.
-    const inside = (path: unknown) => typeof path === "string" && !!path && !path.startsWith("/") && !path.split("/").includes("..");
+    const inside = (path: unknown) => typeof path === "string" && !!path && !isAbsolute(path) && !path.split(/[\\/]/).includes("..");
     return Object.fromEntries(Object.entries(saved ?? {}).filter(([, path]) => inside(path))) as Record<string, string>;
   }
 

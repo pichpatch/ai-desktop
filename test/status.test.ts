@@ -1,20 +1,16 @@
 // The status runner with stand-in programs, none of the real CLIs.
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { standIn as program } from "./stand-in";
 import { findCli } from "../src/main/clis";
 import { allStatuses, ask } from "../src/main/status";
 
 const dir = mkdtempSync(join(tmpdir(), "ai-desktop-test-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-function standIn(name: string, script: string): string {
-  const file = join(dir, name);
-  writeFileSync(file, `#!/bin/sh\n${script}\n`);
-  chmodSync(file, 0o755);
-  return file;
-}
+const standIn = (name: string, script: string) => program(dir, name, script);
 
 describe("status runner", () => {
   it("reports every CLI as not installed when none is found", async () => {
@@ -45,6 +41,14 @@ describe("status runner", () => {
   it("reads an answer given on stderr with a failing exit", async () => {
     const binary = standIn("codex", `echo 'Not logged in' >&2; exit 1`);
     expect((await ask(findCli("codex"), binary, "/bin")).state).toBe("logged-out");
+  });
+
+  it("asks OpenCode in the way its version understands", async () => {
+    const list = JSON.stringify([{ id: "openai", name: "OpenAI", connections: [{ method: "oauth" }] }]);
+    const two = standIn("opencode-two", `if [ "$1" = --version ]; then echo "opencode v2.0.20"; elif [ "$3" = --standalone ]; then echo '${list}'; else exit 1; fi`);
+    expect(await ask(findCli("opencode"), two, "/bin")).toMatchObject({ state: "logged-in", subscriptions: ["openai"] });
+    const one = standIn("opencode-one", `if [ "$1" = --version ]; then echo 1.18.34; elif [ $# = 2 ]; then echo "0 credentials"; else exit 1; fi`);
+    expect((await ask(findCli("opencode"), one, "/bin")).state).toBe("logged-out");
   });
 
   it("shows Codex usage from its app server when logged in", async () => {

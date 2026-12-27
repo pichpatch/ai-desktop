@@ -36,9 +36,9 @@ describe("accounts (AC-04, SEC-2.1, 2.5, 2.7)", () => {
     expect(readdirSync(folder).sort()).toEqual([`${account.id}.key`, "accounts.yaml"].sort());
     for (const file of readdirSync(folder)) {
       expect(readFileSync(join(folder, file), "utf8")).not.toContain(KEY);
-      expect(statSync(join(folder, file)).mode & 0o777).toBe(0o600);
+      if (process.platform !== "win32") expect(statSync(join(folder, file)).mode & 0o777).toBe(0o600);
     }
-    expect(statSync(folder).mode & 0o777).toBe(0o700);
+    if (process.platform !== "win32") expect(statSync(folder).mode & 0o777).toBe(0o700);
     accounts.remove(account.id);
     expect(accounts.list()).toEqual([]);
     expect(readdirSync(folder)).toEqual(["accounts.yaml"]);
@@ -148,9 +148,9 @@ describe("settings (AC-06)", () => {
     const { store, root } = make();
     writeFileSync(
       join(root, "settings.yaml"),
-      stringify({ models: { dev: [{ cli: "sh", model: "x", effort: "" }], qa: [{ cli: "agy", model: "g", effort: "" }, { cli: "codex", model: "g", effort: "" }], root: [] } }),
+      stringify({ models: { dev: [{ cli: "sh", model: "x", effort: "" }], qa: [{ cli: "gemini", model: "g", effort: "" }, { cli: "agy", model: "g", effort: "" }, { cli: "codex", model: "g", effort: "" }], root: [] } }),
     );
-    expect(store.defaultModels()).toEqual({ qa: [{ cli: "codex", model: "g", effort: "" }] });
+    expect(store.defaultModels()).toEqual({ qa: [{ cli: "agy", model: "g", effort: "" }, { cli: "codex", model: "g", effort: "" }] });
     expect(store.createProject("accounts", "", root)).toBe("accounts-2");
   });
 });

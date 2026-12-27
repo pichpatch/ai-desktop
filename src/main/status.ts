@@ -1,19 +1,50 @@
 import { execFile } from "node:child_process";
+import { statSync } from "node:fs";
 import { homedir } from "node:os";
-import { CLIS, type Cli, type Verdict } from "./clis";
+import { CLIS, type Cli, OPENCODE2_STATUS, parseOpencode2, type Verdict } from "./clis";
 import { childEnv, findBinary, searchPath } from "./env";
+import { launch } from "./process";
 import { claudeUsage, codexUsage } from "./usage";
+
+const versions = new Map<string, boolean>();
+
+/**
+ * Whether this OpenCode is version 2 or later, which has other options. Side effect: runs
+ * `opencode --version` once for each installed file. Test: test/status.test.ts
+ */
+export async function isOpencode2(binary: string, path: string): Promise<boolean> {
+  let file: string;
+  try {
+    file = `${binary}:${statSync(binary).mtimeMs}`;
+  } catch {
+    return false;
+  }
+  const known = versions.get(file);
+  if (known !== undefined) return known;
+  const env = childEnv(process.env, path);
+  const program = launch(binary, ["--version"], env);
+  const output = await new Promise<string>((resolve) => {
+    const child = execFile(program.file, program.args, { cwd: homedir(), env, windowsHide: true, timeout: 30_000, encoding: "utf8" }, (_error, stdout) => resolve(stdout));
+    child.stdin?.end();
+  });
+  const major = /(\d+)\.\d+\.\d+/.exec(output)?.[1];
+  if (major) versions.set(file, Number(major) >= 2);
+  return Number(major) >= 2;
+}
 
 /**
  * Runs one CLI's own status command and reads the answer. Side effect: starts that CLI, for
  * at most 30 seconds. The output is parsed and dropped, never logged. Test: test/status.test.ts
  */
-export function ask(cli: Cli, binary: string, path: string): Promise<Verdict> {
+export async function ask(cli: Cli, binary: string, path: string): Promise<Verdict> {
+  if (cli.id === "opencode" && (await isOpencode2(binary, path))) cli = { ...cli, statusArgs: OPENCODE2_STATUS, parse: parseOpencode2 };
   return new Promise((resolve) => {
+    const env = childEnv(process.env, path);
+    const program = launch(binary, cli.statusArgs, env);
     const child = execFile(
-      binary,
-      cli.statusArgs,
-      { cwd: homedir(), env: childEnv(process.env, path), timeout: 30_000, encoding: "utf8" },
+      program.file,
+      program.args,
+      { cwd: homedir(), env, windowsHide: true, timeout: 30_000, encoding: "utf8" },
       (error, stdout, stderr) => {
         const code = error ? (typeof error.code === "number" ? error.code : -1) : 0;
         if (error?.killed && error.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {

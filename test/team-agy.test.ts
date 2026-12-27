@@ -1,9 +1,10 @@
 // agy as a role runner (Issue #8): its arguments, its stream and the `Team:` lines it writes. The
 // lines are as agy 1.5.27 printed them in tiny runs, with shorter paths and ids. No agy is run.
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { standIn as program } from "./stand-in";
 import { commandFor, isPayAsYouGo, parseAgyModels, readEvent, type RunSpec } from "../src/main/team/adapters";
 import { teamLines } from "../src/main/team/mentions";
 import { runCli } from "../src/main/team/runner";
@@ -38,10 +39,7 @@ const RECORDED = [
 
 /** A stand-in agy that prints these lines. */
 function standIn(name: string, events: object[]): string {
-  const file = join(root, name);
-  writeFileSync(file, `#!/bin/sh\ncat <<'END'\n${events.map((e) => JSON.stringify(e)).join("\n")}\nEND\n`);
-  chmodSync(file, 0o755);
-  return file;
+  return program(root, name, `cat <<'END'\n${events.map((e) => JSON.stringify(e)).join("\n")}\nEND`);
 }
 
 describe("agy arguments (AC-01, SEC-2.6)", () => {
@@ -52,6 +50,16 @@ describe("agy arguments (AC-01, SEC-2.6)", () => {
     ]);
     const resumed = commandFor(spec({ sessionId: "c-1", choice: { cli: "agy", model: "m", effort: "high" } })).args;
     expect(resumed.join(" ")).toContain("--effort high --dangerously-skip-permissions --conversation c-1");
+  });
+
+  it.runIf(process.platform === "win32")("sends a prompt too long for a Windows command line as input", () => {
+    const prompt = `You are "dev".\n${"x".repeat(40_000)}`;
+    const { args, stdin } = commandFor(spec({ prompt }));
+    expect(args.join(" ").length).toBeLessThan(1000);
+    expect(args.slice(0, 2)).toEqual(["--input-format", "stream-json"]);
+    expect(args).not.toContain("-p");
+    expect(stdin.trimEnd()).not.toContain("\n");
+    expect(JSON.parse(stdin)).toEqual({ event: "user", message: { role: "user", content: prompt } });
   });
 
   it("runs a consultant with no auto-approval, and refuses it writing and running for that run", () => {
@@ -82,6 +90,8 @@ describe("agy stream (AC-01)", () => {
     expect(readEvent("agy", result({ status: "ERROR", error: { message: "Quota exceeded" } })).at(-1)).toEqual({ limit: {} });
     const denied = readEvent("agy", result({ status: "SUCCESS", response: "", denied_actions: [{ action: "write_file", display_name: "Edit" }] }));
     expect(denied).toContainEqual({ failed: "agy was not allowed to: Edit" });
+    // agy 1.6.4 changes a file that exists with another tool.
+    expect(readEvent("agy", step({ state: "ACTIVE", step_type: "tool", tool_name: "edit_file", tool_info: { parameters: { Path: "/x" } } }))).toContainEqual({ file: "/x" });
     // A tool that fails is not recorded as done twice, and its error text runs nothing.
     expect(readEvent("agy", step({ state: "ERROR", step_type: "tool", tool_name: "write_file", tool_info: { parameters: { Path: "/x" } } }))).toEqual([]);
   });

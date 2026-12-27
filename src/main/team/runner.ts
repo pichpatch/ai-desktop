@@ -1,6 +1,7 @@
 // Runs one CLI for one role call and follows its JSON lines. Each run leads its own process
 // group, so stopping it also stops what it started.
 import { type ChildProcess, spawn } from "node:child_process";
+import { launch, OWN_GROUP, signalChild } from "../process";
 import { commandFor, LIMIT, readEvent, type RunSpec, type Update } from "./adapters";
 
 export type StopWhy = "stop" | "switch" | "quit" | "interrupt";
@@ -33,20 +34,11 @@ const KILL_AFTER_MS = 2000;
 const LINE_MAX = 20_000_000;
 const running = new Set<{ child: ChildProcess; why?: StopWhy }>();
 
-/** Signals a run's whole process group. Test: test/team-files.test.ts */
-function signal(child: ChildProcess, name: NodeJS.Signals): void {
-  try {
-    if (child.pid) process.kill(-child.pid, name);
-  } catch {
-    // already gone
-  }
-}
-
 /** Kills every run at once; used when the app quits. Test: test/team-files.test.ts */
 export function stopAllRuns(): void {
   for (const run of running) {
     run.why = "quit";
-    signal(run.child, "SIGKILL");
+    signalChild(run.child, "SIGKILL");
   }
 }
 
@@ -58,7 +50,10 @@ export function stopAllRuns(): void {
  */
 export function runCli(binary: string, spec: RunSpec, env: NodeJS.ProcessEnv, onUpdate: (update: Update) => void, secret?: string): Handle {
   const { args, stdin, env: extra } = commandFor(spec);
-  const child = spawn(binary, args, { cwd: spec.cwd, env: { ...env, ...extra }, stdio: ["pipe", "pipe", "pipe"], detached: true });
+  // OpenCode 2 believes PWD over the folder it is started in, and ours names another one.
+  const whole = { ...env, ...extra, PWD: spec.cwd };
+  const program = launch(binary, args, whole);
+  const child = spawn(program.file, program.args, { cwd: spec.cwd, env: whole, stdio: ["pipe", "pipe", "pipe"], ...OWN_GROUP });
   const run: { child: ChildProcess; why?: StopWhy } = { child };
   running.add(run);
   let force: ReturnType<typeof setTimeout> | undefined;
@@ -166,7 +161,7 @@ export function runCli(binary: string, spec: RunSpec, env: NodeJS.ProcessEnv, on
     // A program left behind by the agent can hold the pipes open; do not wait for it.
     child.on("exit", (code) => {
       // After a stop, also end whatever ignored the polite signal; done at once, while the group id is still ours.
-      if (run.why) signal(child, "SIGKILL");
+      if (run.why) signalChild(child, "SIGKILL");
       setTimeout(() => {
         child.stdout!.destroy();
         child.stderr!.destroy();
@@ -180,8 +175,8 @@ export function runCli(binary: string, spec: RunSpec, env: NodeJS.ProcessEnv, on
     stop(why) {
       if (!running.has(run) || run.why) return;
       run.why = why;
-      signal(child, "SIGTERM");
-      force = setTimeout(() => signal(child, "SIGKILL"), KILL_AFTER_MS);
+      signalChild(child, "SIGTERM");
+      force = setTimeout(() => signalChild(child, "SIGKILL"), KILL_AFTER_MS);
     },
   };
 }

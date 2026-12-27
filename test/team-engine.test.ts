@@ -264,13 +264,15 @@ describe("user-selected models", () => {
     expect(h.calls.map(c => c.choice.model)).toEqual(["b"]);
   });
 
-  it("keeps a primary and at most three fallbacks, each once, from the four sources only", () => {
+  it("keeps a primary and at most three fallbacks, each once, from the five sources only", () => {
     const h = harness(() => say("done"));
     const five = ["a","b","c","d","e"].map(model => ({cli:"claude",model,effort:""}));
     expect(() => h.engine.setModels("dev", five)).toThrow("at most 3 fallbacks");
-    h.engine.setModels("dev", [five[0], five[0], {cli:"agy",model:"g",effort:""}, {cli:"opencode",model:"openai/gpt-6",effort:""},
+    h.engine.setModels("dev", [five[0], five[0], {cli:"agy",model:"gemini-4-hydrogen-low",effort:"medium"}, {cli:"opencode",model:"openai/gpt-6",effort:""}, {cli:"gemini",model:"g",effort:""},
       {cli:"opencode",model:"opencode-go/hy4-flash",effort:""}, {cli:"opencode",model:"anthropic/claude-haiku-5-5",effort:""}]);
-    expect(h.engine.models("dev").map(m => m.model)).toEqual(["a","opencode-go/hy4-flash","anthropic/claude-haiku-5-5"]);
+    expect(h.engine.models("dev").map(m => m.model)).toEqual(["a","gemini-4-hydrogen","opencode-go/hy4-flash","anthropic/claude-haiku-5-5"]);
+    // agy refuses a name that ends in one effort with another `--effort`: the one in the name counts.
+    expect(h.engine.models("dev")[1].effort).toBe("low");
   });
 
   it("stops after two errors on the selected model", async () => {
@@ -606,7 +608,8 @@ describe("chat members and discussion (Issue #7)", () => {
     expect(h.roles()).toEqual(["dev", "qa", "design"]);
     expect(h.calls[0].prompt).toContain("Give your view on this from your own domain, once: which database?");
     expect(h.calls[2].prompt).toContain("ask the owner to decide: which database?");
-  });
+    // Many calls, each with files to write: slow on Windows.
+  }, 20_000);
 
   it("AC-03 runs nothing with only design, or with no topic, and says why", async () => {
     const h = harness(() => say("ok"));

@@ -25,6 +25,8 @@ export interface RunSpec {
   agents?: (SubAgent & { file?: string })[];
   /** Where the reply will be shown: a thread, or the role's private chat. The CLI is not told. */
   thread?: number;
+  /** OpenCode only: the installed one is version 2 or later. */
+  opencode2?: boolean;
   dm?: string;
 }
 
@@ -60,6 +62,9 @@ export type Update =
   | { limit: { resetsAt?: number } };
 
 export const LIMIT = /rate[ _-]?limit|usage[ _-]?limit|quota|limit (reached|exceeded)|hit (your|the) .{0,20}limit|too many requests|\b429\b/i;
+
+/** Windows allows 32,767 characters for a whole command line, so there a long prompt goes in as input. */
+const LONG = (prompt: string): boolean => process.platform === "win32" && prompt.length > 16_000;
 
 /** What a consulted agy may not do. Reading stays allowed. */
 const AGY_CONSULTANT = JSON.stringify({
@@ -123,18 +128,22 @@ export function commandFor(spec: RunSpec): { args: string[]; stdin: string; env?
     return { args, stdin: spec.prompt };
   }
   if (cli === "agy") {
-    // The prompt starts with words, never with "-".
-    const args = ["-p", spec.prompt, "--output-format", "stream-json", "--model", model, "--disable-slash-commands", ...addDirs];
+    // The prompt starts with words, never with "-". A long one goes in as input on Windows, as below.
+    const long = LONG(spec.prompt);
+    const args = [...(long ? ["--input-format", "stream-json"] : ["-p", spec.prompt]), "--output-format", "stream-json", "--model", model, "--disable-slash-commands", ...addDirs];
     if (effort) args.push("--effort", effort);
     // A consultant is refused writing and running by rules of this run only; `--settings` is never
     // saved. Without them it did both in real runs, with and without `--sandbox`.
     if (spec.readOnly) args.push("--sandbox", "--settings", AGY_CONSULTANT);
     else args.push("--dangerously-skip-permissions");
     if (spec.sessionId) args.push("--conversation", spec.sessionId);
-    return { args, stdin: "" };
+    return { args, stdin: long ? `${JSON.stringify({ event: "user", message: { role: "user", content: spec.prompt } })}\n` : "" };
   }
-  const args = ["run", "--format", "json", "--dir", spec.cwd, "-m", model, "--auto"];
-  if (effort) args.push("--variant", effort);
+  // OpenCode 2 works in the folder it is started in. Without --standalone its shared background
+  // server would do the work: without this run's rules and key, and still going after a Stop.
+  const args = spec.opencode2
+    ? ["run", "--standalone", "--format", "json", "-m", effort ? `${model}#${effort}` : model, "--auto"]
+    : ["run", "--format", "json", "--dir", spec.cwd, "-m", model, "--auto", ...(effort ? ["--variant", effort] : [])];
   if (spec.sessionId) args.push("--session", spec.sessionId);
   const consultant = spec.readOnly ? opencodeConsultant(spec.extraDirs) : undefined;
   if (consultant) args.push("--agent", consultant.name);
@@ -143,7 +152,8 @@ export function commandFor(spec: RunSpec): { args: string[]; stdin: string; env?
     ? JSON.stringify({ agent: Object.fromEntries(agents.map((a) => [a.name, { mode: "subagent", description: a.when, prompt: a.prompt, ...own(a) }])) })
     : undefined;
   const config = consultant?.config ?? helpers;
-  return { args: [...args, spec.prompt], stdin: "", env: config ? { OPENCODE_CONFIG_CONTENT: config } : undefined };
+  const long = LONG(spec.prompt);
+  return { args: long ? args : [...args, spec.prompt], stdin: long ? spec.prompt : "", env: config ? { OPENCODE_CONFIG_CONTENT: config } : undefined };
 }
 
 /** The MCP server entry of the team tools for Claude's `--mcp-config`. Test: test/team-parse.test.ts */
@@ -181,7 +191,7 @@ const WRITES = ["Edit", "Write", "NotebookEdit", "edit", "write", "patch"];
 
 /** What a tool call changes or runs, if anything. Test: test/team-parse.test.ts */
 function tool(name: string, input: any): Update[] {
-  const file = input?.file_path ?? input?.filePath;
+  const file = input?.file_path ?? input?.filePath ?? input?.path;
   if (typeof input?.command === "string") return [{ command: input.command }];
   return WRITES.includes(name) && typeof file === "string" ? [{ file }] : [];
 }
@@ -263,12 +273,12 @@ function opencodeEvent(event: any): Update[] {
   if (event.type === "tool_use") return [...session, { text: "", replace: true }, ...tool(part?.tool, part?.state?.input)];
   if (event.type === "error") {
     const error = event.error;
-    return [...session, failure(error?.data?.statusCode === 429 ? "429" : (error?.data?.message ?? error?.name))];
+    return [...session, failure((error?.data?.statusCode ?? error?.status) === 429 ? "429" : (error?.data?.message ?? error?.message ?? error?.name))];
   }
   return session;
 }
 
-/** agy 1.5.27's stream. Test: test/team-agy.test.ts */
+/** agy's stream, as 1.5.27 and 1.6.4 print it. Test: test/team-agy.test.ts */
 function agyEvent(event: any): Update[] {
   if (event.event === "init") return typeof event.conversation_id === "string" ? [{ session: event.conversation_id }] : [];
   if (event.event === "step_update") {
@@ -284,7 +294,7 @@ function agyEvent(event: any): Update[] {
     const input = step.tool_info?.parameters;
     const earlier: Update = { text: "", replace: true };
     if (typeof input?.CommandLine === "string") return [earlier, { command: input.CommandLine }];
-    return step.tool_name === "write_file" && typeof input?.Path === "string" ? [earlier, { file: input.Path }] : [earlier];
+    return /^(write|edit)_file$/.test(step.tool_name) && typeof input?.Path === "string" ? [earlier, { file: input.Path }] : [earlier];
   }
   if (event.event !== "result") return [];
   const result = event.result;

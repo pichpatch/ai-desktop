@@ -4,10 +4,12 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, existsSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { canLinkFiles, linkFolder, WINDOWS } from "./stand-in";
 import { CONTEXT_MAX, contextDir, contextSection, readContext, savePrompt, linkedContext } from "../src/main/team/context";
 import { buildPrompt } from "../src/main/team/prompt";
 
 const root = mkdtempSync(join(tmpdir(), "ai-desktop-context-"));
+const links = canLinkFiles(root);
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 /** A project folder with the given files in `.AI/dev/`. */
@@ -26,7 +28,7 @@ describe("context files", () => {
     writeFileSync(join(contextDir(dir, "qa"), "qa.md"), "OF QA");
     // A link could point at any file of yours.
     writeFileSync(join(root, "outside.md"), "OUTSIDE");
-    symlinkSync(join(root, "outside.md"), join(contextDir(dir, "dev"), "c-link.md"));
+    if (canLinkFiles(root)) symlinkSync(join(root, "outside.md"), join(contextDir(dir, "dev"), "c-link.md"));
     expect(readContext(dir, "dev")).toBe("### a-decisions.md\n\nDECISIONS\n\n### b-state.md\n\nSTATE");
     expect(readContext(dir, "qa")).toBe("### qa.md\n\nOF QA");
     expect(readContext(dir, "design")).toBe("");
@@ -96,7 +98,7 @@ describe("context files that are not the role's own", () => {
     for (const link of [".AI", join(".AI", "dev")]) {
       const dir = mkdtempSync(join(tmpdir(), "ai-desktop-linked-"));
       if (link !== ".AI") mkdirSync(join(dir, ".AI"));
-      symlinkSync(join(other, link), join(dir, link));
+      linkFolder(join(other, link), join(dir, link));
       expect(readContext(dir, "dev")).toBe("");
     }
   });
@@ -109,7 +111,7 @@ describe("context files that are not the role's own", () => {
     expect(readContext(dir, "dev")).toBe("### mine.md\n\nwritten here");
   });
 
-  it("neither writes nor asks to write through a linked file", () => {
+  it.skipIf(!links)("neither writes nor asks to write through a linked file", () => {
     const other = made("ai-desktop-target-");
     const dir = mkdtempSync(join(tmpdir(), "ai-desktop-file-link-"));
     mkdirSync(join(dir, ".AI", "dev"), { recursive: true });
@@ -124,7 +126,8 @@ describe("context files that are not the role's own", () => {
     expect(readContext(dir, "dev")).toBe("");
   });
 
-  it("does not send a tracked file whose name git reads as a pattern, or spells in another case", () => {
+  // Windows allows no such file name.
+  it.skipIf(WINDOWS)("does not send a tracked file whose name git reads as a pattern, or spells in another case", () => {
     const dir = made("ai-desktop-tricks-");
     const role = join(dir, ".AI", "dev");
     writeFileSync(join(role, ":(exclude)*.md"), "planted");
@@ -137,7 +140,7 @@ describe("context files that are not the role's own", () => {
     if (existsSync(join(dir, ".AI"))) expect(readContext(dir, "dev")).toBe("");
   });
 
-  it("counts any link in the folder, whatever its name", () => {
+  it.skipIf(!links)("counts any link in the folder, whatever its name", () => {
     const other = made("ai-desktop-any-");
     const dir = mkdtempSync(join(tmpdir(), "ai-desktop-caps-"));
     mkdirSync(join(dir, ".AI", "dev"), { recursive: true });

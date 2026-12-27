@@ -3,7 +3,7 @@ title: Agents and CLIs
 summary: How the app finds, signs in to, runs and reads the four agent CLIs, moves a role between its agents, and shows usage
 owner: dev
 feature: clis-and-accounts
-updated: 2026-12-23
+updated: 2026-12-26
 verified: fbe2019
 code: src/main/team/adapters.ts, src/main/team/runner.ts, src/main/team/accounts.ts, src/main/team/meter.ts, src/main/team/engine.ts, src/main/team/roles.ts, src/main/team/app.ts, src/main/clis.ts, src/main/env.ts, src/main/status.ts, src/main/usage.ts, src/main/opencode-usage.ts, src/main/terminal.ts, src/main/page.ts, src/main/main.ts, src/renderer/renderer.ts
 ---
@@ -67,7 +67,7 @@ The app drives the official `claude`, `codex`, `opencode` and `agy` CLIs. Each r
 | Tokens | `result.usage`, per run | `turn.completed.usage`, whole session (`total`) | `step_finish` tokens, summed per run | `result.usage`, whole conversation (`total`) |
 | Team tools | MCP server via `--mcp-config` | MCP via `-c` overrides, auto-approved | not given | written as `Team:` lines in the reply |
 | Sub-agents | `--agents` JSON | `-c agents.<name>.config_file` | `OPENCODE_CONFIG_CONTENT` subagents | none |
-| Sign-in check | `claude auth status` | `codex login status` | `opencode auth list` | `agy usage --json` |
+| Sign-in check | `claude auth status` | `codex login status` | `opencode auth list` (version 2: `--standalone --format json`) | `agy usage --json` |
 | Sign in | `claude auth login` | `codex login` | `opencode auth login` | plain `agy` (no login subcommand) |
 | Usage source | `claude -p /usage --safe-mode --model haiku …` | `codex app-server`, `account/rateLimits/read` | OpenCode Go usage address with your key | `agy usage --json` buckets |
 | Account key variable | `ANTHROPIC_API_KEY` | `CODEX_API_KEY` | per provider: `OPENCODE_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | `GEMINI_API_KEY` |
@@ -93,7 +93,7 @@ A key given to a run is replaced by `[key]` in every JSON string and in text sti
 
 ### Primary agent and fallbacks
 
-A role has 1 to 4 agents (`MAX_MODELS`). `validChoice` accepts only `claude`, `codex` and `opencode` with `opencode-go/` or `anthropic/` models; `agy` cannot be chosen for a role.
+A role has 1 to 4 agents (`MAX_MODELS`). `validChoice` accepts only `claude`, `codex`, `agy`, and `opencode` with `opencode-go/` or `anthropic/` models. An agy name that ends in an effort, as `agy models` lists them, is saved as the model and that effort: agy refuses such a name with another `--effort`.
 
 ```mermaid
 flowchart TD
@@ -163,9 +163,11 @@ The terminal pane runs one CLI at a time through `node-pty` in the chosen folder
 
 ## Known gaps
 
+- OpenCode 1 and 2 take other options; `src/main/status.ts:isOpencode2` asks `opencode --version` once per installed file. Version 2 runs with `--standalone` (its shared background server would not get this run's rules or key, and would work on after a Stop), takes the effort as `model#effort`, and trusts `PWD` over the folder it is started in, so every run and terminal is given its own `PWD`. Tried with 2.0.20 and 1.18.34 against a stand-in model.
+- OpenCode 2.0.20 does not report the tokens of the last step of a turn that used a tool, so its counts are low.
 - `docs/plan.md` says Claude usage comes from the stream's `rate_limit_event`; the code reads it from `claude -p /usage`. The event is used only to spot a limit.
 - `docs/plan.md`'s args table omits `--include-partial-messages`, `--resume`/`--fork-session`, `--agents` and the read-only flags.
-- README and plan list `agy` as a CLI, but `validChoice` rejects it for roles; its adapter is unused by role calls (`docs/sessions.md` says so).
+- agy's own `Shared Server` setting is off by default. Whether a run would use that server when you turn it on, and so go on after a Stop, is not tested.
 - No limit message has been seen from any CLI, so `LIMIT` and limit events are best effort.
 - No account has been tried with a real key; the variable names come from documentation.
 - A role run has no time limit; a hung CLI runs until stopped.

@@ -8,8 +8,9 @@ import { subAgentSection } from "./sub-agents";
 import { createFolder, defaultFolder, DOC_TEMPLATE, documentsFolder, projectDocs, readDocument } from "./docs";
 import { findCli, type Verdict } from "../clis";
 import { childEnv, findBinary, searchPath } from "../env";
+import { launch } from "../process";
 import type { Vault } from "../opencode-usage";
-import { ask } from "../status";
+import { ask, isOpencode2 } from "../status";
 import { Accounts } from "./accounts";
 import { isPayAsYouGo, parseAgyModels, type RunSpec, type Update } from "./adapters";
 import { CommandRunner } from "./command-run";
@@ -40,7 +41,7 @@ const NO_VAULT: Vault = {
 /** One git answer, "" on any failure. Side effect: runs git. Checked by: pnpm smoke:team. */
 function git(directory: string, args: string[]): Promise<string> {
   return new Promise((resolve) => {
-    execFile("git", ["-C", directory, ...args], { timeout: 20_000, maxBuffer: 4_000_000, encoding: "utf8" }, (error, stdout) => {
+    execFile("git", ["-C", directory, ...args], { windowsHide: true, timeout: 20_000, maxBuffer: 4_000_000, encoding: "utf8" }, (error, stdout) => {
       if (error && !stdout) return resolve("");
       resolve(stdout.length > GIT_MAX ? `${stdout.slice(0, GIT_MAX)}\n(cut short; run git ${args[0]} to see all)` : stdout.trimEnd());
     });
@@ -120,6 +121,9 @@ export class TeamApp {
     void this.bridge.listen().catch(() => {});
   }
 
+  /** The installed OpenCode is version 2; known once `ready` was asked, which comes before every run. */
+  private opencode2 = false;
+
   /** Where the built role files are. Checked by: pnpm smoke:team. */
   private get skillsDir(): string {
     return join(this.store.root, "skills");
@@ -157,6 +161,7 @@ export class TeamApp {
     let binary = findBinary(cli, this.path);
     if (!binary) binary = findBinary(cli, (this.path = await searchPath(true)));
     if (!binary) return { ok: false, why: "not installed" };
+    if (cli === "opencode") this.opencode2 = await isOpencode2(binary, this.path);
     if (choice?.account) {
       const why = this.accounts.problem(choice);
       return { ok: !why, why };
@@ -178,7 +183,7 @@ export class TeamApp {
       if ("why" in opened) return { result: Promise.resolve({ error: opened.why }), stop: () => {} };
       env[opened.variable] = key = opened.key;
     }
-    const handle = runCli(binary, spec, env, onUpdate, key);
+    const handle = runCli(binary, { ...spec, opencode2: this.opencode2 }, env, onUpdate, key);
     void handle.result.then(() => this.ran());
     return handle;
   }
@@ -191,7 +196,8 @@ export class TeamApp {
     if (!binary) return [];
     const output = await new Promise<string>((resolve) => {
       const env = childEnv(process.env, this.path);
-      const child = execFile(binary, ["models"], { cwd: this.userHome, env, timeout: 30_000, encoding: "utf8" }, (_error, stdout) => resolve(stdout));
+      const program = launch(binary, ["models"], env);
+      const child = execFile(program.file, program.args, { cwd: this.userHome, env, windowsHide: true, timeout: 30_000, encoding: "utf8" }, (_error, stdout) => resolve(stdout));
       child.stdin?.end();
     });
     return (this.agyList = parseAgyModels(output));

@@ -16,6 +16,8 @@ export interface CallContext {
 export type Handler = (tool: string, args: any) => Promise<string>;
 
 const LINE_MAX = 1_000_000;
+// Windows has named pipes instead of socket files: nothing on the disk to protect or remove.
+const WINDOWS = process.platform === "win32";
 
 export class TeamBridge {
   private server: Server | undefined;
@@ -24,7 +26,8 @@ export class TeamBridge {
 
   /** Starts listening on a private socket. Side effect: creates the socket file, for you only. Test: test/team-bridge.test.ts */
   listen(): Promise<string> {
-    this.path = join(tmpdir(), `aid-${randomBytes(6).toString("hex")}.sock`);
+    const name = `aid-${randomBytes(6).toString("hex")}`;
+    this.path = WINDOWS ? `\\\\.\\pipe\\${name}` : join(tmpdir(), `${name}.sock`);
     return new Promise((resolve, reject) => {
       const server = createServer((connection) => {
         let data = "";
@@ -43,7 +46,7 @@ export class TeamBridge {
       server.listen(this.path, () => {
         // Closed again before it listened (a quick quit): there is no socket to protect.
         try {
-          chmodSync(this.path, 0o600);
+          if (!WINDOWS) chmodSync(this.path, 0o600);
         } catch (error) {
           server.close();
           return reject(error);
@@ -87,7 +90,7 @@ export class TeamBridge {
   close(): void {
     this.server?.close();
     this.server = undefined;
-    if (this.path && existsSync(this.path)) unlinkSync(this.path);
+    if (!WINDOWS && this.path && existsSync(this.path)) unlinkSync(this.path);
     this.tokens.clear();
   }
 }

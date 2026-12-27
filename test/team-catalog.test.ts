@@ -1,8 +1,8 @@
 // The official skills: listing, installing, and giving them to roles, with GitHub stood in for.
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { join, relative, sep } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { Catalog, type Get, SOURCES } from "../src/main/team/catalog";
 
@@ -132,7 +132,7 @@ describe("the official skills", () => {
     const preview = await catalog.preview(ID);
     expect(preview.edited).toBe(true);
     expect(preview.parameters).toEqual([
-      { name: "{BASE}", value: `${folder}/` },
+      { name: "{BASE}", value: `${folder.startsWith(homedir() + sep) ? `~/${relative(homedir(), folder).split(sep).join("/")}` : folder}/` },
       { name: "This skill's folder", value: "{BASE}/anthropic/skills/pdf" },
     ]);
     expect(preview.text).toContain("{BASE}/");

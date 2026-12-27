@@ -38,7 +38,7 @@ export class OpencodeUsage {
     const text = typeof key === "string" ? key.trim() : "";
     // One word of printable characters, so it cannot add a header of its own.
     if (!/^[\x21-\x7e]{10,500}$/.test(text)) return "That does not look like a key.";
-    if (!this.vault.isEncryptionAvailable()) return "This Mac cannot encrypt the key, so it is not saved.";
+    if (!this.vault.isEncryptionAvailable()) return "This computer cannot encrypt the key, so it is not saved.";
     try {
       const secret = this.vault.encryptString(text);
       mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });

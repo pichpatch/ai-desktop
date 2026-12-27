@@ -3,6 +3,7 @@
 import * as pty from "node-pty";
 import { findCli } from "./clis";
 import { childEnv, findBinary, searchPath } from "./env";
+import { launch, signalTree } from "./process";
 
 export interface Events {
   data(session: number, data: string): void;
@@ -22,10 +23,10 @@ const alive = new Set<Running>();
 let current: Running | undefined;
 let sessions = 0;
 
-/** Sends a signal to the CLI's process group (it leads its own). Test: test/terminal.test.ts */
+/** Sends a signal to the CLI and what it started (it leads its own process group). Test: test/terminal.test.ts */
 function signal(running: Running, name: NodeJS.Signals): void {
   try {
-    process.kill(-running.child.pid, name);
+    signalTree(running.child.pid, name);
   } catch {
     // the whole group is already gone
   }
@@ -79,7 +80,10 @@ export function spawnTerminal(
   events: Events,
 ): number {
   void stopTerminal();
-  const child = pty.spawn(binary, args, {
+  // OpenCode 2 believes PWD over the folder it is started in.
+  env = { ...env, PWD: cwd };
+  const program = launch(binary, args, env);
+  const child = pty.spawn(program.file, program.args, {
     name: "xterm-256color",
     cwd,
     cols: size(cols, 100),
@@ -98,8 +102,8 @@ export function spawnTerminal(
   alive.add(running);
   child.onData((data) => events.data(running.session, data));
   child.onExit(({ exitCode }) => {
-    // After a stop, also end anything left in the group.
-    if (running.stopping) signal(running, "SIGKILL");
+    // After a stop, also end anything left in the group; on Windows the stop ended the whole tree.
+    if (running.stopping && process.platform !== "win32") signal(running, "SIGKILL");
     running.done = true;
     alive.delete(running);
     if (current === running) current = undefined;
