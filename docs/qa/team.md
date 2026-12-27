@@ -18,7 +18,7 @@ Business rules: [../business/team.md](../business/team.md). AC numbers are local
 | --- | --- | --- | --- | --- |
 | AC-01 | BR-1 | No project | Owner creates a project with a name and local folder, then edits its brief | Project appears in the left panel with that folder and brief, no git required; `pnpm smoke:team` "4 roles" |
 | AC-02 | BR-2 | A project with a new feature | Feature is opened | Four roles (`dev`, `design`, `qa`, `cybersecurity`) appear with the default models from Settings, and no `pentest` role |
-| AC-03 | BR-3 | A role's **Agents** editor | Owner adds or reorders agents | One primary and at most three fallbacks, each once, only from `claude`, `codex`, `opencode-go/` or `anthropic/` through OpenCode; `agy` refused |
+| AC-03 | BR-3 | A role's **Agents** editor | Owner adds or reorders agents | One primary and at most three fallbacks, each once, only from `claude`, `codex`, `agy`, and `opencode-go/` or `anthropic/` through OpenCode |
 | AC-04 | BR-4, BR-8 | `dev` has Claude primary and Codex fallback, Claude hits a limit | A call is made | Claude runs first, then Codex starts a new session from skill, `.AI/{role}/` memory, conversation and the record of the cut-off call, and finishes; different roles run at the same time, one role one call at a time |
 | AC-05 | BR-5 | An agent is at its limit or failed | The role is called again | The unavailable agent stays out until reset, 15 minutes or **Try again**; with none left the role turns gray and the app waits for the owner while other roles keep working |
 | AC-06 | BR-6 | A role's first call in a feature | Session starts | Skill text then `.AI/{role}/*.md` are sent, in name order, up to 60,000 characters; a resumed session gets neither again |

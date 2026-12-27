@@ -1,3 +1,4 @@
+import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
@@ -7,7 +8,8 @@ import { fileURLToPath } from "node:url";
 export function isOwnPage(url: string | undefined, page: string): boolean {
   if (!url) return false;
   try {
-    return fileURLToPath(url) === page;
+    // "" for the same file; on Windows also when only the case of the letters differs.
+    return relative(fileURLToPath(url), page) === "";
   } catch {
     return false;
   }

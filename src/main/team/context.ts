@@ -72,6 +72,7 @@ function untracked(dir: string, names: string[]): Set<string> {
   const git = (...args: string[]) =>
     execFileSync("git", ["-c", "core.fsmonitor=false", "-C", dir, ...args], {
       encoding: "utf8",
+      windowsHide: true,
       stdio: ["ignore", "pipe", "ignore"],
       maxBuffer: 16 * 1024 * 1024,
     });

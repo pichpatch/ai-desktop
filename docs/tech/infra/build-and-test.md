@@ -3,9 +3,9 @@ title: Build and test
 summary: Runbook to install, build, run and test AI Desktop, what each script does, and which checks spend real quota
 owner: dev
 feature: project
-updated: 2026-12-23
+updated: 2026-12-26
 verified: fbe2019
-code: package.json, pnpm-workspace.yaml, pnpm-lock.yaml, tsconfig.json, tsconfig.renderer.json, scripts/copy-assets.mjs, scripts/fix-node-pty.mjs, scripts/smoke.mjs, scripts/smoke-main.cjs, scripts/smoke-team.cjs, scripts/real-handoff.cjs, test/command-harness.ts, test/fake-clock.ts, spikes/run_spikes.py, spikes/run_resume_spikes.py, spikes/codex_rate_limits.py
+code: package.json, electron-builder.yml, src/main/process.ts, test/stand-in.ts, pnpm-workspace.yaml, pnpm-lock.yaml, tsconfig.json, tsconfig.renderer.json, scripts/copy-assets.mjs, scripts/fix-node-pty.mjs, scripts/smoke.mjs, scripts/smoke-main.cjs, scripts/smoke-team.cjs, scripts/real-handoff.cjs, test/command-harness.ts, test/fake-clock.ts, spikes/run_spikes.py, spikes/run_resume_spikes.py, spikes/codex_rate_limits.py
 ---
 
 # Build and test
@@ -16,7 +16,7 @@ How to get AI Desktop running from a clean checkout, and how to check it. It als
 
 ## Depends on
 
-- macOS (the smoke scripts use `/usr/bin/open`, `pgrep` and the Keychain). Node 22 (README) and pnpm.
+- macOS or Windows. Node 22 (README) and pnpm. On Windows also Git, whose shell runs the stand-in programs of the tests.
 - The architecture: [../project.md](../project.md).
 - For `pnpm start` to do team work: the CLIs (`claude`, `codex`, `opencode`, `agy`) on your login-shell `PATH`, and a dev-team skills folder ([../skill-index.md](../skill-index.md)).
 - `python3` for `spikes/`.
@@ -30,6 +30,9 @@ How to get AI Desktop running from a clean checkout, and how to check it. It als
 | Main and preload compile | `tsconfig.json` |
 | Window scripts compile | `tsconfig.renderer.json` |
 | Page and vendor files copy | `scripts/copy-assets.mjs` |
+| Windows installer | `electron-builder.yml` |
+| Starting and ending programs on each system | `src/main/process.ts` |
+| Stand-in programs for tests | `test/stand-in.ts` |
 | node-pty fix after install | `scripts/fix-node-pty.mjs` |
 | CLIs smoke test | `scripts/smoke.mjs`, `scripts/smoke-main.cjs` |
 | Team smoke test | `scripts/smoke-team.cjs` |
@@ -46,7 +49,7 @@ pnpm install
 ```
 
 - Installs the exact versions in `pnpm-lock.yaml`.
-- `pnpm-workspace.yaml` sets `allowBuilds: node-pty: false`: node-pty's own build script does not run. Its prebuilt macOS binaries are used.
+- `pnpm-workspace.yaml` sets `allowBuilds: node-pty: false`: node-pty's own build script does not run. Its prebuilt macOS and Windows binaries are used. `electron-winstaller`, which comes with electron-builder, is blocked too and not used.
 - `postinstall` runs `scripts/fix-node-pty.mjs`. It sets mode `755` on `node-pty/prebuilds/darwin-{arm64,x64}/spawn-helper`. node-pty 1.1.0 ships it without the execute bit, so every terminal would fail with `posix_spawnp failed`.
 - Unknown: whether pnpm runs Electron's own `install.js` under this policy. In this checkout `node_modules/electron/dist` is present.
 
@@ -71,7 +74,9 @@ dist/preload/preload.js
 dist/renderer/index.html, style.css, *.js, vendor/
 ```
 
-Both configs use `types: []` and `skipLibCheck`. There is no bundler and no packaging step; the app runs from `dist/` with the `electron` dev dependency.
+Both configs use `types: []` and `skipLibCheck`. There is no bundler; `pnpm start` runs the app from `dist/` with the `electron` dev dependency.
+
+`pnpm dist:win` builds, then runs electron-builder (`electron-builder.yml`): an unsigned one-click NSIS installer for x64 in `release/` (git-ignored), and the unpacked app in `release/win-unpacked/`. `@xterm/*` and `mermaid` are dev dependencies because the build copies them into `dist/renderer/vendor/`.
 
 ### 3. Run
 
@@ -114,7 +119,7 @@ Both build first and both are free of model quota.
 pnpm smoke [output folder]
 ```
 
-- `scripts/smoke.mjs` opens Electron's `.app` through `/usr/bin/open -n -W` with only `HOME` and `USER`, as Finder would (short `PATH`). Timeout 120 s.
+- `scripts/smoke.mjs` opens Electron's `.app` through `/usr/bin/open -n -W` with only `HOME` and `USER`, as Finder would (short `PATH`). On Windows it starts Electron directly. Timeout 120 s.
 - Inside, `scripts/smoke-main.cjs` sets `AI_DESKTOP_HOME` to `<out>/app-home`, loads `dist/main/main.js`, and drives the page: four status rows, usage shown only when signed in, no Node in the page, opens the real `claude` terminal, presses one arrow key, Stop, reopens, quits.
 - It runs your real `claude` CLI and its status checks, but sends no prompt and signs in to nothing.
 - After quit, `smoke.mjs` checks no `claude` child is still running. Exit code 1 on any failure.
@@ -146,7 +151,7 @@ Run these only on purpose. Agents run with all permissions in a temp folder that
 
 - Terminal fails with `posix_spawnp failed`: run `node scripts/fix-node-pty.mjs`.
 - Blank window after a code change: `pnpm build` again; `dist/` is not rebuilt on its own.
-- A CLI shows "not installed" while your shell has it: the app reads `PATH` from an interactive login shell (`src/main/env.ts:searchPath`).
+- A CLI shows "not installed" while your shell has it: the app reads `PATH` from an interactive login shell (`src/main/env.ts:searchPath`). On Windows it reads the saved `PATH` of the machine and the user, so an install is found without a restart: press **Check again**.
 
 ## Data
 
@@ -174,5 +179,8 @@ This page describes the test setup itself. `pnpm smoke` covers `src/main/main.ts
 
 - No `engines` field and no `packageManager` field in `package.json`: Node 22 and pnpm are stated only in README.
 - No lint step and no CI config in the repository.
-- No packaged `.app`: the app only runs through `pnpm start`.
+- No packaged `.app`: on macOS the app only runs through `pnpm start`.
+- The Windows installer is not signed and has the default Electron icon.
+- On Windows, tests of file modes, of file links (without developer mode) and of file names Windows refuses are skipped.
+- On Windows, `taskkill` ends the process tree of a CLI; small tools of Git's shell can be outside it.
 - README says the real handoff uses OpenCode Go too; the script only checks `dev:claude` then `dev:codex`. Unknown: whether other roles also run on OpenCode during it.

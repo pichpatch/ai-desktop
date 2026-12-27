@@ -33,7 +33,7 @@ The context files are kept per project and role, so all features of one project 
 
 - A role has one **primary** agent and up to three **fallbacks**, in order. Every call starts with the primary. An agent that is not installed, not signed in, at its limit, or that fails, is passed over for the next one; a limit holds until its reset, a failure for 15 minutes, or until **Try again**. When only one agent is left it gets a second try. With none left the call waits for you.
 - The role has one session, so the agent that takes over starts a new one: skill, context files, conversation, and the record of the cut-off call. The agent that failed is not asked to save anything, so the files are as it last left them.
-- Agents come from four places only: `claude`, `codex`, OpenCode's `opencode-go/` models, and Claude through OpenCode (`anthropic/`). Anything else in a saved list is dropped. `agy` can no longer be chosen for a role; its adapter is still in the code.
+- Agents come from five places only: `claude`, `codex`, `agy`, OpenCode's `opencode-go/` models, and Claude through OpenCode (`anthropic/`). Anything else in a saved list is dropped. `agy` was left out from 2026-12-22 and can be chosen again since 2026-12-27 (the owner's decision).
 - Topic turns, compaction and fresh reviewers use the first agent that is not marked unavailable; they do not move on within one run.
 
 ## 1. Principles

@@ -1,0 +1,21 @@
+# The Windows installer: pnpm dist:win -> release/AI-Desktop-Setup-{version}.exe
+appId: com.pichpatch.ai-desktop
+productName: AI Desktop
+directories:
+  output: release
+# The page's libraries are already copied into dist/renderer/vendor by the build.
+files:
+  - dist/**/*
+  - package.json
+  - "!node_modules/node-pty/{deps,src,scripts,third_party}/**"
+  - "!node_modules/node-pty/prebuilds/darwin-*/**"
+  - "!node_modules/node-pty/prebuilds/win32-arm64/**"
+  - "!**/*.pdb"
+# node-pty ships its binaries; nothing is compiled.
+npmRebuild: false
+win:
+  target: nsis
+nsis:
+  oneClick: true
+  perMachine: false
+  artifactName: AI-Desktop-Setup-${version}.${ext}

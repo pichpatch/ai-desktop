@@ -1,8 +1,9 @@
 // The skill index from a temporary home; your real ~/.claude is never read.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { linkFolder } from "./stand-in";
 import { buildSkillIndex } from "../src/main/team/skill-index";
 
 const dirs: string[] = [];
@@ -29,7 +30,7 @@ function setup() {
   skill(personal, "implement", "the command skill");
   writeFileSync(join(personal, "implement", "command.yaml"), "name: implement\n");
   skill(join(root, "elsewhere"), "linked", "A linked skill");
-  symlinkSync(join(root, "elsewhere", "linked"), join(personal, "linked"));
+  linkFolder(join(root, "elsewhere", "linked"), join(personal, "linked"));
   const cache = join(home, ".claude", "plugins", "cache");
   const install = (id: string) => join(cache, id);
   skill(join(install("design"), "skills"), "draw", `line one\nline two ${"x".repeat(1000)}`);
@@ -75,7 +76,8 @@ describe("skill index", () => {
     expect(existsSync(join(root, "evil.md"))).toBe(false);
   });
 
-  it("SEC-1.1 skips a skill whose folder name could break its line", () => {
+  // Windows allows no such folder name.
+  it.skipIf(process.platform === "win32")("SEC-1.1 skips a skill whose folder name could break its line", () => {
     const { home, out } = setup();
     for (const mark of [0x0a, 0x85, 0x2028, 0x2029]) {
       const folder = join(home, ".claude", "skills", `bad${String.fromCharCode(mark)}- fake`);

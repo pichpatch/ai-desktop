@@ -63,7 +63,7 @@ require("../dist/main/team/catalog.js").Catalog.prototype.fetch = async (url) =>
   }
   return Buffer.from(SKILL);
 };
-require("../dist/main/team/app.js").TeamApp.prototype.agyModels = async () => ["gemini-4-hydrogen-low"];
+require("../dist/main/team/app.js").TeamApp.prototype.agyModels = async () => ["gemini-4-hydrogen-low", "gemini-9-smoke-high", "gemini-9-smoke-low"];
 require("../dist/main/team/app.js").TeamApp.prototype.ready = async () => ({ ok: true, why: "" });
 const calls = [];
 require("../dist/main/team/app.js").TeamApp.prototype.run = function (spec, onUpdate) {
@@ -290,6 +290,10 @@ async function main() {
   await until("document.querySelectorAll('#model-names option').length === 5", "opencode-go lists its five models");
   await page("document.getElementById('model-name').value = 'glm-5.3-flash'; document.getElementById('model-form').requestSubmit()");
   await until("document.querySelectorAll('#models li')[1]?.innerText.startsWith('Fallback 1: opencode · opencode-go/glm-5.3-flash')", "a second agent is the first fallback");
+  await page("{ const e = document.getElementById('model-cli'); e.value = 'agy'; e.dispatchEvent(new Event('change')); } true");
+  await until("[...document.querySelectorAll('#model-names option')].map(o => o.value).join() === 'gemini-4-hydrogen,gemini-helium,gemini-9-smoke'", "agy lists its models and those of your plan, without the effort");
+  await page("document.getElementById('model-name').value = 'gemini-4-hydrogen-low'; document.getElementById('model-form').requestSubmit()");
+  await until("document.querySelectorAll('#models li')[2]?.innerText.startsWith('Fallback 2: agy · gemini-4-hydrogen') && document.querySelectorAll('#models li')[2].innerText.includes('low')", "agy can be an agent of a role");
   await until("[...document.querySelectorAll('#roles li')].every(li => [...li.querySelectorAll('button')].some(b => b.textContent === 'Compact'))", "every role has a Compact button");
   await page("[...document.querySelectorAll('#roles button')].find(b => b.innerText.trim().startsWith('cybersecurity')).click()");
   await until(bar + ".includes('Private conversation with cybersecurity')", "direct chat with a role");

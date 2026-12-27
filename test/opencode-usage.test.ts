@@ -55,7 +55,7 @@ describe("OpenCode usage", () => {
     const { usage, calls, file } = setup();
     expect(usage.save(`  ${KEY}\n`)).toBe("");
     expect(readFileSync(file).toString()).not.toContain(KEY);
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
     const read = await usage.read();
     expect(read.windows.map((w) => w.label)).toEqual(["5h", "weekly", "monthly"]);
     expect(JSON.stringify(read)).not.toContain(KEY);

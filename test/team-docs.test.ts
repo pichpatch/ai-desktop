@@ -1,8 +1,9 @@
 // The project's documents: each role's folder, and what is reported after a turn.
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { linkFolder } from "./stand-in";
 import { createFolder, defaultFolder, docProblems, documentsFolder } from "../src/main/team/docs";
 
 const root = mkdtempSync(join(tmpdir(), "ai-desktop-docs-"));
@@ -64,7 +65,7 @@ describe("documents", () => {
     expect(createFolder(dir, "docs/design")).toEqual({ folder: "docs/design" });
     expect(createFolder(dir, "docs/design")).toEqual({ folder: "docs/design" });
     const out = mkdtempSync(join(root, "out-"));
-    symlinkSync(out, join(dir, "away"));
+    linkFolder(out, join(dir, "away"));
     expect(createFolder(dir, "away/qa")).toHaveProperty("why");
     expect(existsSync(join(out, "qa"))).toBe(false);
     expect(createFolder(join(dir, "gone"), "docs/qa")).toHaveProperty("why");
@@ -72,7 +73,7 @@ describe("documents", () => {
 
   it("takes only a folder inside the project that is not for working files", () => {
     const dir = project({ "docs/qa/a.md": "x", ".AI/qa/a.md": "x", ".git/a": "x" });
-    symlinkSync(root, join(dir, "out"));
+    linkFolder(root, join(dir, "out"));
     expect(documentsFolder(dir, join(dir, "docs/qa"))).toEqual({ folder: "docs/qa" });
     for (const chosen of [dir, root, join(dir, "out"), join(dir, ".AI/qa"), join(dir, ".git"), join(dir, "nowhere")]) {
       expect(documentsFolder(dir, chosen)).toHaveProperty("why");

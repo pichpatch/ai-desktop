@@ -2,6 +2,7 @@
 // Claude, Codex and agy answer for free: no model request is sent. OpenCode needs a key: opencode-usage.ts.
 import { type ChildProcess, spawn } from "node:child_process";
 import { homedir } from "node:os";
+import { launch, OWN_GROUP, signalChild } from "./process";
 
 /** One usage window, with the share left kept between 0 and 100. Test: test/usage.test.ts */
 export function usageWindow(label: string, leftPercent: number, resetsAt?: number): UsageWindow {
@@ -44,11 +45,7 @@ const running = new Set<ChildProcess>();
 
 /** Kills a program and everything it started. Test: test/usage.test.ts */
 function kill(child: ChildProcess): void {
-  try {
-    if (child.pid) process.kill(-child.pid, "SIGKILL");
-  } catch {
-    // already gone
-  }
+  signalChild(child, "SIGKILL");
 }
 
 /** Ends every usage read that is still running. Test: test/usage.test.ts */
@@ -70,7 +67,8 @@ export function readLines(
   timeout = 30_000,
 ): Promise<UsageWindow[]> {
   return new Promise((resolve) => {
-    const child = spawn(binary, args, { cwd: homedir(), env, stdio: ["pipe", "pipe", "ignore"], detached: true });
+    const program = launch(binary, args, env);
+    const child = spawn(program.file, program.args, { cwd: homedir(), env, stdio: ["pipe", "pipe", "ignore"], ...OWN_GROUP });
     running.add(child);
     let rest = "";
     const done = (windows: UsageWindow[]) => {

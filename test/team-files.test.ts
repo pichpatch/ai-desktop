@@ -1,8 +1,9 @@
 // Project files, role files and the process runner, all in temporary folders.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { canLinkFiles, standIn as program, WINDOWS } from "./stand-in";
 import { runCli, stopAllRuns } from "../src/main/team/runner";
 import { ROLES } from "../src/main/team/roles";
 import { buildSkills, readRole } from "../src/main/team/skills";
@@ -21,6 +22,7 @@ describe("project files", () => {
     expect(second).toBe("my-app-x-2");
     expect(store.createProject("ทดสอบ", "", root)).toBe("project");
     expect(store.createProject("skills", "", root)).toBe("skills-2");
+    if (WINDOWS) return; // no such modes there
     expect(statSync(join(root, "app", first)).mode & 0o777).toBe(0o700);
     expect(statSync(join(root, "app", first, "project.yaml")).mode & 0o777).toBe(0o600);
   });
@@ -106,7 +108,7 @@ describe("role files (AC-30)", () => {
     writeFileSync(join(source, "qa", "SKILL.md"), "# QA\n\nSign in as the [test users](test-users.md).\n");
     writeFileSync(join(source, "qa", "test-users.md"), "# Test users\n\nUSERS.\n");
     writeFileSync(join(source, "qa", "conventions.md"), "# Conventions\n\nRULES.\n");
-    symlinkSync(join(source, "other", "SKILL.md"), join(source, "qa", "linked.md"));
+    if (canLinkFiles(root)) symlinkSync(join(source, "other", "SKILL.md"), join(source, "qa", "linked.md"));
     expect(readRole(source, "qa")!.skill).toBe(
       "# QA\n\nSign in as the test users.\n\n## File: conventions.md\n\n# Conventions\n\nRULES.\n\n## File: test-users.md\n\n# Test users\n\nUSERS.",
     );
@@ -166,15 +168,10 @@ describe("role files (AC-30)", () => {
 });
 
 /** An executable shell script that stands in for a CLI. */
-function standIn(name: string, script: string): string {
-  const file = join(root, name);
-  writeFileSync(file, `#!/bin/sh\n${script}\n`);
-  chmodSync(file, 0o755);
-  return file;
-}
+const standIn = (name: string, script: string) => program(root, name, script);
 
 const spec = (cli: AgentCli) => ({ role: "dev", choice: { cli, model: "m", effort: "" }, prompt: "hi", cwd: root, extraDirs: [] });
-const env = { PATH: "/usr/bin:/bin" };
+const env = { PATH: WINDOWS ? process.env.PATH : "/usr/bin:/bin" };
 const line = (value: unknown) => `echo '${JSON.stringify(value)}'`;
 
 describe("runner", () => {
@@ -230,9 +227,20 @@ describe("runner", () => {
     expect(await runCli(binary, spec("opencode"), env, () => {}).result).toEqual({ reply: "answer", sessionId: "o" });
   });
 
+  it("tells the program the folder it works in, whatever folder the app was started from", async () => {
+    const work = join(root, "work");
+    mkdirSync(work);
+    // Node itself, whose first argument for this CLI is "run": a shell would correct PWD.
+    writeFileSync(join(work, "run.js"), 'console.log(JSON.stringify({ type: "text", part: { text: process.env.PWD } }));');
+    const result = await runCli(process.execPath, { ...spec("opencode"), cwd: work }, { ...env, PWD: root }, () => {}).result;
+    expect(result.reply).toBe(work);
+  });
+
   it("kills what ignores the polite signal once the run has stopped", async () => {
     const pidFile = join(root, "stubborn.pid");
-    const binary = standIn("stubborn", `sh -c 'trap "" TERM; sleep 30' >/dev/null 2>&1 & echo $! > ${pidFile}; wait`);
+    // On Windows a real program: the own tools of Git's shell are outside the process tree.
+    const child = `'${process.execPath}' -e 'require("fs").writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 30000)' '${pidFile}'`;
+    const binary = standIn("stubborn", WINDOWS ? `${child} & wait` : `sh -c 'trap "" TERM; sleep 30' >/dev/null 2>&1 & echo $! > ${pidFile}; wait`);
     const handle = runCli(binary, spec("codex"), env, () => {});
     // A loaded machine can take seconds to start the stand-in.
     await expect.poll(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").trim(), { timeout: 10_000 }).toBeTruthy();

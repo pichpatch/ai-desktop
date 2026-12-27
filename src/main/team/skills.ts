@@ -1,7 +1,7 @@
 // Builds one complete file per role from the app's own copy of it (its skill, how it keeps
 // documents) with the app's section at the end; reads that copy from a dev-team skills folder.
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { allRoles, mayCall, ROLES } from "./roles";
 
 /** The file of a role's skills folder that says how it keeps its documents. */
@@ -16,7 +16,8 @@ const LINK = /\[([^\]]*)\]\(([^)\s]+)\)/g;
 
 /** A skill's text without its front matter. Test: test/team-files.test.ts */
 function read(file: string): string {
-  return readFileSync(file, "utf8").replace(/^---\n[\s\S]*?\n---\n/, "").trim();
+  // Git on Windows can check the files out with other line ends.
+  return readFileSync(file, "utf8").replace(/\r\n/g, "\n").replace(/^---\n[\s\S]*?\n---\n/, "").trim();
 }
 
 /**
@@ -27,7 +28,7 @@ function unlink(text: string, file: string, source: string): string {
   return text.replace(LINK, (whole, words: string, target: string) => {
     if (/^[a-z]+:/i.test(target)) return whole;
     const path = resolve(dirname(file), target.split("#")[0] || file);
-    const isSkill = path.endsWith("/SKILL.md") && dirname(dirname(path)) === source;
+    const isSkill = basename(path) === "SKILL.md" && dirname(dirname(path)) === source;
     const role = isSkill ? ROLES.find((r) => r === dirname(path).slice(source.length + 1)) : undefined;
     return role ? `\`${role}\`` : words;
   });

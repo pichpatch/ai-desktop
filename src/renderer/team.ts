@@ -7,7 +7,7 @@ declare const team: TeamApi;
 const CLAUDE_NAMES = ["claude-fable-5-2", "claude-sonnet-5-5", "claude-opus-5-6", "claude-haiku-5-5"];
 
 /**
- * The four places a model comes from, as the AI select names them. `prefix` is what every model
+ * The five places a model comes from, as the AI select names them. `prefix` is what every model
  * name of an OpenCode source starts with; the main process refuses any other (validChoice).
  */
 const SOURCES: Record<string, { cli: AgentCli; prefix: string; names: string[] }> = {
@@ -19,6 +19,8 @@ const SOURCES: Record<string, { cli: AgentCli; prefix: string; names: string[] }
     names: ["deepseek-v4.1-flash", "hy4-flash", "minimax-m3.1-flash", "mimo-v2.6-flash", "glm-5.3-flash"].map((name) => `opencode-go/${name}`),
   },
   "opencode-claude": { cli: "opencode", prefix: "anthropic/", names: CLAUDE_NAMES.map((name) => `anthropic/${name}`) },
+  // The other models of your plan are asked for when agy is chosen (suggestModels).
+  agy: { cli: "agy", prefix: "", names: ["gemini-4-hydrogen", "gemini-helium"] },
 };
 
 /** A primary agent and at most three fallbacks; the same as MAX_MODELS in src/main/team/roles.ts. */
@@ -1018,9 +1020,26 @@ function drawAccountChoices(form: ModelForm, accounts: AccountView[]): void {
   select.value = fitting.some((a) => a.id === chosen) ? chosen : "";
 }
 
-/** Suggests the model names of the chosen place. */
+/** An agy name and the effort at its end, as `agy models` lists them; validChoice in the main process splits it the same way. */
+function agyName(name: string): { model: string; effort?: string } {
+  const [, model, effort] = /^(.+)-(low|medium|high|xhigh|max)$/.exec(name) ?? [];
+  return model ? { model, effort } : { model: name };
+}
+
+/** Suggests the model names of the chosen place; for agy also the ones your plan lists. */
 function suggestModels(form: ModelForm): void {
-  byId(`${form}-names`).replaceChildren(...sourceOf(form).names.map((name) => Object.assign(document.createElement("option"), { value: name })));
+  const source = sourceOf(form);
+  const suggest = (names: string[]) =>
+    byId(`${form}-names`).replaceChildren(...[...new Set(names)].map((name) => Object.assign(document.createElement("option"), { value: name })));
+  suggest(source.names);
+  // No agy model has the effort "max".
+  const effort = byId<HTMLSelectElement>(`${form}-effort`);
+  effort.querySelector<HTMLOptionElement>("option:last-child")!.disabled = source.cli === "agy";
+  if (source.cli !== "agy") return;
+  if (effort.value === "max") effort.value = "xhigh";
+  void team.agyModels().then((listed) => {
+    if (sourceOf(form) === source) suggest([...source.names, ...listed.map((name) => agyName(name).model)]);
+  }, () => {});
 }
 
 /** The model the form holds, or nothing after saying what is wrong with it. */
@@ -1033,6 +1052,7 @@ function typedModel(form: ModelForm): ModelChoice | undefined {
     model: prefix && !typed.includes("/") ? prefix + typed : typed,
     effort: byId<HTMLSelectElement>(`${form}-effort`).value,
     account: byId<HTMLSelectElement>(`${form}-account`).value,
+    ...(cli === "agy" ? agyName(typed) : {}),
   });
   if (!/^[A-Za-z0-9][A-Za-z0-9._/:-]{0,99}$/.test(added.model)) return void alert("A model name has letters, digits and . _ / : - only.");
   if (prefix && !added.model.startsWith(prefix)) return void alert(`A model from here starts with ${prefix}`);
@@ -1041,7 +1061,8 @@ function typedModel(form: ModelForm): ModelChoice | undefined {
 
 /** Keeps a form's suggestions and accounts matching its AI and model. */
 function wireModelForm(form: ModelForm): void {
-  const accounts = () => drawAccountChoices(form, headerAccounts);
+  // The header gets a new account a moment after Settings does.
+  const accounts = () => drawAccountChoices(form, (form === "defaults" ? settingsView?.accounts : undefined) ?? headerAccounts);
   byId(`${form}-cli`).addEventListener("change", () => {
     byId<HTMLInputElement>(`${form}-name`).value = "";
     accounts();

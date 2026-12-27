@@ -80,7 +80,7 @@ export class Accounts {
     if (cli === "opencode" && !(typeof provider === "string" && Object.hasOwn(OPENCODE, provider))) return "Choose the OpenCode provider.";
     // One word of printable characters. A very short one would make `[key]` replace ordinary text.
     if (!/^[\x21-\x7e]{8,512}$/.test(secret)) return "That does not look like a key.";
-    if (!this.vault.isEncryptionAvailable()) return "This Mac cannot encrypt the key, so it is not saved.";
+    if (!this.vault.isEncryptionAvailable()) return "This computer cannot encrypt the key, so it is not saved.";
     let written = "";
     try {
       const all = this.read();

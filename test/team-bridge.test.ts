@@ -68,7 +68,8 @@ describe("the bridge", () => {
     expect(await viaSocket(b.path, token)("team_ask", {})).toEqual({ error: "A fork may not ask." });
   });
 
-  it("makes a socket only you can use", async () => {
+  // A named pipe on Windows is no file; there the token alone guards it.
+  it.skipIf(process.platform === "win32")("makes a socket only you can use", async () => {
     const b = await bridge();
     expect(statSync(b.path).mode & 0o077).toBe(0);
   });

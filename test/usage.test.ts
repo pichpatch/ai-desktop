@@ -1,9 +1,10 @@
 // Usage parsing and the line reader, with stand-in programs.
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { SH, standIn, WINDOWS } from "./stand-in";
 import { claudeUsage, claudeWindows, codexWindows, readLines, stopUsage, usageWindow } from "../src/main/usage";
 
 describe("usage", () => {
@@ -47,13 +48,13 @@ describe("usage", () => {
   it("returns the first answer from a program and ends it", async () => {
     const script = `echo noise; echo '{"n":1}'; sleep 30`;
     const pick = (v: any) => (v?.n ? [usageWindow("x", v.n)] : undefined);
-    expect(await readLines("/bin/sh", ["-c", script], {}, "", pick)).toEqual([{ label: "x", leftPercent: 1 }]);
+    expect(await readLines(SH, ["-c", script], {}, "", pick)).toEqual([{ label: "x", leftPercent: 1 }]);
   });
 
   it("returns nothing when the program ends, hangs or cannot start", async () => {
     const none = () => undefined;
-    expect(await readLines("/bin/sh", ["-c", "exit 1"], {}, "", none)).toEqual([]);
-    expect(await readLines("/bin/sleep", ["30"], {}, "", none, 100)).toEqual([]);
+    expect(await readLines(SH, ["-c", "exit 1"], {}, "", none)).toEqual([]);
+    expect(await readLines(SH, ["-c", "sleep 30"], {}, "", none, 100)).toEqual([]);
     expect(await readLines("/nowhere", [], {}, "", none)).toEqual([]);
   });
 
@@ -65,23 +66,31 @@ describe("usage", () => {
   it("sends its input to a program that waits for it", async () => {
     const pick = (v: any) => [usageWindow("x", v.n)];
     const script = `read line; echo "$line"; sleep 30`;
-    expect(await readLines("/bin/sh", ["-c", script], {}, '{"n":5}\n', pick)).toEqual([{ label: "x", leftPercent: 5 }]);
+    expect(await readLines(SH, ["-c", script], {}, '{"n":5}\n', pick)).toEqual([{ label: "x", leftPercent: 5 }]);
   });
 
   it("ends a running read together with what it started", async () => {
     // The background sleep holds the output open, so the read ends only if it is killed too.
-    const read = readLines("/bin/sh", ["-c", "/bin/sleep 30 & wait"], {}, "", () => undefined);
-    setTimeout(stopUsage, 100);
+    // On Windows a real program: the own tools of Git's shell are outside the process tree.
+    const sleep = WINDOWS ? `'${process.execPath}' -e "setTimeout(() => {}, 30000)"` : "/bin/sleep 30";
+    const read = readLines(SH, ["-c", `${sleep} & wait`], {}, "", () => undefined);
+    setTimeout(stopUsage, WINDOWS ? 1500 : 100);
     expect(await read).toEqual([]);
   });
 
   it("leaves nothing running after an answer", async () => {
     const pick = () => [usageWindow("x", 1)];
-    for (let i = 0; i < 20; i++) await readLines("/bin/sh", ["-c", "echo 1; /bin/sleep 7.31"], {}, "", pick);
+    for (let i = 0; i < 20; i++) await readLines(SH, ["-c", "echo 1; /bin/sleep 7.31"], {}, "", pick);
     await new Promise((done) => setTimeout(done, 500));
+    if (WINDOWS) {
+      const list = '(Get-CimInstance Win32_Process -Filter "Name=\'sleep.exe\'").CommandLine';
+      expect(execFileSync("powershell.exe", ["-NoProfile", "-Command", list], { encoding: "utf8" })).not.toContain("7.31");
+      return;
+    }
     // pgrep exits with 1 when nothing matches.
     expect(() => execFileSync("/usr/bin/pgrep", ["-f", "^/bin/sleep 7[.]31"])).toThrow();
-  });
+    // Each start and end takes Windows some 300 ms.
+  }, 30_000);
 
   it("copes with a week line without a model and drops an unreadable number", () => {
     const result = "Current week: 14% used\nCurrent session: 1.2.3% used";
@@ -91,10 +100,8 @@ describe("usage", () => {
   it("stops reading Claude usage once an answer was not free", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ai-desktop-usage-"));
     try {
-      const binary = join(dir, "claude");
       const answer = JSON.stringify({ type: "result", result: "Current session: 1% used", total_cost_usd: 0.01 });
-      writeFileSync(binary, `#!/bin/sh\necho run >> '${dir}/runs'\necho '${answer}'\n`);
-      chmodSync(binary, 0o755);
+      const binary = standIn(dir, "claude", `echo run >> '${dir}/runs'\necho '${answer}'`);
       for (let i = 0; i < 2; i++) {
         expect(await claudeUsage(binary, {})).toEqual({ windows: [], note: "Usage reading stopped: it was not free" });
       }

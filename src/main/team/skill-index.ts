@@ -46,7 +46,7 @@ function skillsIn(folder: string, inside?: string): Skill[] {
     if (existsSync(join(folder, entry, "command.yaml"))) return [];
     try {
       // statSync follows links: most personal skills are links.
-      if (realpathSync(path).includes("/skills/workflows/") || !statSync(path).isFile() || (inside && !realpathSync(path).startsWith(inside))) return [];
+      if (realpathSync(path).split(sep).join("/").includes("/skills/workflows/") || !statSync(path).isFile() || (inside && !realpathSync(path).startsWith(inside))) return [];
       const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(path, "utf8").slice(0, 8000))?.[1];
       let meta: { name?: unknown; description?: unknown } = {};
       try {

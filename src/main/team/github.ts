@@ -63,7 +63,7 @@ export function programRunner(path: () => Promise<string>): Exec {
   return async (program, args, cwd) => {
     const env = { ...process.env, PATH: await path(), GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" };
     return new Promise((resolve, reject) => {
-      execFile(program, args, { cwd, env, timeout: 60_000, maxBuffer: 8_000_000, encoding: "utf8" }, (error, stdout, stderr) => {
+      execFile(program, args, { cwd, env, windowsHide: true, timeout: 60_000, maxBuffer: 8_000_000, encoding: "utf8" }, (error, stdout, stderr) => {
         if (!error) return resolve(stdout);
         reject(new Error(`${program} ${args[0]} failed: ${(stderr || error.message).trim().split("\n")[0]}`));
       });
