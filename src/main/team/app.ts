@@ -783,7 +783,7 @@ export class TeamApp {
     if (action === "compact" || action === "new") {
       if (typeof role !== "string") throw new Error("Which role?");
       if (action === "new") return engine.newSession(role);
-      return void engine.compact(role).then(() => {});
+      return void engine.compact(role).catch((error) => engine.notice(`${role} was not compacted: ${error instanceof Error ? error.message : String(error)}`));
     }
     if (action === "stop") engine.stop(typeof role === "string" ? role : undefined);
     else if (action === "switch") engine.switchModel();

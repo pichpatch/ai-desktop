@@ -14,6 +14,10 @@ export function registerTeam(
   window: () => BrowserWindow | undefined,
   changed: () => void,
   ran: () => void,
+  /** A reply in progress grew: for the browser pages. */
+  grew: () => void = () => {},
+  /** Whether somebody has the team open in a browser. */
+  watched: () => boolean = () => false,
 ): TeamApp {
   /** A macOS notification when the app is not in front; a click opens that session. Checked by: pnpm smoke:team. */
   const notify = (text: string, open: (viewer: Viewer) => void) => {
@@ -28,15 +32,29 @@ export function registerTeam(
     note.show();
   };
   const home = process.env.AI_DESKTOP_HOME || join(homedir(), ".ai-desktop");
-  const live = () => window()?.webContents.send("team-live", team.live(me));
+  const live = () => {
+    try {
+      window()?.webContents.send("team-live", team.live(me));
+    } catch {
+      // The open project or feature was deleted on disk. This runs in a timer: nobody would catch it.
+    }
+    grew();
+  };
   /** The folder dialog; undefined when cancelled. */
   const choose = async (title: string, start: string): Promise<string | undefined> => {
-    const picked = await dialog.showOpenDialog(window()!, { title, message: title, defaultPath: start, properties: ["openDirectory", "createDirectory"] });
+    const front = window();
+    // Only the window can show it.
+    if (!front) return undefined;
+    const picked = await dialog.showOpenDialog(front, { title, message: title, defaultPath: start, properties: ["openDirectory", "createDirectory"] });
     return picked.canceled ? undefined : picked.filePaths[0];
   };
   /** The question before a role's folder is made. */
   const askCreate = async (message: string, folder: string) => {
-    const { response } = await dialog.showMessageBox(window()!, {
+    const front = window();
+    // Nobody at the computer would see the question, and the role would wait for ever: it gets the
+    // usual folder, which Browse can change.
+    if (!front || (watched() && !front.isFocused())) return "create" as const;
+    const { response } = await dialog.showMessageBox(front, {
       type: "question",
       message,
       detail: `Create ${folder}/ in the project, or choose another folder. You can change it later with Browse.`,

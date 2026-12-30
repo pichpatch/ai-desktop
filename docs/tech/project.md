@@ -171,6 +171,10 @@ Project ids are slugs of the name; `skills`, `commands`, `accounts`, `roles`, `p
 | `src/main/team/catalog.ts` | Official skill repositories: list, install, apply |
 | `src/main/team/sub-agents.ts` | A role's helper agents |
 | `src/main/team/docs.ts` | Project documents and role document folders |
+| `src/main/web/switch.ts` | Web access on or off, `web.yaml` ([web.md](web.md)) |
+| `src/main/web/server.ts` | The team over HTTP on this computer: checks, files, calls, changes |
+| `src/main/web/calls.ts` | What a browser page may ask for |
+| `src/main/web/access.ts` | Checks Cloudflare Access's token |
 | `src/preload/preload.ts` | Exposes `desktop` and `team` to the page |
 | `src/shared.d.ts` | Types shared by all three parts |
 | `src/renderer/index.html` | The page, its CSP and script order |
@@ -182,6 +186,7 @@ Project ids are slugs of the name; `skills`, `commands`, `accounts`, `roles`, `p
 | `src/renderer/docs.ts` | Documents page |
 | `src/renderer/settings.ts` | Settings screen |
 | `src/renderer/catalog.ts` | Skill index table |
+| `src/renderer/web.ts` | In a browser only: the page's functions over HTTP |
 
 ## Tests
 

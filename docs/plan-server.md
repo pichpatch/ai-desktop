@@ -1,6 +1,6 @@
 # Plan: the AI team on the web, with guests
 
-Status: approved 2026-12-29. Phase 1 step 1 is built; the rest is not. Changed 2026-12-29: one team, the owner's, with customers as guests in a project. It replaces the earlier ideas of a shared server for tenants and of one laptop per customer.
+Status: approved 2026-12-29. Phase 1 steps 1 and 2 are built; the rest is not. Changed 2026-12-29: one team, the owner's, with customers as guests in a project. It replaces the earlier ideas of a shared server for tenants and of one laptop per customer.
 The desktop app's own plan is [plan.md](plan.md). This plan replaces its section 8 for multiple users and use from a phone.
 
 ## 1. Purpose
@@ -41,7 +41,7 @@ flowchart LR
 ```
 
 - **The server runs inside AI Desktop.** Two programs writing the same chat files would damage them, so the window and the web share one `TeamApp`. The engine and the server do not import Electron, so a Linux server stays possible.
-- **One page, two connections.** The page talks only to `window.team` and `window.desktop`. In the window that stays the preload script; in a browser a small script offers the same functions over HTTP, with one WebSocket for live changes.
+- **One page, two connections.** The page talks only to `window.team` and `window.desktop`. In the window that stays the preload script; in a browser a small script offers the same functions over HTTP, with one connection that stays open for live changes. [tech/web.md](tech/web.md) says how.
 - **Files, no database.** Users are a YAML file like the rest.
 
 ### Sandboxes
@@ -57,14 +57,17 @@ flowchart LR
 
 - Needs macOS 14 on Apple silicon, or Ubuntu 24.04 with KVM. Many cheap virtual servers have no KVM.
 - Without limits one sandbox may take half the memory, so AI Desktop always sets them.
-- **Trial before building on it,** on the MacBook with an empty project: live replies come through; the team tools reach AI Desktop from inside; each CLI's subscription login works, and whether an agent can read it; stopping ends the run. If one fails: ordinary containers, with the key proxy and internet rules built by us.
+- **Set up with the project.** Creating a project asks what it needs, with defaults read from the repository: languages and tools, a database, allowed sites, CPU and memory. The owner may accept the defaults and change them later. Building runs in the background with its progress shown; the chat can be read meanwhile, and work starts when it is ready. The choices are kept as a file, so the sandbox can be rebuilt; nobody has to write a Dockerfile.
+- **Runs only when used.** Nothing starts with the computer or with AI Desktop. The first work in a project starts its sandbox; it stops after 15 minutes with no run, no open preview and no other use. A stopped one keeps its installed tools and data and uses disk only. A project can be set to keep running. When memory is short, a new one waits, or an idle one is stopped first.
+- **Database: its own, or the one on the computer.** Its own runs inside the sandbox and is the default. For the one on the computer, only that address and port is opened, with a database and user made for the project; never the administrator login, since that would open every project's data. Guests' sandboxes get neither.
+- **Trial before building on it,** on the MacBook with an empty project: live replies come through; the team tools reach AI Desktop from inside; each CLI's subscription login works, and whether an agent can read it; stopping ends the run; how long a stopped one takes to start; whether it can reach a database on the computer. If one fails: ordinary containers, with the key proxy and internet rules built by us.
 
 ## 5. Login
 
 1. **Cloudflare Access:** the user types their email and gets a one-time code. The app stores no passwords. The free plan covers 50 users.
 2. **The app checks again** on every request: signature, issuer, audience and expiry of Cloudflare's token, then its own user list.
 3. An invite takes two steps: in the app, and in Cloudflare's allowed list. The app shows what to add. Removing a guest in the app works at once and closes their open pages.
-4. The server listens on 127.0.0.1 only, checks `Host` and `Origin`, WebSocket included, is off by default, and does not start for the web address without the Access settings. A test mode works at `localhost` alone.
+4. The server listens on 127.0.0.1 only, checks `Host` and `Origin`, is off by default, and does not start for the web address without the Access settings. At its own address on the computer it works without Cloudflare, with a key that only the app's own link has.
 5. The server has a list of what each kind of user may ask for; everything else is refused. A guest's page is sent only what a guest may see: hiding it on the screen is not enough.
 
 | | Guest | Owner on the web | Laptop window |
@@ -101,9 +104,9 @@ It cannot show a credential, because it has none.
 | Step (one pull request each) | Done when |
 | --- | --- |
 | 1. **Separate viewers.** The open project, feature and private chat belong to each viewer; a message says which chat it is for and who wrote it. Built: `src/main/team/viewer.ts` | Two viewers open different features and private chats; each message reaches the right one; old chats open unchanged |
-| 2. **Server and login** | The page works in a browser at `localhost` in test mode; requests without a valid login or right are refused in tests |
-| 3. **Phone layout.** One column, panels slide over the chat | Reading, sending, answering, reacting, threads, stopping and commands work at 375 px width, checked in a browser |
-| 4. **Security review, then online.** Keep the laptop awake and start at sign-in, as settings | The owner uses it on a phone over mobile data; requests that skip Cloudflare are refused |
+| 2. **Server and login.** Built: `src/main/web/` | The page works in a browser on the computer in test mode; requests without a valid login or right are refused in tests |
+| 3. **Phone layout.** One column, panels slide over the chat. | Reading, sending, answering, reacting, threads, stopping and commands work at 375 px width, checked in a browser |
+| 4. **Security review, then online.** Reviewed; what is left: [tech/web.md](tech/web.md#before-it-goes-online). Keep the laptop awake and start at sign-in, as settings | The owner uses it on a phone over mobile data; requests that skip Cloudflare are refused |
 | 5. **Team sandbox per project,** after the trial in section 4 | From inside one project, a test cannot read another project or the rest of the machine; the team works as before |
 | 6. **Looking back** (section 8) | A real agent finds a fact that is outside its context |
 

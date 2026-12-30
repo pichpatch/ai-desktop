@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, session, shell } from "electron";
 import type { IpcMainEvent, IpcMainInvokeEvent } from "electron";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { findCli } from "./clis";
 import { OpencodeUsage } from "./opencode-usage";
 import { isOwnPage, webAddress } from "./page";
@@ -9,6 +9,7 @@ import { allStatuses } from "./status";
 import type { TeamApp } from "./team/app";
 import { registerTeam } from "./team/ipc";
 import { stopUsage } from "./usage";
+import { WebSwitch } from "./web/switch";
 import { hasTerminal, resizeTerminal, startTerminal, stopAllTerminals, stopTerminal, writeTerminal } from "./terminal";
 
 const PAGE = join(__dirname, "../renderer/index.html");
@@ -17,6 +18,7 @@ let window: BrowserWindow | undefined;
 let folder = homedir();
 let quitting = false;
 let team: TeamApp | undefined;
+let web: WebSwitch | undefined;
 
 /** Only our own page may talk to the main process. Checked by: pnpm smoke; isOwnPage in test/main.test.ts */
 function allowed(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
@@ -77,7 +79,15 @@ function createWindow(): void {
 
 /** Connects the window's requests to the main process. Checked by: pnpm smoke. */
 function register(): void {
-  team = registerTeam(check, () => window, () => send("team-changed"), () => send("team-run-ended"));
+  const changed = () => {
+    send("team-changed");
+    web?.changed();
+  };
+  const ran = () => {
+    send("team-run-ended");
+    web?.ran();
+  };
+  team = registerTeam(check, () => window, changed, ran, () => web?.live(), () => !!web?.watched);
   const home = process.env.AI_DESKTOP_HOME || join(homedir(), ".ai-desktop");
   const opencode = new OpencodeUsage(join(home, "opencode-usage-key"), safeStorage);
   ipcMain.handle("usage-key", (event, key) => {
@@ -86,11 +96,28 @@ function register(): void {
     opencode.forget();
     return "";
   });
-  ipcMain.handle("status", (event) => {
-    check(event);
+  const status = async () => {
     // A check started now would start programs that nothing ends.
     if (quitting) throw new Error("The app is quitting");
     return allStatuses(undefined, () => opencode.read());
+  };
+  ipcMain.handle("status", (event) => {
+    check(event);
+    return status();
+  });
+  const browser = (web = new WebSwitch(team, home, dirname(PAGE), status));
+  void browser.resume();
+  ipcMain.handle("web", (event) => {
+    check(event);
+    return browser.view();
+  });
+  ipcMain.handle("web-set", (event, on) => {
+    check(event);
+    return browser.set(on === true);
+  });
+  ipcMain.handle("web-open", async (event) => {
+    check(event);
+    if (browser.link) await shell.openExternal(browser.link);
   });
   ipcMain.handle("open-site", (event, id) => {
     check(event);
@@ -156,6 +183,7 @@ app.on("before-quit", (event) => {
   const again = quitting;
   quitting = true;
   stopUsage();
+  void web?.stop();
   team?.shutdown();
   if (again || !hasTerminal()) return;
   event.preventDefault();
