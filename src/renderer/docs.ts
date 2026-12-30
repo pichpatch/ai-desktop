@@ -11,14 +11,24 @@ async function loadDocs(): Promise<void> {
     docFiles = await team.docs();
     drawDocTree();
     const next = docFiles.find((d) => d.path === docShown) ?? docFiles.find((d) => d.path === "README.md") ?? docFiles[0];
+    // On a phone the list and the document take turns: the list comes first.
+    const reading = byId("docs-body").classList.contains("reading");
     if (next) await showDoc(next.path);
     else byId("docs-page").replaceChildren(element("p", "small", "This project has no markdown files yet."));
+    showDocList(!!next && !reading);
   });
+}
+
+/** Only on a narrow page, where one of the two is seen: the list, or the document. */
+function showDocList(list: boolean): void {
+  byId("docs-body").classList.toggle("reading", !list);
+  byId("docs-list").hidden = list;
 }
 
 function openDocs(): void {
   const project = teamView?.open?.project ?? "";
   if (project !== docProject) docShown = "";
+  showDocList(true);
   docProject = project;
   showView("docs");
   void loadDocs();
@@ -91,10 +101,15 @@ async function showDoc(path: string): Promise<void> {
     link.replaceWith(open);
   }
   byId("docs-page").replaceChildren(head, body);
+  showDocList(false);
   byId("docs-page").scrollTop = 0;
   for (const pick of byId("docs-tree").querySelectorAll<HTMLElement>("button")) pick.setAttribute("aria-current", String(pick.dataset.path === path));
 }
 
 byId("docs-back").addEventListener("click", () => showView("team"));
+byId("docs-list").addEventListener("click", () => showDocList(true));
 byId("docs-reload").addEventListener("click", () => void loadDocs());
-byId("docs-search").addEventListener("input", drawDocTree);
+byId("docs-search").addEventListener("input", () => {
+  showDocList(true);
+  drawDocTree();
+});

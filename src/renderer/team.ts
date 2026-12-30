@@ -107,6 +107,7 @@ const featureName = (project: ProjectView, session: string): string =>
 /** Opens a project's chat or a feature's, and shows the chat page. */
 function openChannel(project: string, session: string): Promise<void> {
   showView("team");
+  if (narrow.matches) setProjects(false);
   return request(() => team.openSession(project, session));
 }
 
@@ -207,7 +208,22 @@ function drawProjects(view: TeamView): void {
         open.title = `Right-click to rename${onWeb ? " or fork" : ", fork or delete"}`;
         open.setAttribute("aria-current", String(view.open?.project === project.id && view.open.session === session));
         open.addEventListener("contextmenu", (event) => featureMenu(event, project, session, open));
-        sessions.append(open);
+        if (!onWeb) {
+          sessions.append(open);
+          continue;
+        }
+        // A phone has no right-click.
+        const more = button("⋯", () => {});
+        more.className = "more";
+        more.setAttribute("aria-label", `Rename or fork ${featureName(project, session)}`);
+        more.addEventListener("click", (event) => {
+          // The click would close the menu it opens.
+          event.stopPropagation();
+          featureMenu(event, project, session, open);
+        });
+        const line = element("div", "feature");
+        line.append(open, more);
+        sessions.append(line);
       }
       if (project === pointed) {
         const feature = sessions.querySelector('[aria-current="true"]') ?? sessions.firstElementChild;
@@ -335,9 +351,15 @@ function followThread(view: TeamView): void {
     pickedThread = undefined;
     threadBox.value = "";
     clearThread();
+    // On a phone what you picked in a panel is under it; with nothing open the projects come first.
+    if (narrow.matches) {
+      setRight(undefined);
+      setProjects(!open);
+    }
   }
   const asked = open?.askingThread === undefined || open.direct ? "" : JSON.stringify([shown, open.askingThread, open.asking]);
-  if (asked && asked !== askShown) openThread(open!.askingThread!);
+  // Over a chat somebody is writing in, the line above the message box says it instead.
+  if (asked && asked !== askShown && !narrow.matches) openThread(open!.askingThread!);
   askShown = asked;
 }
 
@@ -561,7 +583,9 @@ function drawBar(view: TeamView): void {
       const model = `${run.model.cli} · ${run.model.model}${run.api ? " [api]" : ""}`;
       const line = element("span", "run");
       const press = (label: string, action: TeamAction) => button(label, () => void request(() => team.act(action, run.role)));
-      line.append(element("span", "", `${run.role} is working · ${model}`), button("Models", () => edit(run.role)), press("Stop", "stop"));
+      const models = button("Models", () => edit(run.role));
+      models.className = "models";
+      line.append(element("span", "", `${run.role} is working · ${model}`), models, press("Stop", "stop"));
       if (run.waiting) line.append(element("span", "", `${run.waiting} waiting for ${run.role}`), press("Interrupt", "interrupt"));
       parts.push(line);
     }
@@ -586,11 +610,10 @@ function drawBar(view: TeamView): void {
   message.placeholder = target
     ? "Reply to " + target
     : "Message every role, @role needs an answer, / for commands";
-  if (asked !== undefined && !view.open?.direct && (openedThread !== asked || byId("panel-thread").hidden)) {
+  if (asked !== undefined && !view.open?.direct && (openedThread !== asked || byId("panel-thread").inert)) {
     const answer = button("Reply", () => {
       openThread(asked);
       threadBox.focus();
-      if (teamView) drawBar(teamView);
     });
     parts.push(element("span", "", `${view.open!.asking} asked you in a thread`), answer);
   }
@@ -748,9 +771,11 @@ function drawRoles(view: TeamView): void {
     ...rolesInOrder(view).map((role, n) => {
       const row = element("li", "");
       const open = button("", () => {
+        if (narrow.matches) showRoles(false);
         if (view.open?.command?.replyRole) return message.focus();
         void request(() => team.act("talk", role.name));
-        message.focus();
+        // On a phone that would open the keyboard over the chat.
+        if (!narrow.matches) message.focus();
       });
       const { cls, title } = dotOf(role);
       const dot = element("span", `dot ${cls}`);
@@ -1001,7 +1026,7 @@ byId("thread-form").addEventListener("submit", (event) => {
   sendReply();
 });
 threadBox.addEventListener("keydown", (event) => {
-  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  if (event.key !== "Enter" || touch.matches || event.shiftKey || event.isComposing) return;
   event.preventDefault();
   sendReply();
 });
@@ -1015,7 +1040,8 @@ message.addEventListener("click", drawSuggestions);
 message.addEventListener("keydown", (event) => {
   if (suggestionKey(event)) return;
   // While a Thai or other input method is composing, Enter belongs to it.
-  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  // A phone's Enter starts a new line; there the button sends.
+  if (event.key !== "Enter" || touch.matches || event.shiftKey || event.isComposing) return;
   event.preventDefault();
   sendMessage();
 });
@@ -1131,11 +1157,27 @@ function setProjects(shown: boolean): void {
   byId("panel-projects").inert = !shown;
   // The button that brings it back is there only while the panel is away.
   byId("show-projects").hidden = shown;
+  byId("menu-projects").setAttribute("aria-expanded", String(shown));
+  if (narrow.matches) {
+    if (shown) setRight(undefined);
+    return coverChat();
+  }
   localStorage.setItem("panel-projects", shown ? "shown" : "hidden");
 }
-setProjects(localStorage.getItem("panel-projects") !== "hidden");
 byId("toggle-projects").addEventListener("click", () => setProjects(false));
 byId("show-projects").addEventListener("click", () => setProjects(true));
+byId("menu-projects").addEventListener("click", () => setProjects(byId("menu-projects").getAttribute("aria-expanded") !== "true"));
+
+/** Whether a panel lies over the chat, on a narrow page: then only the panel can be used, and a press beside it closes it. */
+function coverChat(): void {
+  const { classList } = byId("view-team");
+  byId("center").inert = narrow.matches && !(classList.contains("no-projects") && classList.contains("no-right"));
+}
+byId("view-team").addEventListener("click", (event) => {
+  if (!narrow.matches || event.target !== byId("view-team")) return;
+  setProjects(false);
+  setRight(undefined);
+});
 
 /** The right side shows one panel at a time, or none. A closing panel stays drawn while it slides out. */
 function setRight(panel: "roles" | "thread" | undefined): void {
@@ -1147,14 +1189,24 @@ function setRight(panel: "roles" | "thread" | undefined): void {
     byId(`panel-${name}`).inert = name !== panel;
     byId(`menu-${name}`).setAttribute("aria-expanded", String(name === panel));
   }
+  if (narrow.matches && panel) setProjects(false);
+  coverChat();
+  // It says when a question waits in a thread that is not shown.
+  if (teamView) drawBar(teamView);
 }
 
 /** Opens the Roles panel, or closes it, and remembers which. */
 function showRoles(shown = true): void {
-  localStorage.setItem("panel-roles", shown ? "shown" : "hidden");
+  if (!narrow.matches) localStorage.setItem("panel-roles", shown ? "shown" : "hidden");
   setRight(shown ? "roles" : undefined);
 }
-setRight(localStorage.getItem("panel-roles") === "hidden" ? undefined : "roles");
+/** The panels as you left them; on a narrow page all are away. */
+function placePanels(): void {
+  setProjects(!narrow.matches && localStorage.getItem("panel-projects") !== "hidden");
+  setRight(narrow.matches || localStorage.getItem("panel-roles") === "hidden" ? undefined : "roles");
+}
+placePanels();
+narrow.addEventListener("change", placePanels);
 byId("toggle-roles").addEventListener("click", () => showRoles(false));
 byId("menu-roles").addEventListener("click", () => showRoles(byId("menu-roles").getAttribute("aria-expanded") !== "true"));
 byId("toggle-thread").addEventListener("click", () => setRight(undefined));

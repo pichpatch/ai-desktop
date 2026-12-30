@@ -1,6 +1,6 @@
 # Plan: the AI team on the web, with guests
 
-Status: approved 2026-12-29. Phase 1 steps 1 and 2 are built; the rest is not. Changed 2026-12-29: one team, the owner's, with customers as guests in a project. It replaces the earlier ideas of a shared server for tenants and of one laptop per customer.
+Status: approved 2026-12-29. Phase 1 steps 1 to 3 are built; the rest is not. Changed 2026-12-29: one team, the owner's, with customers as guests in a project. It replaces the earlier ideas of a shared server for tenants and of one laptop per customer.
 The desktop app's own plan is [plan.md](plan.md). This plan replaces its section 8 for multiple users and use from a phone.
 
 ## 1. Purpose
@@ -105,7 +105,7 @@ It cannot show a credential, because it has none.
 | --- | --- |
 | 1. **Separate viewers.** The open project, feature and private chat belong to each viewer; a message says which chat it is for and who wrote it. Built: `src/main/team/viewer.ts` | Two viewers open different features and private chats; each message reaches the right one; old chats open unchanged |
 | 2. **Server and login.** Built: `src/main/web/` | The page works in a browser on the computer in test mode; requests without a valid login or right are refused in tests |
-| 3. **Phone layout.** One column, panels slide over the chat. | Reading, sending, answering, reacting, threads, stopping and commands work at 375 px width, checked in a browser |
+| 3. **Phone layout.** One column, panels slide over the chat. Built: [tech/web.md](tech/web.md) | Reading, sending, answering, reacting, threads, stopping and commands work at 375 px width, checked in a browser |
 | 4. **Security review, then online.** Reviewed; what is left: [tech/web.md](tech/web.md#before-it-goes-online). Keep the laptop awake and start at sign-in, as settings | The owner uses it on a phone over mobile data; requests that skip Cloudflare are refused |
 | 5. **Team sandbox per project,** after the trial in section 4 | From inside one project, a test cannot read another project or the rest of the machine; the team works as before |
 | 6. **Looking back** (section 8) | A real agent finds a fact that is outside its context |
