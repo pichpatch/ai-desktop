@@ -18,6 +18,7 @@ import { commandList, commandText, folderCommands, loadCommands, parseCommand, r
 import { TeamBridge } from "./bridge";
 import { Availability, createLock, type Deps, Engine } from "./engine";
 import { hub, programRunner } from "./github";
+import { LookBack } from "./look-back";
 import { Meter } from "./meter";
 import { allRoles, defaultModels, isRole, LEAD, nameAccounts, nameRoles, ROLES } from "./roles";
 import { type Handle, runCli, stopAllRuns } from "./runner";
@@ -472,6 +473,7 @@ export class TeamApp {
       bridge: this.bridge,
       // The app itself, run as node (ELECTRON_RUN_AS_NODE is set in the tool's environment).
       team: { command: process.execPath, script: join(__dirname, "mcp-server.js") },
+      lookBack: new LookBack(this.store, project),
       alert: (text) => this.notify(text, (viewer) => this.openSession(viewer, project, session)),
     };
     engine = new Engine(deps);

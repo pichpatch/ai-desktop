@@ -160,6 +160,7 @@ Project ids are slugs of the name; `skills`, `commands`, `accounts`, `roles`, `p
 | `src/main/team/turns.ts` | App-made turns and team tool actions |
 | `src/main/team/bridge.ts` | Local socket the team tools call |
 | `src/main/team/mcp-server.ts` | MCP server a CLI starts to reach the team tools |
+| `src/main/team/look-back.ts` | Finds and reads earlier messages of a project ([look-back.md](look-back.md)) |
 | `src/main/team/reactions.ts` | Emoji reactions |
 | `src/main/team/commands.ts` | Command file schema, checks, defaults |
 | `src/main/team/command-run.ts` | Runs a command's steps, reviews, questions |

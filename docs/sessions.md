@@ -14,7 +14,7 @@ Each feature keeps model selections and session IDs in `config.yaml`, activity i
 
 A role's memory is the Markdown files in `{project}/.AI/{role}/`, in your repository's own folder. The role writes them; the app only reads them.
 
-- **The files are a log, not a summary.** The main one is `context.md`: one short line per fact with its date and source, under `## Purpose`, `## Confirmed`, `## Agreed`, `## Required`, `## Notes`, `## Debt`, `## Postponed` and `## Open` (what the role is doing and waits for). A role may add a heading of its own. The skill is never part of it.
+- **The files are a log, not a summary.** The main one is `context.md`: one short line per fact with its date and source, under `## Purpose`, `## Confirmed`, `## Agreed`, `## Required`, `## Notes`, `## Debt`, `## Postponed`, `## Open` (what the role is doing and waits for) and `## Look up` (where to find an earlier talk). A role may add a heading of its own. The skill is never part of it.
 - **A new session is sent, in this order:** the role file (the skill and the app's section), the role's context files, the project brief, the conversation, the task. The skill is never copied into the files: it is built again from your skills folder each time.
 - **A resumed session** is sent neither the skill nor the files again.
 - **Compaction is the same on every AI:** the role rewrites its files in its old session, then a new session starts from skill and files. The chat is not sent again; what is new since the role's last turn comes with its next call. If the role wrote no file, the old session is kept and the compaction counts as failed.

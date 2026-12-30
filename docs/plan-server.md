@@ -1,6 +1,6 @@
 # Plan: the AI team on the web, with guests
 
-Status: approved 2026-12-29. Phase 1 steps 1 to 3 are built; the rest is not. Changed 2026-12-29: one team, the owner's, with customers as guests in a project. It replaces the earlier ideas of a shared server for tenants and of one laptop per customer.
+Status: approved 2026-12-29. Phase 1 steps 1 to 3 and 6 are built, and step 4 but for going online; the rest is not. Changed 2026-12-29: one team, the owner's, with customers as guests in a project. It replaces the earlier ideas of a shared server for tenants and of one laptop per customer.
 The desktop app's own plan is [plan.md](plan.md). This plan replaces its section 8 for multiple users and use from a phone.
 
 ## 1. Purpose
@@ -108,7 +108,7 @@ It cannot show a credential, because it has none.
 | 3. **Phone layout.** One column, panels slide over the chat. Built: [tech/web.md](tech/web.md) | Reading, sending, answering, reacting, threads, stopping and commands work at 375 px width, checked in a browser |
 | 4. **Security review, then online.** Reviewed; what is left: [tech/web.md](tech/web.md#before-it-goes-online). Staying awake and opening at sign-in are built, as settings | The owner uses it on a phone over mobile data; requests that skip Cloudflare are refused |
 | 5. **Team sandbox per project,** after the trial in section 4 | From inside one project, a test cannot read another project or the rest of the machine; the team works as before |
-| 6. **Looking back** (section 8) | A real agent finds a fact that is outside its context |
+| 6. **Looking back** (section 8). Built for Claude and Codex roles: [tech/look-back.md](tech/look-back.md) | A real agent finds a fact that is outside its context |
 
 ### Phase 2: guests
 

@@ -50,6 +50,33 @@ export const TOOLS = [
       required: ["topic", "status", "decision", "reason"],
     },
   },
+  {
+    name: "team_search",
+    description:
+      "Find what was said earlier in this project, in any of its chats that you may read, when it is not in your context or memory. " +
+      "Use a few telling words: messages with all of them come first, newest first, then the nearest. Returns at most 20 short results, each with its chat and message number for team_read.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        words: { type: "string", description: "The words to look for, for example: invoice retry limit" },
+        chat: { type: "string", description: "Only this chat, for example session-3; leave it out for all" },
+      },
+      required: ["words"],
+    },
+  },
+  {
+    name: "team_read",
+    description: "Read one earlier message with the ones around it, by the chat and message number that team_search or your memory gives.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        chat: { type: "string", description: "The chat, for example session-3 or project" },
+        message: { type: "number" },
+        part: { type: "number", description: "Of a long message: which part, from 1" },
+      },
+      required: ["chat", "message"],
+    },
+  },
 ];
 
 export type Forward = (tool: string, args: unknown) => Promise<{ text?: string; error?: string }>;
