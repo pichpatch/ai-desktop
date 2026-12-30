@@ -19,6 +19,13 @@ mkdirSync(project, { recursive: true });
 process.env.AI_DESKTOP_HOME = join(out, "app-home");
 // The window keeps its menu widths in its own storage, not in your app's.
 app.setPath("userData", join(out, "user-data"));
+// Nothing opens at your sign-in: the entry is a stand-in on Windows, and its file has another home on macOS.
+app.setPath("home", out);
+let signIn = false;
+if (process.platform === "win32") {
+  app.setLoginItemSettings = ({ openAtLogin }) => void (signIn = openAtLogin);
+  app.getLoginItemSettings = () => ({ openAtLogin: signIn, executableWillLaunchAtLogin: signIn });
+}
 
 // A minimal skills folder, so the run does not depend on yours.
 const { ROLES } = require("../dist/main/team/roles.js");
@@ -515,6 +522,28 @@ async function main() {
   await until("!document.getElementById('settings-web').hidden && document.getElementById('web-state').textContent === 'Off' && document.getElementById('web-open').hidden", "web access is off at first");
   await sleep(200);
   await shot("web-access.png");
+  // This computer: both off at first; each box does what it says and is remembered.
+  const { powerSaveBlocker } = require("electron");
+  const { readFileSync } = require("node:fs");
+  const boxes = "['computer-awake', 'computer-sign-in'].map((id) => document.getElementById(id).checked).join()";
+  if ((await page(boxes)) !== "false,false") failed.push("staying awake and opening at sign-in are off at first");
+  const holds = [];
+  const [hold, drop] = [powerSaveBlocker.start, powerSaveBlocker.stop];
+  powerSaveBlocker.start = (kind) => (holds.push(hold.call(powerSaveBlocker, kind)), holds.at(-1));
+  await click("computer-awake");
+  if (process.platform !== "linux") await click("computer-sign-in");
+  await until(`${boxes} === 'true,${process.platform !== "linux"}'`, "both boxes are ticked");
+  await sleep(300);
+  if (holds.length !== 1 || !powerSaveBlocker.isStarted(holds[0])) failed.push("the computer is held awake");
+  if (process.platform === "win32" && !signIn) failed.push("the app opens at sign-in");
+  if (!/awake: true/.test(readFileSync(join(process.env.AI_DESKTOP_HOME, "computer.yaml"), "utf8"))) failed.push("staying awake is remembered");
+  await shot("this-computer.png");
+  await click("computer-awake");
+  if (process.platform !== "linux") await click("computer-sign-in");
+  await until(`${boxes} === 'false,false'`, "both boxes are cleared");
+  await sleep(300);
+  if (powerSaveBlocker.isStarted(holds[0]) || signIn) failed.push("both end when their box is cleared");
+  [powerSaveBlocker.start, powerSaveBlocker.stop] = [hold, drop];
   await click("web-switch");
   await until("document.getElementById('web-state').textContent === 'On, at http://127.0.0.1:47813/'", "web access is turned on");
   await click("web-open");

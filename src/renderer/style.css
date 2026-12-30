@@ -206,6 +206,9 @@ a.link, a.link code { color: #6cb6ff; text-decoration: underline; cursor: pointe
 #docs-folder { flex: 1; overflow-wrap: anywhere; }
 .warning { color: #d29922; margin: 4px 0; }
 .small { color: var(--muted); font-size: 14px; }
+.tick { display: flex; align-items: center; gap: 8px; }
+.tick[hidden] { display: none; }
+#settings-web h2 { margin-top: 28px; font-size: 16px; }
 .row { display: flex; gap: 4px; margin-top: 4px; }
 
 #steps { padding: 8px 12px; border-top: 1px solid var(--line); display: grid; gap: 6px; font-size: 14px; }

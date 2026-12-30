@@ -49,6 +49,18 @@ interface DesktopApi {
   setWeb(on: boolean): Promise<WebView>;
   /** Opens it in your own browser. */
   openWeb(): Promise<void>;
+  /** The settings of this computer. */
+  computer(): Promise<ComputerView>;
+  setComputer(name: "awake" | "signIn", on: boolean): Promise<ComputerView>;
+}
+
+interface ComputerView {
+  /** Held awake now. */
+  awake: boolean;
+  /** The app opens when you sign in. */
+  signIn: boolean;
+  /** Whether this system offers that. */
+  canSignIn: boolean;
 }
 
 interface WebView {

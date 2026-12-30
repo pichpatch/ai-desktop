@@ -131,7 +131,10 @@ function showSettings(page: SettingsPage, role?: string): void {
   markMenu();
   if (page === "role" && settingsView) drawDefaults(settingsView);
   if (page === "skills") void openCatalog();
-  if (page === "web") void request(async () => drawWeb(await desktop.web()));
+  if (page === "web") {
+    void request(async () => drawWeb(await desktop.web()));
+    void request(async () => drawComputer(await desktop.computer()));
+  }
 }
 
 /** Every role in the menu and on the Roles page; your own can also be removed. */
@@ -327,6 +330,25 @@ byId("web-switch").addEventListener("click", () => {
   void request(async () => drawWeb(await desktop.setWeb(on)));
 });
 byId("web-open").addEventListener("click", () => void request(() => desktop.openWeb()));
+
+function drawComputer(view: ComputerView): void {
+  byId<HTMLInputElement>("computer-awake").checked = view.awake;
+  byId<HTMLInputElement>("computer-sign-in").checked = view.signIn;
+  byId("computer-sign-in-line").hidden = !view.canSignIn;
+}
+for (const [id, name] of [["computer-awake", "awake"], ["computer-sign-in", "signIn"]] as const) {
+  byId<HTMLInputElement>(id).addEventListener("change", async () => {
+    const problem = byId("computer-problem");
+    problem.textContent = "";
+    try {
+      drawComputer(await desktop.setComputer(name, byId<HTMLInputElement>(id).checked));
+    } catch (error) {
+      problem.textContent = String(error instanceof Error ? error.message : error).replace(/^Error invoking remote method '[^']*': (Error: )?/, "");
+      // The box shows what is true, not what was pressed.
+      drawComputer(await desktop.computer());
+    }
+  });
+}
 
 byId("tab-settings").addEventListener("click", () => showView(byId("page-settings").hidden ? "settings" : "team"));
 team.onChanged(() => {
