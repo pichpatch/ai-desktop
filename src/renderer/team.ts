@@ -132,7 +132,7 @@ function featureMenu(event: MouseEvent, project: ProjectView, session: string, r
   };
   item("Rename", () => renameFeature(project, session, row));
   item("Fork", () => void request(() => team.forkSession(project.id, session)));
-  item("Delete", () => {
+  if (!onWeb) item("Delete", () => {
     const text = `Delete "${name}" of ${project.name}?\n\nIts conversation, models and the app's other files for it are removed and cannot be brought back. Your repository, its .AI files, GitHub and the CLIs' own transcripts are not touched.`;
     if (confirm(text)) void request(() => team.deleteSession(project.id, session));
   });
@@ -204,7 +204,7 @@ function drawProjects(view: TeamView): void {
       for (const session of project.sessions) {
         const open = button(featureName(project, session), () => void openChannel(project.id, session));
         open.className = "channel";
-        open.title = "Right-click to rename, fork or delete";
+        open.title = `Right-click to rename${onWeb ? " or fork" : ", fork or delete"}`;
         open.setAttribute("aria-current", String(view.open?.project === project.id && view.open.session === session));
         open.addEventListener("contextmenu", (event) => featureMenu(event, project, session, open));
         sessions.append(open);
@@ -453,7 +453,8 @@ function drawThread(view: TeamView): void {
 // With no chat open: what to do, and the tutorial's tour of it. One node, so redraws leave it and its focus alone.
 const firstRunNotice = element("div", "entry notice first-run");
 firstRunNotice.dataset.testid = "tutorial-first-run";
-firstRunNotice.append(element("span", "", "Create a project, or open a feature on the left."), button("Show me how", () => tutorialHooks.start("project")));
+firstRunNotice.append(element("span", "", onWeb ? "Open a feature on the left." : "Create a project, or open a feature on the left."));
+if (!onWeb) firstRunNotice.append(button("Show me how", () => tutorialHooks.start("project")));
 
 /** The chat, keeping the reader's place unless they are at the end. */
 function drawChat(view: TeamView): void {
@@ -795,7 +796,7 @@ function drawRoles(view: TeamView): void {
 
 /** Saves a role's list with one entry moved. */
 function move(role: RoleView, from: number, to: number): void {
-  if (to < 0 || to >= role.models.length || from === to || from < 0) return;
+  if (onWeb || to < 0 || to >= role.models.length || from === to || from < 0) return;
   const models = role.models.map(keep);
   models.splice(to, 0, ...models.splice(from, 1));
   void request(() => team.setModels(role.name, models)).then(() => {
@@ -820,7 +821,7 @@ function drawEditor(view: TeamView): void {
     ...role.models.map((model, n) => {
       const row = element("li", "");
       row.tabIndex = 0;
-      row.draggable = true;
+      row.draggable = !onWeb;
       row.append(element("div", "", `${place(n)}: ${model.cli} · ${model.model}${model.account ? ` · ${model.accountName}` : ""}`));
       const facts = [model.effort || "default effort"];
       if (n === role.using) facts.push("in use");
@@ -829,13 +830,13 @@ function drawEditor(view: TeamView): void {
       if (model.until) facts.push(`not available until ${new Date(model.until).toLocaleTimeString()} (${model.why})`);
       row.append(element("div", "small", facts.join(" · ")));
       const actions = element("div", "row");
-      if (n) actions.append(button("Make primary", () => move(role, n, 0)));
+      if (n && !onWeb) actions.append(button("Make primary", () => move(role, n, 0)));
       const remove = button("Remove", () => {
         const rest = role.models.filter((_, i) => i !== n).map(keep);
         void request(() => team.setModels(role.name, rest));
       });
       remove.disabled = role.models.length === 1;
-      actions.append(remove);
+      if (!onWeb) actions.append(remove);
       if (model.until) actions.append(button("Try again", () => void request(() => team.act("try-again", role.name))));
       row.append(actions);
       row.addEventListener("keydown", (event) => {

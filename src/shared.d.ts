@@ -44,6 +44,19 @@ interface DesktopApi {
   stop(session: number): void;
   onData(listener: (session: number, data: string) => void): void;
   onExit(listener: (session: number, code: number) => void): void;
+  /** Whether the team can be opened in a browser. */
+  web(): Promise<WebView>;
+  setWeb(on: boolean): Promise<WebView>;
+  /** Opens it in your own browser. */
+  openWeb(): Promise<void>;
+}
+
+interface WebView {
+  on: boolean;
+  /** The address on this computer, "" while it is off. */
+  address: string;
+  /** Why it is off, or why its web address is closed; "" when nothing is wrong. */
+  problem: string;
 }
 
 /** The CLIs a role can run on. */

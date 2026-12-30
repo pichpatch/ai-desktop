@@ -1,0 +1,82 @@
+---
+title: Web access
+summary: The team in a browser: the server inside the app, its two doors, what a page may ask for, live changes and the Settings switch
+owner: dev
+feature: web
+updated: 2026-12-30
+code: src/main/web/server.ts, src/main/web/calls.ts, src/main/web/access.ts, src/main/web/switch.ts, src/renderer/web.ts, src/main/main.ts, src/main/team/ipc.ts
+---
+
+# Web access
+
+Why, and what comes next: [../plan-server.md](../plan-server.md). Off until **Settings > General > Web access > Turn on**.
+
+## Files
+
+- `src/main/web/switch.ts:WebSwitch`: the switch, `web.yaml`, and why it could not start.
+- `src/main/web/server.ts:WebServer`: HTTP on `127.0.0.1` only; checks every request, gives the page's files, runs calls, sends changes. No Electron import.
+- `src/main/web/calls.ts:OWNER_CALLS`: the only functions a page may ask for.
+- `src/main/web/access.ts:Access`: checks Cloudflare Access's signed token.
+- `src/renderer/web.ts`: loaded in a browser only; offers `window.team` and `window.desktop` over HTTP in place of the preload script.
+
+## How it works
+
+**One page.** The server gives out the built `dist/renderer`, read once at start. In `index.html` it takes out the window's CSP (which forbids every connection), adds `web.js` before the other scripts, and sends its own CSP as a header. `web.js` puts the class `web` on the page; `onWeb` and `.web` rules hide what only the window can do.
+
+**Two doors**, told apart by the `Host` header; any other host gets 421:
+
+| | `127.0.0.1:{port}` | The web address |
+| --- | --- | --- |
+| Opens with | A random key, new at each start, in the link **Open in browser** opens. It is after the `#`, so it is not sent in an address or logged; the tab keeps it in `sessionStorage` and sends it as `X-Key` | Cloudflare's token in `Cf-Access-Jwt-Assertion` |
+| Without it | The page's files, nothing else | Nothing |
+
+The address is never `localhost`: that name can also lead to `::1`, where another program can wait on the same port and be given the key (tried: it was).
+
+There is no cookie of our own. A POST needs our own page's `Origin`.
+
+**Token check** (`Access.check`): RS256 only, a key Cloudflare publishes for the team, issuer, audience, `exp`, `nbf`, and the owner's email. Keys are read each hour, at most once a minute for an unknown one, and refused when they are a day old.
+
+**Calls.** `POST /call/{name}` with a JSON list of arguments (at most 256 KB) answers `{result}` or `{error}`. `X-Page` is a number the page makes and keeps in `sessionStorage`; each one is a `Viewer`, so after a reload or a sleep the same chat is open. A viewer without a connection is forgotten after 12 hours, or when there are 50. `send` must say which chat it is for.
+
+**Changes.** `POST /events` stays open and sends `changed`, `ran` and `live` as `data:` lines, with a comment every 25 seconds because Cloudflare ends a silent connection after 100. It ends when the token does. A page that is 1 MB behind is cut off, and one page keeps at most 4 connections. End a connection only with `WebServer.cut`: a write after the end is an error nobody catches, and it would stop the app. The page connects again after 3 seconds, or when it becomes visible.
+
+**A role that needs a documents folder** asks in a dialog of the window. While a browser page is open and the window is not in front, or there is no window, it gets the usual folder without asking (`ipc.ts:askCreate`).
+
+**Links** in a chat or document open in a new tab, so a hostile one cannot take the place of the chat.
+
+## Before it goes online
+
+The code was reviewed on 2026-12-30 by a second reader and by attacks on a running copy; what was found is fixed and tested. Still to do, with the real tunnel:
+
+1. Point the tunnel at `http://127.0.0.1:{port}`, never at `localhost`.
+2. In Cloudflare Access: one application for exactly this address, only the owner's email, a short session, and no bypass rule.
+3. Fill in `host` and `access` in `web.yaml`, then check from a phone on mobile data: no login shows nothing, another email is refused, the owner gets in and replies arrive live.
+4. Check that ending the session at Cloudflare also ends an open page. The app itself closes it only when the token expires; turning Web access off closes every page at once.
+
+Anyone who gets in as the owner can tell the agents what to do, and they work with full rights on the computer until each project has its sandbox. So protect that email account with two-step login.
+
+## Data
+
+`~/.ai-desktop/web.yaml`, mode 0600:
+
+| Key | Meaning |
+| --- | --- |
+| `on` | The switch, remembered |
+| `port` | 4780 when absent |
+| `host` | The web address, for example `ai.example.com` |
+| `access` | `domain` (`team.cloudflareaccess.com`), `audience` (the application's AUD tag), `owner` (email). Incomplete: the web address stays closed and Settings says so |
+
+`host` and `access` have no form yet: going online comes after the security review (plan, phase 1 step 4).
+
+## Tests
+
+- `test/web-access.test.ts`: forged, changed, ended and foreign tokens; key changes.
+- `test/web-server.test.ts`: who is refused, every function outside the list, files, two pages, the switch.
+- `pnpm smoke:team`: the switch in the real app, the key, and that nothing answers after it is off.
+- The page in a browser: by hand.
+
+## Known gaps
+
+- Duplicating a browser tab copies its number, so the two tabs show the same chat.
+- After AI Desktop restarts, a tab on this computer needs a new link, and a page starts with no chat open.
+- Never tried with a real Cloudflare tunnel.

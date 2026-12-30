@@ -25,6 +25,9 @@ function webLink(address: string, words: Node | string): HTMLAnchorElement {
   link.className = "link";
   link.href = address;
   link.title = address;
+  // In a browser the chat stays open; the app's window hands every link to your browser anyway.
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
   link.append(words);
   return link;
 }

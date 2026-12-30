@@ -18,6 +18,9 @@ function byId<T extends HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
 }
 
+/** In a browser, not the app's window: what only the window can do is not shown. The server refuses it too. */
+const onWeb = document.documentElement.classList.contains("web");
+
 const list = byId<HTMLUListElement>("clis");
 const refresh = byId<HTMLButtonElement>("refresh");
 const stopButton = byId<HTMLButtonElement>("stop");

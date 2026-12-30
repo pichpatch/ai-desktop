@@ -16,6 +16,9 @@ const api: DesktopApi = {
   onExit: (listener) => {
     ipcRenderer.on("terminal-exit", (_event, n: number, code: number) => listener(n, code));
   },
+  web: () => ipcRenderer.invoke("web"),
+  setWeb: (on) => ipcRenderer.invoke("web-set", on),
+  openWeb: () => ipcRenderer.invoke("web-open"),
 };
 
 const team: TeamApi = {

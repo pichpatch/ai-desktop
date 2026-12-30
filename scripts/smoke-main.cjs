@@ -70,7 +70,8 @@ async function main() {
   await page("[...document.querySelector('li[data-id=claude]').querySelectorAll('button')][0].click()");
   await until("document.querySelector('.xterm-rows').innerText.trim().length > 40", "terminal shows output");
   await sleep(2500);
-  result.childrenWhileOpen = childPids().length;
+  const opened = childPids();
+  result.childrenWhileOpen = opened.length;
   const screen = "document.querySelector('.xterm-rows').innerText";
   const before = await page(screen);
   window.webContents.focus();
@@ -83,7 +84,8 @@ async function main() {
   await page("document.getElementById('stop').click()");
   await until("document.getElementById('stop').hidden", "terminal stops", 10_000);
   await sleep(1500);
-  result.childrenAfterStop = childPids().length;
+  // The ones that were open, by number: Windows gives no command line for a login check that is just ending.
+  result.childrenAfterStop = childPids().filter((pid) => opened.includes(pid)).length;
   if (result.childrenWhileOpen < 1) result.failed.push("a child process was seen");
   if (result.childrenAfterStop !== 0) result.failed.push("child process gone after Stop");
 

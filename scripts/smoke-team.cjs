@@ -29,6 +29,8 @@ for (const role of ROLES) {
 }
 mkdirSync(process.env.AI_DESKTOP_HOME, { recursive: true });
 writeFileSync(join(process.env.AI_DESKTOP_HOME, "settings.yaml"), `skillsFolder: ${JSON.stringify(skills)}\n`);
+// Not the usual port: your own app may be using it.
+writeFileSync(join(process.env.AI_DESKTOP_HOME, "web.yaml"), "port: 47813\n");
 // A command of your own that needs no GitHub: one role, then a question with a button.
 mkdirSync(join(process.env.AI_DESKTOP_HOME, "commands"), { recursive: true });
 writeFileSync(
@@ -500,6 +502,26 @@ async function main() {
   await until("!document.getElementById('view-clis').hidden && document.getElementById('view-settings').hidden && document.getElementById('terminal').getBoundingClientRect().width > 200", "CLIs opens in the centre");
   await sleep(200);
   await shot("team-clis-centre.png");
+  // Web access: off at first; on, the page answers on this computer and the browser is given its key.
+  await click("tab-general");
+  await page("document.querySelector('#settings-menu button[data-page=web]').click(); true");
+  await until("!document.getElementById('settings-web').hidden && document.getElementById('web-state').textContent === 'Off' && document.getElementById('web-open').hidden", "web access is off at first");
+  await sleep(200);
+  await shot("web-access.png");
+  await click("web-switch");
+  await until("document.getElementById('web-state').textContent === 'On, at http://127.0.0.1:47813/'", "web access is turned on");
+  await click("web-open");
+  await sleep(300);
+  const [, key] = /^http:\/\/127\.0\.0\.1:47813\/#key=([\w-]{43})$/.exec(opened.at(-1)) ?? [];
+  if (!key) failed.push("the browser is given the address with its key");
+  if (await page(`document.documentElement.outerHTML.includes(${JSON.stringify(key)})`)) failed.push("the window never holds the key");
+  const askWeb = (name, given) =>
+    fetch(`http://127.0.0.1:47813/call/${name}`, { method: "POST", headers: { Origin: "http://127.0.0.1:47813", "Content-Type": "application/json", "X-Key": given, "X-Page": "11111111-1111-4111-8111-111111111111" }, body: "[]" }).then((r) => r.status);
+  const answers = [await askWeb("view", key), await askWeb("view", "wrong"), await askWeb("settings", key)];
+  if (answers.join() !== "200,401,403") failed.push(`the web answers the key only, and its list only: ${answers.join()}`);
+  await click("web-switch");
+  await until("document.getElementById('web-state').textContent === 'Off'", "web access is turned off");
+  if (await askWeb("view", key).catch(() => 0)) failed.push("nothing answers after it is turned off");
   await click("tab-settings");
   await until("!document.getElementById('page-chat').hidden && document.getElementById('tab-settings').getAttribute('aria-pressed') === 'false'", "Settings closes back to the chat");
   await page("document.querySelector('.sessions button').click(); true");

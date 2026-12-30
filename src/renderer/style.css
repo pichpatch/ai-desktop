@@ -361,3 +361,7 @@ button.channel::before { content: "# "; color: var(--muted); }
 #tour-box button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 /* What a step points at is seen without the pointer on it. */
 body.touring .reactions .reply { opacity: 1; }
+/* In a browser: what only the app's window can do is not shown, and a line says when the connection is lost. */
+.web #new-project, .web #project-form, .web #tab-settings, .web #tab-tutorial, .web #skills-error, .web #model-form, .web #docs-browse { display: none; }
+#web-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 40; padding: 8px 12px; background: #5a3d00; color: #fff; text-align: center; }
+#web-bar[hidden] { display: none; }

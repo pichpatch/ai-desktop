@@ -34,7 +34,7 @@ const roleDocs = byId<HTMLTextAreaElement>("role-docs");
 let editedRole = "";
 /** The form's words as last filled or saved, to know whether leaving would lose something. */
 let filled = "";
-type SettingsPage = "accounts" | "roles" | "role" | "skills";
+type SettingsPage = "accounts" | "roles" | "role" | "skills" | "web";
 let settingsPage: SettingsPage = "accounts";
 
 /** The sub-agent rows as last filled or saved. */
@@ -126,11 +126,12 @@ function showSettings(page: SettingsPage, role?: string): void {
   if (!mayLeaveRole()) return;
   settingsPage = page;
   if (page === "role") fillRole(settingsView?.roleTexts.find((r) => r.name === role));
-  const sections = { accounts: "settings-accounts", roles: "settings-roles", role: "settings-role", skills: "settings-index" };
+  const sections = { accounts: "settings-accounts", roles: "settings-roles", role: "settings-role", skills: "settings-index", web: "settings-web" };
   for (const [name, id] of Object.entries(sections)) byId(id).hidden = name !== page;
   markMenu();
   if (page === "role" && settingsView) drawDefaults(settingsView);
   if (page === "skills") void openCatalog();
+  if (page === "web") void request(async () => drawWeb(await desktop.web()));
 }
 
 /** Every role in the menu and on the Roles page; your own can also be removed. */
@@ -313,6 +314,20 @@ byId("defaults-form").addEventListener("submit", (event) => {
 });
 byId("settings-change").addEventListener("click", () => void request(() => team.chooseSkillsFolder()));
 // The one button of the top bar: Settings in the centre, and back to the chat.
+/** Whether the team can be opened in a browser, and the button that changes it. */
+function drawWeb(web: WebView): void {
+  byId("web-state").textContent = web.on ? `On, at ${web.address}` : "Off";
+  byId("web-switch").textContent = web.on ? "Turn off" : "Turn on";
+  byId("web-switch").dataset.on = String(web.on);
+  byId("web-open").hidden = !web.on;
+  byId("web-problem").textContent = web.problem;
+}
+byId("web-switch").addEventListener("click", () => {
+  const on = byId("web-switch").dataset.on !== "true";
+  void request(async () => drawWeb(await desktop.setWeb(on)));
+});
+byId("web-open").addEventListener("click", () => void request(() => desktop.openWeb()));
+
 byId("tab-settings").addEventListener("click", () => showView(byId("page-settings").hidden ? "settings" : "team"));
 team.onChanged(() => {
   if (!byId("page-settings").hidden && !byId("view-settings").hidden) void drawSettings();
