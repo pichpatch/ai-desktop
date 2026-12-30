@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import type { RunSpec, TeamTools, Update } from "./adapters";
 import type { TeamBridge } from "./bridge";
 import type { CompactResult } from "./compaction";
+import type { LookBack } from "./look-back";
 import { contextDir, linkedContext, readContext, savePrompt } from "./context";
 import { teamLines } from "./mentions";
 import { buildPrompt, TEAM_LINES } from "./prompt";
@@ -48,6 +49,7 @@ export interface TurnContext {
   topics(): Topics;
   bridge?: TeamBridge;
   team?: { command: string; script: string };
+  lookBack?: LookBack;
   /** What compaction must keep: the compaction skill, or a default. */
   compactInstruction(): string;
 }
@@ -129,6 +131,8 @@ export class Turns {
     for (const { tool, args } of calls) {
       try {
         if (!tool) throw new Error('write one JSON object with a "tool".');
+        // Its answer could not reach the role: the reply is already over.
+        if (tool === "team_search" || tool === "team_read") throw new Error("this AI cannot use it.");
         await this.call(state, tool, args);
       } catch (error) {
         refused.push(`${tool || "Team line"}: ${error instanceof Error ? error.message : String(error)}`);
@@ -183,6 +187,10 @@ export class Turns {
         .filter((n: number) => Number.isInteger(n) && n !== state.topic && topics.get(n));
       state.outcome = { status, decision, reason, changes: str(args?.changes) || "none", follow_up: str(args?.follow_up) || "none", assumptions: str(args?.assumptions) || "none", overturns };
       return "Outcome recorded. Reply with one short line.";
+    }
+    if (tool === "team_search" || tool === "team_read") {
+      if (!this.ctx.lookBack) throw new Error("Earlier chats cannot be searched here.");
+      return tool === "team_search" ? this.ctx.lookBack.search(state.role, args) : this.ctx.lookBack.read(state.role, args);
     }
     throw new Error(`Unknown tool ${tool}.`);
   }

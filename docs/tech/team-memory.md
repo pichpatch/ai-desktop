@@ -122,7 +122,7 @@ Dots: idle green with countdown, working and compacting red, compacted yellow, c
 
 ## Data
 
-- `{project}/.AI/{role}/*.md`: written by the role. `context.md` is a log with headings `## Purpose`, `## Confirmed`, `## Agreed`, `## Required`, `## Notes`, `## Debt`, `## Postponed`, `## Open`; a role may add its own.
+- `{project}/.AI/{role}/*.md`: written by the role. `context.md` is a log with headings `## Purpose`, `## Confirmed`, `## Agreed`, `## Required`, `## Notes`, `## Debt`, `## Postponed`, `## Open`, `## Look up` ([look-back.md](look-back.md)); a role may add its own.
 - `~/.ai-desktop/{project}/{feature}/sessions.yaml`: `activity: { {role}: { at, stopped, tokens?, window?, failed? } }` (`compaction.ts:Saved`).
 - `~/.ai-desktop/{project}/{feature}/config.yaml`: `sessions.{role}` with `key`, `id`, `seen`, `compacted?`, `total?`.
 - `~/.ai-desktop/windows.yaml`: context window per model, as the CLI reported it.

@@ -8,6 +8,7 @@ import type { RunSpec, Update } from "./adapters";
 import type { TeamBridge } from "./bridge";
 import { Compactor, type Reading } from "./compaction";
 import { type Clock, realClock } from "./idle";
+import type { LookBack } from "./look-back";
 import { agentRequests, audience, ownerTargets, visibleTo } from "./mentions";
 import { buildPrompt, type Progress, TEAM_LINES } from "./prompt";
 import { EMOJI, passes } from "./reactions";
@@ -103,6 +104,8 @@ export interface Deps {
   /** The team tools: the socket the CLIs reach, and the program that serves them. Without it roles cannot ask by tool. */
   bridge?: TeamBridge;
   team?: { command: string; script: string };
+  /** Finds what was said earlier in the project's chats. */
+  lookBack?: LookBack;
   clock?: Clock;
   /** A line for you outside the chat (a notification when the app is not in front). */
   alert?(text: string): void;
@@ -276,6 +279,7 @@ export class Engine {
       topics: () => this.topics,
       bridge: deps.bridge,
       team: deps.team,
+      lookBack: deps.lookBack,
       compactInstruction: () => this.compactInstruction(),
     });
     this.turns.onForkOpen = (role) => this.compactor.forkOpened(role);

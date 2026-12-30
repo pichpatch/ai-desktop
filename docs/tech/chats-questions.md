@@ -52,6 +52,7 @@ A role can ask another role of its feature a question it cannot settle itself. T
 | `team_ask` | `to`, `question`, `refs?` (max 10, `file#section`) | main | Queues the question in the turn state. The topic opens only when the turn ends (`Turns.open`). |
 | `team_done` | `topic` | main, requester, in a turn that carries that topic | Marks the topic done for the relay. |
 | `team_outcome` | `topic`, `status` (`decided`, `rejected`, `needs-user`), `decision`, `reason`, `changes?`, `follow_up?`, `assumptions?`, `overturns?` | fork of that topic | Stores the outcome note. |
+| `team_search`, `team_read` | [look-back.md](look-back.md) | main, fork | Find and read earlier messages. |
 
 `team_ask` is refused from a fork, to an unknown role or to itself, a second time in one turn, and while the requester has a topic it opened that is `open`, `closing` or `needs-user`. A question asked in a run that failed is dropped.
 

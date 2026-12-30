@@ -8,6 +8,7 @@ import { parse } from "yaml";
 import type { RunSpec, Update } from "../src/main/team/adapters";
 import { TeamBridge } from "../src/main/team/bridge";
 import { Availability, createLock, Engine, type Deps } from "../src/main/team/engine";
+import { LookBack } from "../src/main/team/look-back";
 import { viaSocket } from "../src/main/team/mcp-server";
 import type { RunResult } from "../src/main/team/runner";
 import { Store } from "../src/main/team/store";
@@ -84,6 +85,26 @@ const flush = async (n = 30) => {
   for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 2));
 };
 const ok = (reply: string, sessionId: string): RunResult => ({ reply, sessionId });
+
+describe("looking back", () => {
+  it("answers in the run, as the role that asks", async () => {
+    const got: { text?: string; error?: string }[] = [];
+    const h = await harness(async (spec, tool) => {
+      if (!spec.prompt.includes("SECOND TASK")) return ok("The launch word is heron.", "s");
+      got.push(await tool("team_search", { words: "launch heron" }), await tool("team_read", { chat: "session-1", message: 2 }), await tool("team_read", { chat: "session-1", message: 99 }));
+      return ok("Found.", "s");
+    });
+    h.deps.lookBack = new LookBack(h.deps.store, "demo");
+    const engine = new Engine(h.deps);
+    engine.send("@dev say it");
+    await engine.settled();
+    engine.send("@dev SECOND TASK");
+    await engine.settled();
+    expect(got[0].text).toContain("chat session-1, message 2, dev");
+    expect(got[1].text).toContain("The launch word is heron.");
+    expect(got[2].error).toContain("no message 99");
+  });
+});
 
 describe("a discussion has no team tools (Issue #7)", () => {
   it("SEC-1.4 gives tools to an ordinary run only, and starts nothing a view asks for", async () => {
