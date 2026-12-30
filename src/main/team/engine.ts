@@ -148,6 +148,9 @@ interface Job {
   look?: boolean;
 }
 
+/** The line a reply that asks you something ends with. */
+const WAITING = /^Result:\s*waiting for user/im;
+
 /** What a running command is told about the calls it asked for. */
 export interface Hooks {
   /** Whether a call of this request may start now. */
@@ -229,19 +232,6 @@ export class Engine {
   private again = false;
   private closed = false;
   private waiters = new Map<number, (reply: string | undefined) => void>();
-  private direct?: string;
-  talk(role?: string): void {
-    if (role && !isRole(role)) throw new Error("This role is not available for direct chat.");
-    if (this.direct) this.audit("talk.end", this.direct);
-    this.direct = role;
-    if (role) this.audit("talk.start", role);
-    this.deps.changed();
-  }
-
-  /** Back to every role's messages, unless a role still waits for your answer. */
-  endTalk(): void {
-    if (!this.queue.jobs.some(j => j.question)) this.talk();
-  }
 
   audit(event: string, role: string, choice?: ModelChoice, session?: string, state?: string): void {
     const entry = { at: new Date().toISOString(), event, role, cli: choice?.cli, model: choice?.model, effort: choice?.effort, session, state };
@@ -331,7 +321,6 @@ export class Engine {
     // that were running have unfinished work, and their cut sessions are not resumed.
     const cuts = this.queue.jobs.filter((j) => this.queue.running.includes(j.id));
     const question = this.queue.jobs.find(j => j.question);
-    if (question && question.thread === undefined) this.direct = question.role;
     const waiting = this.queue.jobs.find((j) => !j.blocked && j.msg !== question?.msg);
     for (const job of cuts.length ? cuts : waiting ? [waiting] : []) job.blocked ??= "interrupted";
     // A role that was only looking has no unfinished work; it reads the message on its next call.
@@ -578,10 +567,9 @@ export class Engine {
    * touched; the Compact buttons are what rewrites them. Side effect: runs the CLI.
    * Test: test/team-sessions.test.ts
    */
-  async typedCompact(text: string): Promise<void> {
-    const role = this.direct ?? LEAD;
-    const dm = this.direct;
-    this.append({ from: "you", text, kind: "message", to: [role], ...(dm ? { dm } : {}) });
+  async typedCompact(text: string, dm?: string, by = ""): Promise<void> {
+    const role = dm ?? LEAD;
+    this.append({ from: "you", ...(by ? { by } : {}), text, kind: "message", to: [role], ...(dm ? { dm } : {}) });
     const choice = this.current(role);
     this.compactor.setWindow(role, this.windowOf(choice));
     this.compactor.begin(role);
@@ -658,7 +646,6 @@ export class Engine {
 
   /** A role was removed: this feature lets go of it. Test: test/team-roles.test.ts */
   dropRole(role: string): void {
-    if (this.direct === role) this.direct = undefined;
     this.compactor.forget(role);
   }
 
@@ -682,20 +669,28 @@ export class Engine {
    * The owner's message. In a role's private chat it goes to that role. In the feature's or the
    * project's chat every role reads it: the named ones answer in its thread, the others answer or
    * react. A reply in a thread goes to the roles named, else those already in it.
+   * `dm` is the role whose private chat it was written in, `by` the writer's name. Returns the
+   * private chat it is in now, which another role's name can change.
    * Side effects: writes it and starts runs. Test: test/team-engine.test.ts, test/team-channels.test.ts
    */
-  send(text: string, thread?: number): void {
+  send(text: string, thread?: number, dm?: string, by = ""): string | undefined {
     const message = text.trim();
-    if (!message) return;
+    if (dm !== undefined && !isRole(dm)) throw new Error("This role is not available for direct chat.");
+    if (!message) return dm;
     const chat = this.chat();
     const top = thread === undefined ? undefined : chat[thread];
     const root = top && top.kind === "message" && !top.dm && top.thread === undefined ? thread : undefined;
     const { roles, unknown } = ownerTargets(message);
-    const dm = root === undefined ? this.direct : undefined;
-    // A reply where a role is waiting for you answers it: in its thread, its private chat, or by name.
-    const pending = this.queue.jobs.find(
-      (j) => j.question && (root !== undefined ? j.thread === root : dm ? j.role === dm : roles.length ? roles.includes(j.role) : !this.deps.everyone),
-    );
+    const from = dm;
+    if (root !== undefined) dm = undefined;
+    // A reply where a role is waiting for you answers it: in the thread or the private chat it
+    // asked in, or by name. A command's helper asks in the open chat, outside any thread.
+    const pending = this.queue.jobs.find((j) => {
+      if (!j.question) return false;
+      if (root !== undefined) return j.thread === root;
+      if (dm) return j.thread === undefined && j.dm === dm;
+      return roles.length ? roles.includes(j.role) : !this.deps.everyone || (j.thread === undefined && !j.dm);
+    });
     const answers = !!pending && !unknown.length && roles.every((r) => r === pending.role);
     let targets: string[];
     let named = roles;
@@ -704,7 +699,7 @@ export class Engine {
     else if (unknown.length && !roles.length) targets = [];
     else if (root !== undefined) {
       const inThread = chat.filter((e, i) => (i === root || e.thread === root) && e.kind === "message" && isRole(e.from));
-      const asked = [...inThread].reverse().find((e) => /^Result:\s*waiting for user/im.test(e.text));
+      const asked = [...inThread].reverse().find((e) => WAITING.test(e.text));
       const there = [...new Set(inThread.map((e) => e.from))];
       targets = roles.length ? roles : asked ? [asked.from] : there.length ? there : [LEAD];
       if (!roles.length && targets.length === 1) named = targets;
@@ -713,10 +708,11 @@ export class Engine {
       if (!this.deps.everyone) named = targets;
     }
     // A private chat stays private unless you name several roles, which puts it in the open chat.
-    const private_ = dm && targets.length === 1 ? targets[0] : undefined;
+    const private_ = dm && (answers ? dm : targets.length === 1 ? targets[0] : undefined);
     const channel = !private_ && root === undefined;
     const length = this.append({
       from: "you",
+      ...(by ? { by } : {}),
       text: message,
       kind: "message",
       to: channel && !answers ? (roles.length ? roles : [LEAD]) : targets,
@@ -728,15 +724,12 @@ export class Engine {
       pending!.question = false;
       pending!.about = about;
       this.audit("from.user", pending!.role);
-      if (this.direct) this.talk(this.queue.jobs.find((j) => j.question)?.role);
       this.save();
       this.pump();
-      return;
+      return from;
     }
     unknown.forEach((name) => this.notice(`There is no role named ${name}.`));
-    if (!targets.length) return;
-    // A message to another role moves the private view with it.
-    if (dm) this.talk(private_);
+    if (!targets.length) return from;
     const msg = this.queue.next++;
     // Named roles first: they have the message to answer.
     for (const role of [...targets].sort((a, b) => Number(named.includes(b)) - Number(named.includes(a)))) {
@@ -757,6 +750,8 @@ export class Engine {
     }
     this.save();
     this.pump();
+    // A message to another role moves the private chat with it.
+    return dm ? private_ : from;
   }
 
   /** Puts your reaction on a message, or takes it off. Side effect: writes the chat. Test: test/team-channels.test.ts */
@@ -778,12 +773,12 @@ export class Engine {
    * `/discuss`: every member but the lead role gives one view, then it sums up and asks you to decide. Side
    * effects: writes the chat and queue, starts runs. Test: test/team-engine.test.ts
    */
-  discuss(topic: string): void {
+  discuss(topic: string, by = ""): void {
     const subject = topic.trim();
     if (!subject) return this.notice("Say what to discuss: /discuss <topic>.");
     const { members } = this.config();
     if (!members.length) return this.notice(`Only ${LEAD} is in this chat. Bring a role in with @, for example @qa, then /discuss again.`);
-    const about = this.append({ from: "you", text: `/discuss ${subject}`, kind: "message", channel: true, to: allRoles().filter((r) => r === LEAD || members.includes(r)) }) - 1;
+    const about = this.append({ from: "you", ...(by ? { by } : {}), text: `/discuss ${subject}`, kind: "message", channel: true, to: allRoles().filter((r) => r === LEAD || members.includes(r)) }) - 1;
     const msg = this.queue.next++;
     const ask = (role: string, request: string) =>
       this.queue.jobs.push({ id: this.queue.next++, msg, role, from: "you", request, level: 1, discussion: true, thread: about, about });
@@ -904,8 +899,8 @@ export class Engine {
   }
 
   /** Your own line to a command, shown in the chat. Side effect: writes the chat. */
-  owner(text: string): void {
-    this.append({ from: "you", text, kind: "message" });
+  owner(text: string, by = ""): void {
+    this.append({ from: "you", ...(by ? { by } : {}), text, kind: "message" });
   }
 
   /**
@@ -925,7 +920,6 @@ export class Engine {
     const waiting = this.queue.jobs.find((j) => (j.blocked || j.question) && (!role || j.role === role));
     if (waiting) {
       this.cancel(waiting.msg);
-      if (waiting.question) this.talk();
       return this.notice(`Dropped the unfinished request for ${waiting.role}.`);
     }
     // Still waiting for the folder: take it off the list now.
@@ -1091,11 +1085,16 @@ export class Engine {
     });
     const working = [...this.active.values()].filter((a) => a.handle && a.choice);
     const busy = new Set(working.map((a) => a.job.id));
+    const chat = this.chat();
+    const question = this.queue.jobs.find((j) => j.question);
+    // A role that ended its private turn with a question holds no call: it asks until you write again.
+    const since = chat.slice(chat.findLastIndex((e) => e.from === "you") + 1);
+    const inPrivate = question ? undefined : since.find((e) => e.dm === e.from && WAITING.test(e.text))?.from;
     return {
-      direct: this.direct,
-      asking: this.queue.jobs.find((j) => j.question)?.role,
-      askingThread: this.queue.jobs.find((j) => j.question)?.thread,
-      chat: this.chat().map((e) => ({ ...e, to: audience(e) })),
+      asking: question?.role ?? inPrivate,
+      askingThread: question?.thread,
+      askingDm: question?.dm ?? inPrivate,
+      chat: chat.map((e) => ({ ...e, to: audience(e) })),
       roles,
       running: working.map(({ job: { role }, choice }) => ({ role, model: choice!, api: this.deps.api(choice!), waiting: this.cutIns(role).length })),
       waiting: job?.blocked ? { kind: job.blocked, role: job.role, text: texts[job.blocked], msg: job.msg } : undefined,
@@ -1106,7 +1105,6 @@ export class Engine {
 
   /** Removes everything one owner message asked for. Side effect: writes queue.yaml. Test: test/team-engine.test.ts */
   private drop(msg: number): void {
-    if (this.queue.jobs.some(j => j.msg === msg && j.question)) this.direct = undefined;
     this.queue.jobs = this.queue.jobs.filter((j) => j.msg !== msg);
     delete this.queue.counts[msg];
     this.save();
@@ -1279,17 +1277,13 @@ export class Engine {
     const about = this.append({ from: role, text: reply, kind: "message", to: asker ? [asker] : [], model: choiceLabel(choice), api: this.deps.api(choice), ...(usage ? { tokens: usage } : {}), ...place }) - 1;
     if (job.level === 1 && job.command) this.replies.set(job.msg, reply);
     // What arrived while it ran is sent next time.
-    const waiting = /^Result:\s*waiting for user/im.test(reply);
+    const waiting = WAITING.test(reply);
     this.audit("report", role, choice, sessionId, waiting ? "waiting for user" : /^Result:\s*(blocked|partly done)/im.exec(reply)?.[1] ?? "done");
     this.audit("to.user", role);
     if (sessionId) this.setSession(slot, { key: choiceKey(choice), id: sessionId, seen, ...(total === undefined ? {} : { total }) });
-    // A question asked in a thread is answered there; the view does not move.
-    if (waiting && !job.command && job.thread === undefined && job.level === 1 && !this.queue.jobs.some(j => j.question)) this.talk(role);
     if (waiting && job.level > 1) {
       // Keep the parent and its pending report behind this helper until the user replies.
-      const first = !this.queue.jobs.some(j => j.question);
       job.question = true;
-      if (first && job.thread === undefined) this.talk(role);
       this.save();
       return;
     }

@@ -8,6 +8,9 @@ import { standIn as program } from "./stand-in";
 import { parse, stringify } from "yaml";
 import { gitState, TeamApp } from "../src/main/team/app";
 import { ROLES } from "../src/main/team/roles";
+import { newViewer } from "../src/main/team/viewer";
+
+let me = newViewer();
 
 const dir = mkdtempSync(join(tmpdir(), "ai-desktop-git-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -31,12 +34,13 @@ describe("/discuss and commands (Issue #7)", () => {
   it("refuses a discussion while a command is not finished", async () => {
     const root = mkdtempSync(join(tmpdir(), "ai-desktop-discuss-"));
     const team = new TeamApp(join(root, "app"), () => {}, () => {}, join(root, "home"));
-    team.pickFolder(root);
-    team.createProject("Demo", "");
+    me = team.join();
+    team.pickFolder(me, root);
+    team.createProject(me, "Demo", "");
     // Brainstorm waits for you to choose its models, so nothing runs.
-    await team.send("/brainstorm names");
-    await team.send("/discuss which?");
-    expect(team.view().open?.chat.map((e) => e.text).join("\n")).toContain("/brainstorm is not finished");
+    await team.send(me, "/brainstorm names");
+    await team.send(me, "/discuss which?");
+    expect(team.view(me).open?.chat.map((e) => e.text).join("\n")).toContain("/brainstorm is not finished");
     team.shutdown();
     rmSync(root, { recursive: true, force: true });
   });
@@ -63,6 +67,7 @@ describe("accounts and settings in the app (Issue #8)", () => {
     const home = join(root, "home");
     let ended = 0;
     const team = new TeamApp(join(root, "app"), () => {}, () => {}, home, vault, () => ended++);
+    me = team.join();
     made.push({ team, root });
     return { root, home, team, ended: () => ended };
   }
@@ -99,7 +104,7 @@ describe("accounts and settings in the app (Issue #8)", () => {
     expect(readFileSync(join(root, "keys"), "utf8")).toBe("|||");
     expect(ended()).toBe(2);
     // Nothing the window gets holds the key.
-    expect(JSON.stringify([team.settings(), team.view()])).not.toContain(KEY);
+    expect(JSON.stringify([team.settings(), team.view(me)])).not.toContain(KEY);
   });
 
   it("AC-05 runs nothing for a missing or foreign account", async () => {
@@ -115,60 +120,60 @@ describe("accounts and settings in the app (Issue #8)", () => {
 
   it("renames, forks and deletes a feature", () => {
     const { root, team } = make();
-    team.pickFolder(root);
-    team.createProject("Demo", "");
+    team.pickFolder(me, root);
+    team.createProject(me, "Demo", "");
     const feature = (n: number) => join(root, "app", "demo", `session-${n}`);
     const config = { roles: { dev: [{ cli: "codex", model: "gpt-6-luna", effort: "" }] }, sessions: { dev: { id: "abc", seen: 1 } }, members: ["qa"] };
     writeFileSync(join(feature(1), "config.yaml"), stringify(config));
     writeFileSync(join(feature(1), "conversation.yaml"), stringify([{ from: "you", text: "hello" }]));
     team.renameSession("demo", "session-1", "Login");
-    expect(team.view().projects[0].titles).toEqual({ "session-1": "Login" });
+    expect(team.view(me).projects[0].titles).toEqual({ "session-1": "Login" });
 
-    team.forkSession("demo", "session-1");
-    expect(team.view().open).toMatchObject({ project: "demo", session: "session-2" });
-    expect(team.view().projects[0].titles["session-2"]).toBe("Login (fork)");
+    team.forkSession(me, "demo", "session-1");
+    expect(team.view(me).open).toMatchObject({ project: "demo", session: "session-2" });
+    expect(team.view(me).projects[0].titles["session-2"]).toBe("Login (fork)");
     // The models, members and conversation come along; the AI sessions do not.
     const forked = parse(readFileSync(join(feature(2), "config.yaml"), "utf8"));
     expect(forked.roles.dev).toEqual(config.roles.dev);
     expect(forked.members).toEqual(["qa"]);
     expect(forked.sessions ?? {}).toEqual({});
-    expect(team.view().open!.chat.map((entry) => entry.text)).toEqual(["hello"]);
+    expect(team.view(me).open!.chat.map((entry) => entry.text)).toEqual(["hello"]);
 
     team.deleteSession("demo", "session-2");
-    expect(team.view().open).toBeUndefined();
+    expect(team.view(me).open).toBeUndefined();
     expect(existsSync(feature(2))).toBe(false);
-    expect(team.view().projects[0].sessions).toEqual(["session-1"]);
+    expect(team.view(me).projects[0].sessions).toEqual(["session-1"]);
     expect(() => team.deleteSession("demo", "session-2")).toThrow("Unknown session");
     team.shutdown();
   });
 
   it("AC-06 starts a new feature with your default models and leaves the others", () => {
     const { root, team } = make();
-    team.pickFolder(root);
-    team.createProject("Demo", "");
-    const models = () => team.view().open!.roles.find((r) => r.name === "dev")!.models.map((m) => m.model);
+    team.pickFolder(me, root);
+    team.createProject(me, "Demo", "");
+    const models = () => team.view(me).open!.roles.find((r) => r.name === "dev")!.models.map((m) => m.model);
     const before = models();
     team.setDefaultModels("dev", [{ cli: "codex", model: "gpt-6-luna", effort: "" }]);
     expect(models()).toEqual(before);
-    team.createSession("demo");
+    team.createSession(me, "demo");
     expect(models()).toEqual(["gpt-6-luna"]);
-    expect(team.view().open!.roles.find((r) => r.name === "qa")!.models.map((m) => m.model)).toEqual(["opencode-go/hy4-flash"]);
+    expect(team.view(me).open!.roles.find((r) => r.name === "qa")!.models.map((m) => m.model)).toEqual(["opencode-go/hy4-flash"]);
     const saved = parse(readFileSync(join(root, "app", "demo", "session-2", "config.yaml"), "utf8"));
     expect(saved.roles.dev).toEqual([{ cli: "codex", model: "gpt-6-luna", effort: "" }]);
     expect(() => team.setDefaultModels("dev", [{ cli: "sh", model: "x", effort: "" }])).toThrow("at least one model");
     // A new project's first feature gets them too.
-    team.pickFolder(root);
-    team.createProject("Second", "");
+    team.pickFolder(me, root);
+    team.createProject(me, "Second", "");
     expect(models()).toEqual(["gpt-6-luna"]);
   });
 
   it("IT-8.4 shows a hand-edited account id as unavailable", () => {
     const { root, team } = make();
-    team.pickFolder(root);
-    team.createProject("Demo", "");
+    team.pickFolder(me, root);
+    team.createProject(me, "Demo", "");
     const file = join(root, "app", "demo", "session-1", "config.yaml");
     writeFileSync(file, stringify({ roles: { dev: [{ cli: "claude", model: "claude-opus-5-6", effort: "", account: "../x" }] } }));
-    const dev = team.view().open!.roles.find((r) => r.name === "dev")!;
+    const dev = team.view(me).open!.roles.find((r) => r.name === "dev")!;
     expect(dev.models).toEqual([expect.objectContaining({ account: "invalid", problem: "missing its account", api: true })]);
     expect(dev.state).toBe("blocked");
   });
@@ -188,6 +193,7 @@ describe("accounts and settings in the app (Issue #8)", () => {
     mkdirSync(join(root, "app"), { recursive: true });
     writeFileSync(join(root, "app", "settings.yaml"), stringify({ skillsFolder: skills }));
     const team = new TeamApp(join(root, "app"), () => {}, () => {}, home);
+    me = team.join();
     made.push({ team, root });
     const files = () => readdirSync(join(root, "app", "skills", "index"));
     expect(files()).toEqual(["design.md"]);

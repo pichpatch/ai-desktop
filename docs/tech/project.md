@@ -140,7 +140,8 @@ Project ids are slugs of the name; `skills`, `commands`, `accounts`, `roles`, `p
 | `src/main/usage.ts` | Subscription usage left, read from the CLIs |
 | `src/main/opencode-usage.ts` | OpenCode Go usage with an encrypted key |
 | `src/main/terminal.ts` | One PTY terminal running a CLI (`node-pty`) |
-| `src/main/team/ipc.ts` | Creates `TeamApp`, registers `team-*` handlers, notifications |
+| `src/main/team/ipc.ts` | Creates `TeamApp` and the window's viewer, registers `team-*` handlers, notifications |
+| `src/main/team/viewer.ts` | What one viewer (the window, later a browser page) has open, and its person's name |
 | `src/main/team/app.ts` | Joins engines to real CLIs, git, dialogs, catalog, accounts |
 | `src/main/team/engine.ts` | One session's queue, role calls, `@` chain, model handoff |
 | `src/main/team/store.ts` | The YAML files under `~/.ai-desktop` |

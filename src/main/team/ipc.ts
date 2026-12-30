@@ -3,6 +3,7 @@ import { app, dialog, ipcMain, Notification, powerMonitor, safeStorage, type Bro
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { TeamApp } from "./app";
+import type { Viewer } from "./viewer";
 
 /**
  * Creates the team and connects it to the window. Side effects: creates the app folder and
@@ -15,19 +16,19 @@ export function registerTeam(
   ran: () => void,
 ): TeamApp {
   /** A macOS notification when the app is not in front; a click opens that session. Checked by: pnpm smoke:team. */
-  const notify = (text: string, open: () => void) => {
+  const notify = (text: string, open: (viewer: Viewer) => void) => {
     const front = window();
     if (!front || front.isFocused() || !Notification.isSupported()) return;
     const note = new Notification({ title: "AI Desktop", body: text });
     note.on("click", () => {
-      open();
+      open(me);
       window()?.show();
       app.focus({ steal: true });
     });
     note.show();
   };
   const home = process.env.AI_DESKTOP_HOME || join(homedir(), ".ai-desktop");
-  const live = () => window()?.webContents.send("team-live", team.live());
+  const live = () => window()?.webContents.send("team-live", team.live(me));
   /** The folder dialog; undefined when cancelled. */
   const choose = async (title: string, start: string): Promise<string | undefined> => {
     const picked = await dialog.showOpenDialog(window()!, { title, message: title, defaultPath: start, properties: ["openDirectory", "createDirectory"] });
@@ -46,6 +47,8 @@ export function registerTeam(
     return (["create", "choose", "cancel"] as const)[response];
   };
   const team: TeamApp = new TeamApp(home, changed, notify, homedir(), safeStorage, ran, live, choose, undefined, askCreate);
+  /** The window: its open project and chat are its own, whatever a browser page shows. */
+  const me = team.join();
   // After sleep the idle deadlines are worked out again from their timestamps.
   powerMonitor.on("resume", () => team.powerResumed());
   const handle = (channel: string, run: (...args: any[]) => unknown) => {
@@ -58,24 +61,24 @@ export function registerTeam(
     const picked = await dialog.showOpenDialog(window()!, { defaultPath: app.getPath("home"), properties: ["openDirectory"] });
     return picked.canceled ? undefined : picked.filePaths[0];
   };
-  handle("team-view", () => team.view());
-  handle("team-pick-folder", async () => team.pickFolder((await pick()) ?? ""));
-  handle("team-create-project", (name, brief) => team.createProject(name, brief));
-  handle("team-create-session", (project) => team.createSession(project));
-  handle("team-open-session", (project, session) => team.openSession(project, session));
+  handle("team-view", () => team.view(me));
+  handle("team-pick-folder", async () => team.pickFolder(me, (await pick()) ?? ""));
+  handle("team-create-project", (name, brief) => team.createProject(me, name, brief));
+  handle("team-create-session", (project) => team.createSession(me, project));
+  handle("team-open-session", (project, session) => team.openSession(me, project, session));
   handle("team-rename-session", (project, session, name) => team.renameSession(project, session, name));
   handle("team-delete-session", (project, session) => team.deleteSession(project, session));
-  handle("team-fork-session", (project, session) => team.forkSession(project, session));
-  handle("team-send", (text, thread) => team.send(text, thread));
-  handle("team-react", (entry, emoji) => team.react(entry, emoji));
-  handle("team-docs", () => team.docs());
-  handle("team-read-doc", (path) => team.readDoc(path));
-  handle("team-act", (action, role) => team.act(action, role));
-  handle("team-command", (action) => team.command(action));
+  handle("team-fork-session", (project, session) => team.forkSession(me, project, session));
+  handle("team-send", (text, thread, at) => team.send(me, text, thread, at));
+  handle("team-react", (entry, emoji) => team.react(me, entry, emoji));
+  handle("team-docs", () => team.docs(me));
+  handle("team-read-doc", (path) => team.readDoc(me, path));
+  handle("team-act", (action, role) => team.act(me, action, role));
+  handle("team-command", (action) => team.command(me, action));
   handle("team-command-files", () => team.commandFiles());
   handle("team-save-command", (text, opened) => team.saveCommand(text, opened));
   handle("team-remove-command", (name) => team.removeCommand(name));
-  handle("team-set-models", (role, models) => team.setModels(role, models));
+  handle("team-set-models", (role, models) => team.setModels(me, role, models));
   handle("team-skills-folder", async () => {
     const folder = await pick();
     if (folder) team.setSkillsFolder(folder);
@@ -88,7 +91,7 @@ export function registerTeam(
   handle("team-sub-agents", (role, list) => team.setSubAgents(role, list));
   handle("team-sync-changes", () => team.syncChanges());
   handle("team-sync", (roles) => team.sync(roles));
-  handle("team-browse-docs", (role) => team.browseDocs(role));
+  handle("team-browse-docs", (role) => team.browseDocs(me, role));
   handle("team-remove-role", (name) => team.removeRole(name));
   handle("team-catalog", (refresh) => team.listSkills(refresh === true));
   handle("team-skill-preview", (id) => team.catalog.preview(String(id)));

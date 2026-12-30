@@ -245,9 +245,9 @@ export class CommandRunner {
    * Starts a command you typed. Only this method starts one: nothing an agent writes reaches it.
    * Side effects: writes the state and starts runs. Test: test/team-command-run.test.ts
    */
-  async start(name: string, input: string): Promise<void> {
+  async start(name: string, input: string, by = ""): Promise<void> {
     const { engine } = this.deps;
-    engine.owner(`/${name}${input ? ` ${input}` : ""}`);
+    engine.owner(`/${name}${input ? ` ${input}` : ""}`, by);
     const { commands, refused } = loadCommands(this.deps.commandsDir);
     const command = commands.get(name);
     if (!command) return engine.notice(refused.has(name) ? `/${name} is refused: ${refused.get(name)}` : `There is no command /${name}.`);
@@ -1449,12 +1449,12 @@ export class CommandRunner {
    * Your next plain message while the command asks for something. Returns whether it was used.
    * Side effects: writes the chat and goes on. Test: test/team-command-run.test.ts
    */
-  message(text: string): boolean {
+  message(text: string, by = ""): boolean {
     const state = this.state;
     const waits = state?.status === "waiting" && !text.startsWith("@") ? state.waits : undefined;
     const typed = ["input", "number", "pr", "owner", "target", "participants", "yesno"];
     if (!state || !waits || !typed.includes(waits)) return false;
-    this.deps.engine.owner(text);
+    this.deps.engine.owner(text, by);
     if (waits === "target") {
       // Only these words, naming this target, allow it.
       if (text.trim().replace(/^yes\s+/i, "yes ") !== `yes ${state.input}`) {
@@ -1519,7 +1519,7 @@ export class CommandRunner {
   }
 
   /** A button of the step bar. Side effects: change the state; may start or kill runs. Test: test/team-command-run.test.ts */
-  async act(action: string): Promise<void> {
+  async act(action: string, by = ""): Promise<void> {
     const state = this.state;
     if (!state) return;
     const { engine, team } = this.deps;
@@ -1588,7 +1588,7 @@ export class CommandRunner {
     if (option && state.status === "waiting" && state.waits === "ask" && step?.kind === "ask") {
       const chosen = step.options[Number(option[1])];
       if (!chosen) return;
-      engine.owner(chosen.label);
+      engine.owner(chosen.label, by);
       if (chosen.then === "stop") return this.end("done", "");
       if (step.command === "review-pr" && state.offered) this.fullConsent = state.offered;
       this.advance();

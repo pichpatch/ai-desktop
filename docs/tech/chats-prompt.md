@@ -65,7 +65,7 @@ Every role call sends the CLI one text prompt. A new session gets the whole pict
 
 **Context section**: the Markdown files in `{project}/.AI/{role}/` (`readContext`), with the log format (`LOG_FORMAT`, file `context.md`). If that folder is reached through a link it is not read, and the role is told not to use it. Details in [team-memory.md](team-memory.md).
 
-**Conversation** (`conversation`): only `kind: message` entries (app notices are never sent) that pass `visibleTo` for the role, written as `[{from}] {text}`. The newest that fit in `CHAT_MAX` = 60,000 characters are kept; if older ones are left out a line says how many and that they are in `conversation.yaml`. A resumed session's session record `seen` is the chat length when the last prompt was built, so the "new" part is everything after it.
+**Conversation** (`conversation`): only `kind: message` entries (app notices are never sent) that pass `visibleTo` for the role, written as `[{from}] {text}`, or `[{from}, {name}] {text}` for a person who came in with a name. The newest that fit in `CHAT_MAX` = 60,000 characters are kept; if older ones are left out a line says how many and that they are in `conversation.yaml`. A resumed session's session record `seen` is the chat length when the last prompt was built, so the "new" part is everything after it.
 
 **The task part** is `job.request` with lines put before it, each only when it applies:
 - `Turns.openLine`: after a compaction, the topics and assumptions still open for the role.

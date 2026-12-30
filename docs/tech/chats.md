@@ -3,7 +3,7 @@ title: Team chat
 summary: How the owner's messages reach roles, who runs next, the @ chain and its limits, threads, private chats, reactions, fallback models and reply endings
 owner: dev
 feature: chats
-updated: 2026-12-23
+updated: 2026-12-29
 verified: fbe2019
 code: src/main/team/engine.ts, src/main/team/turns.ts, src/main/team/mentions.ts, src/main/team/reactions.ts, src/main/team/endings.ts, src/renderer/team.ts, src/renderer/markdown.ts
 ---
@@ -37,7 +37,7 @@ Each feature has a chat, and each project has one project chat. Every role reads
 | Thread/look instructions | `src/main/team/engine.ts:Engine.where` |
 | Folder lock | `src/main/team/engine.ts:createLock` |
 | Models not available | `src/main/team/engine.ts:Availability` |
-| Direct (private) chat | `src/main/team/engine.ts:Engine.talk`, `Engine.endTalk` |
+| What each viewer has open, private chat included | `src/main/team/viewer.ts:Viewer`, `src/main/team/app.ts:TeamApp.join`, `TeamApp.openSession`, `TeamApp.talk` |
 | Reactions | `src/main/team/engine.ts:Engine.react`, `src/main/team/reactions.ts:passes` |
 | Interrupt, stop, retry | `src/main/team/engine.ts:Engine.interrupt`, `Engine.stop`, `Engine.unblock`, `Engine.tryAgain` |
 | Manual model change with handover | `src/main/team/engine.ts:Engine.changeModels` |
@@ -52,12 +52,15 @@ Each feature has a chat, and each project has one project chat. Every role reads
 
 **Feature chat and project chat.** Both are an `Engine` with its own session folder. The project chat is the session id `project` (`src/main/team/store.ts:PROJECT_CHAT`) and sets `Deps.project.channel`. `TeamApp` sets `Deps.everyone = true`, so every role reads every open-chat message.
 
+**Viewers.** The window, and later each browser page, is a `Viewer`: its open feature (`opened`), private chat (`direct`) and name. `TeamApp` keeps them; an `Engine` knows none, so nothing one viewer or a role does moves another viewer. The page sends each message with the chat it showed (`ChatPlace`); when that is not what the viewer has open now, the viewer goes there first (`TeamApp.send`). A deleted feature closes for every viewer.
+
 **Routing your message** (`Engine.send`):
 - `ownerTargets` reads only the `@role` words at the very start. Unknown names give a notice; a message naming only unknown roles runs nothing.
 - Open chat, no thread: every role gets a call. Named roles answer; the rest get a `look` call. With nobody named, all roles look, and `dev` is told to answer unless it is clearly another role's task. The entry's `to` is the named roles, else `[dev]`.
 - Reply in a thread (`thread` = index of a top-level message): the named roles; else the role whose last reply there said `Result: waiting for user`; else every role already in the thread; else `dev`. One target is named; several targets all only look.
-- Private chat (`Engine.direct` set): goes to that role, marked `dm`. Naming one other role moves the private chat to it. Naming several roles puts the message in the open chat.
-- A message where a role waits for you (`job.question`) answers that call instead of starting a new one.
+- Private chat (the `dm` argument): goes to that role, marked `dm`. Naming one other role moves the writer's private chat to it (the return value). Naming several roles puts the message in the open chat.
+- A message where a role waits for you (`job.question`) answers that call instead of starting a new one: in the thread or the private chat it asked in, by its name, or in the open chat when it asked outside both (a command's helper).
+- A private message is never the answer a command waits for (`TeamApp.send`).
 - Named roles are queued before lookers. Each call is a `Job` with `msg` (the owner message), `level` 1, `thread` or `dm`, and `about` (the entry its reaction goes on).
 
 **Who runs next** (`Engine.ready`): the first queued job whose role is not busy, whose `msg` is not held by a blocked or questioning job, that a command allows (`Hooks.mayRun`), and, for a report or the lead's `/discuss` summary, with no earlier job of the same `msg` still queued. `Engine.drain` starts every ready job at once; each role runs one call at a time.
@@ -82,7 +85,7 @@ Each feature has a chat, and each project has one project chat. Every role reads
 - Each ask and answer is logged to `{from}-to-{to}.yaml`, keyed by job id; a later answer replaces the earlier one.
 - `/discuss` jobs run no requests.
 
-**Questions to you.** A reply with a `Result: waiting for user` line: at level 1 outside a thread the view moves to that role's private chat; at level 2 or more the job is kept as `question` and holds its chain until you answer. In a thread the renderer shows "asked you in a thread" with a Reply button.
+**Questions to you.** A reply with a `Result: waiting for user` line: at level 2 or more the job is kept as `question` and holds its chain until you answer. No view moves. `SessionView.asking` names the role, with `askingThread` or `askingDm` for where; a level 1 question in a private chat is named too, until you write again. The bar shows where it was asked with a Reply button, unless you are looking at that chat.
 
 **"Not related" and reactions.** A look call can call `team_react` (or write a `Team:` line). If the reply `passes` (only "not related"/"not relevant"/"not my task", or under 120 chars after an `eyes` reaction with no `@role:` or `Result:` line), the app puts 👀 from the role on the message, saves the session, restores the role's previous progress record, adds no chat entry and counts no run. A look call that only reacted with an empty reply counts as "not related". Otherwise the reply goes in the thread and any reaction is added. Allowed emoji: `EMOJI` (eyes, thumbsup, white_check_mark, heart, tada, thinking). You toggle your own with `Engine.react`.
 
@@ -120,7 +123,7 @@ Session folder: `~/.ai-desktop/{project}/{feature}/`, or `~/.ai-desktop/{project
 
 | File | Shape |
 |---|---|
-| `conversation.yaml` | `ChatEntry[]`: `at`, `from` (`you`/`app`/role), `text`, `kind` (`message`/`notice`), `to`, `dm`, `channel`, `thread`, `reactions` {emoji: names}, `model`, `api`, `tokens` (`src/shared.d.ts:ChatEntry`) |
+| `conversation.yaml` | `ChatEntry[]`: `at`, `from` (`you`/`app`/role), `by` (which person, when the viewer has a name), `text`, `kind` (`message`/`notice`), `to`, `dm`, `channel`, `thread`, `reactions` {emoji: names}, `model`, `api`, `tokens` (`src/shared.d.ts:ChatEntry`) |
 | `queue.yaml` | `next`, `jobs` (`Job`), `counts` {msg: runs}, `running` [job ids] |
 | `config.yaml` | `roles` {role: ModelChoice[]}, `sessions` {slot: `key`, `id`, `seen`, `compacted`, `total`}, `members` [roles] |
 | `{role}.yaml` | `Progress`: `request`, `from`, `model`, `status`, `files`, `commands`, `lastMessage`, `response` |
@@ -135,6 +138,7 @@ A slot is the role name, or `"{role} {cwd}"` for OpenCode outside the project fo
 
 - `test/team-engine.test.ts`: queue, chain, limits, fallback, handoff, interrupt, prompt.
 - `test/team-channels.test.ts`: feature/project chat, look and passes, threads, private chats, reactions.
+- `test/team-viewers.test.ts`: two viewers at once, where a message lands, who wrote it.
 - `test/team-parse.test.ts`: `mentions.ts` and `endings.ts`.
 - `test/team-agy.test.ts`: `Team:` lines. `test/team-sessions.test.ts`: `Turns`. `test/team-roles.test.ts`: windows, refresh.
 - The renderer has no unit tests; `pnpm smoke:team` or by hand.

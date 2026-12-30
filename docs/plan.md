@@ -204,4 +204,6 @@ If step 2 fails, stop and rethink.
 
 ## 8. Out of scope
 
+Version 1 only. The next step, a server used from a browser or phone, is in [plan-server.md](plan-server.md).
+
 Windows and Linux, mobile, cloud sync, multiple users; reading or reusing login tokens; acting as a model proxy; several subscription accounts for one CLI; App Store, signing, auto-update; a built-in code editor.

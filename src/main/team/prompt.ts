@@ -55,7 +55,7 @@ const ANSWERING = [
 
 /** The newest messages that fit, oldest first, without the app's notices. Test: test/team-engine.test.ts */
 function conversation(chat: ChatEntry[], file: string): string {
-  const lines = chat.filter((e) => e.kind === "message").map((e) => `[${e.from}] ${e.text}`);
+  const lines = chat.filter((e) => e.kind === "message").map((e) => `[${e.by ? `${e.from}, ${e.by}` : e.from}] ${e.text}`);
   let size = 0;
   let first = lines.length;
   while (first > 0 && size + lines[first - 1].length <= CHAT_MAX) size += lines[--first].length;

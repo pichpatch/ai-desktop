@@ -19,11 +19,12 @@ import { TeamBridge } from "./bridge";
 import { Availability, createLock, type Deps, Engine } from "./engine";
 import { hub, programRunner } from "./github";
 import { Meter } from "./meter";
-import { allRoles, defaultModels, LEAD, nameAccounts, nameRoles, ROLES } from "./roles";
+import { allRoles, defaultModels, isRole, LEAD, nameAccounts, nameRoles, ROLES } from "./roles";
 import { type Handle, runCli, stopAllRuns } from "./runner";
 import { buildSkillIndex } from "./skill-index";
 import { buildSkills, readRole } from "./skills";
 import { PROJECT_CHAT, Store } from "./store";
+import { newViewer, type Viewer } from "./viewer";
 
 const GIT_MAX = 20_000;
 
@@ -79,8 +80,8 @@ export class TeamApp {
   private readonly verdicts = new Map<AgentCli, Verdict>();
   /** The socket the team tools reach; each run gets its own token. */
   private readonly bridge = new TeamBridge();
-  private opened: { project: string; session: string } | undefined;
-  private picked = "";
+  /** Everybody looking now, so a deleted feature closes for all of them. */
+  private readonly viewers = new Set<Viewer>();
   private path = "";
   private skillsError = "";
   private readonly accounts: Accounts;
@@ -93,7 +94,8 @@ export class TeamApp {
   constructor(
     root: string,
     private readonly changed: () => void,
-    private readonly notify: (text: string, open: () => void) => void = () => {},
+    /** `open` shows the feature it is about to whoever clicked. */
+    private readonly notify: (text: string, open: (viewer: Viewer) => void) => void = () => {},
     /** Where your own skills and plugins are read from; tests use another folder. */
     private readonly userHome = homedir(),
     vault: Vault = NO_VAULT,
@@ -326,9 +328,9 @@ export class TeamApp {
   }
 
   /** The Browse button: asks for the folder of a role in the open project; returns why not, else "". Checked by: pnpm smoke:team. */
-  async browseDocs(role: unknown): Promise<string> {
-    if (!this.opened || !this.chooseFolder) return "No session is open";
-    const { project } = this.opened;
+  async browseDocs(viewer: Viewer, role: unknown): Promise<string> {
+    if (!viewer.opened || !this.chooseFolder) return "No session is open";
+    const { project } = viewer.opened;
     const directory = this.store.projects().find((p) => p.id === project)!.directory;
     const now = this.store.docsFolders(project)[String(role)];
     const chosen = await this.chooseFolder(`Documents folder of ${role}`, now ? join(directory, now) : directory);
@@ -470,7 +472,7 @@ export class TeamApp {
       bridge: this.bridge,
       // The app itself, run as node (ELECTRON_RUN_AS_NODE is set in the tool's environment).
       team: { command: process.execPath, script: join(__dirname, "mcp-server.js") },
-      alert: (text) => this.notify(text, () => this.openSession(project, session)),
+      alert: (text) => this.notify(text, (viewer) => this.openSession(viewer, project, session)),
     };
     engine = new Engine(deps);
     this.engines.set(sessionDir, engine);
@@ -479,7 +481,7 @@ export class TeamApp {
       team: deps,
       hub: this.hub,
       commandsDir: this.commandsDir,
-      notify: (text) => this.notify(text, () => this.openSession(project, session)),
+      notify: (text) => this.notify(text, (viewer) => this.openSession(viewer, project, session)),
       newId: () => randomUUID(),
     });
     this.runners.set(sessionDir, runner);
@@ -492,9 +494,9 @@ export class TeamApp {
   }
 
   /** The open session's command runner. Checked by: pnpm smoke:team. */
-  private runner(): CommandRunner {
-    this.current();
-    return this.runners.get(this.store.sessionDir(this.opened!.project, this.opened!.session))!;
+  private runner(viewer: Viewer): CommandRunner {
+    this.current(viewer);
+    return this.runners.get(this.store.sessionDir(viewer.opened!.project, viewer.opened!.session))!;
   }
 
   /** The commands with their text, for the Commands screen. Side effect: reads files. Checked by: pnpm smoke:team. */
@@ -530,14 +532,26 @@ export class TeamApp {
   }
 
   /** A button of the step bar. Side effect: may start or stop runs. Checked by: pnpm smoke:team. */
-  async command(action: unknown): Promise<void> {
-    if (typeof action === "string") await this.runner().act(action);
+  async command(viewer: Viewer, action: unknown): Promise<void> {
+    if (typeof action === "string") await this.runner(viewer).act(action, viewer.name);
   }
 
-  /** The open session's engine. Checked by: pnpm smoke:team. */
-  private current(): Engine {
-    if (!this.opened) throw new Error("No session is open");
-    return this.engine(this.opened.project, this.opened.session);
+  /** Somebody starts looking: the window, or a browser page. Test: test/team-viewers.test.ts */
+  join(name = ""): Viewer {
+    const viewer = newViewer(name);
+    this.viewers.add(viewer);
+    return viewer;
+  }
+
+  /** They are gone; what they started goes on. Test: test/team-viewers.test.ts */
+  leave(viewer: Viewer): void {
+    this.viewers.delete(viewer);
+  }
+
+  /** The engine of the feature a viewer has open. Checked by: pnpm smoke:team. */
+  private current(viewer: Viewer): Engine {
+    if (!viewer.opened) throw new Error("No session is open");
+    return this.engine(viewer.opened.project, viewer.opened.session);
   }
 
   /** Reads the login states once, so `[api]` labels are right before a run. Side effect: runs status commands. Checked by: pnpm smoke:team. */
@@ -547,21 +561,24 @@ export class TeamApp {
   }
 
   /** The replies in progress of the open feature. Checked by: pnpm smoke:team. */
-  live(): LiveRun[] {
-    return this.opened ? this.meter.running(this.store.sessionDir(this.opened.project, this.opened.session)) : [];
+  live(viewer: Viewer): LiveRun[] {
+    return viewer.opened ? this.meter.running(this.store.sessionDir(viewer.opened.project, viewer.opened.session)) : [];
   }
 
-  /** Everything the window shows. Checked by: pnpm smoke:team. */
-  view(): TeamView {
+  /** Everything one viewer shows. Test: test/team-viewers.test.ts */
+  view(viewer: Viewer): TeamView {
     let open: TeamView["open"];
     let sessionError = "";
     try {
-      if (this.opened) {
-        const session = this.current().view();
-        const used = this.meter.usage(this.store.sessionDir(this.opened.project, this.opened.session));
-        const folders = this.store.docsFolders(this.opened.project);
+      if (viewer.opened) {
+        const { project, session: id } = viewer.opened;
+        const session = this.current(viewer).view();
+        const used = this.meter.usage(this.store.sessionDir(project, id));
+        const folders = this.store.docsFolders(project);
         const roles = session.roles.map((role) => ({ ...role, tokens: used[role.name], docs: folders[role.name] }));
-        open = { ...this.opened, ...session, roles, live: this.live(), command: this.runner().view(), links: this.links(this.opened.project, this.opened.session) };
+        // The role may have been removed or renamed since its private chat was opened.
+        if (viewer.direct && !isRole(viewer.direct)) viewer.direct = undefined;
+        open = { ...session, project, session: id, direct: viewer.direct, roles, live: this.live(viewer), command: this.runner(viewer).view(), links: this.links(project, id) };
       }
     } catch (error) {
       // A damaged session file must not take the project list with it.
@@ -577,34 +594,44 @@ export class TeamApp {
   }
 
   /** The folder chosen in the dialog; only this one can become a project. Checked by: pnpm smoke:team. */
-  pickFolder(folder: string): string {
-    this.picked = folder;
+  pickFolder(viewer: Viewer, folder: string): string {
+    viewer.picked = folder;
     return folder;
   }
 
   /** A project in the picked folder, with its first session. Side effect: writes files. Checked by: pnpm smoke:team. */
-  createProject(name: unknown, brief: unknown): void {
-    if (!this.picked) throw new Error("Choose the project folder first");
-    const id = this.store.createProject(String(name).slice(0, 100), String(brief).slice(0, 4000), this.picked);
-    this.picked = "";
-    this.createSession(id);
+  createProject(viewer: Viewer, name: unknown, brief: unknown): void {
+    if (!viewer.picked) throw new Error("Choose the project folder first");
+    const id = this.store.createProject(String(name).slice(0, 100), String(brief).slice(0, 4000), viewer.picked);
+    viewer.picked = "";
+    this.createSession(viewer, id);
   }
 
   /** A new session, opened. Side effect: writes files. Checked by: pnpm smoke:team. */
-  createSession(project: unknown): void {
+  createSession(viewer: Viewer, project: unknown): void {
     const session = this.store.createSession(String(project));
     // The feature starts with the models you chose in Settings, and keeps them.
     const roles = this.store.defaultModels();
     if (Object.keys(roles).length) this.store.write(join(this.store.sessionDir(String(project), session), "config.yaml"), { roles });
-    this.openSession(project, session);
+    this.openSession(viewer, project, session);
   }
 
-  /** Shows a session. Checked by: pnpm smoke:team. */
-  openSession(project: unknown, session: unknown): void {
+  /** Shows a session to one viewer. Test: test/team-viewers.test.ts */
+  openSession(viewer: Viewer, project: unknown, session: unknown): void {
+    this.engine(String(project), String(session));
     // A feature opens on its session chat; a role's private conversation is behind its name.
-    this.engine(String(project), String(session)).talk();
-    this.opened = { project: String(project), session: String(session) };
+    this.talk(viewer);
+    viewer.opened = { project: String(project), session: String(session) };
     this.changed();
+  }
+
+  /** Opens a role's private chat for one viewer, or with no role the open chat. Side effect: writes lifecycle.jsonl. Test: test/team-viewers.test.ts */
+  private talk(viewer: Viewer, role?: string): void {
+    if (role !== undefined && !isRole(role)) throw new Error("This role is not available for direct chat.");
+    if (role === viewer.direct) return;
+    if (viewer.direct) this.current(viewer).audit("talk.end", viewer.direct);
+    if (role) this.current(viewer).audit("talk.start", role);
+    viewer.direct = role;
   }
 
   /** Names a feature. Side effect: writes feature.yaml. Test: test/team-app.test.ts */
@@ -628,7 +655,9 @@ export class TeamApp {
     engine?.shutdown();
     this.runners.delete(dir);
     this.engines.delete(dir);
-    if (this.opened?.project === String(project) && this.opened.session === String(session)) this.opened = undefined;
+    for (const viewer of this.viewers) {
+      if (viewer.opened?.project === String(project) && viewer.opened.session === String(session)) viewer.opened = viewer.direct = undefined;
+    }
     this.store.deleteSession(String(project), String(session));
     this.changed();
   }
@@ -638,7 +667,7 @@ export class TeamApp {
    * not shared: each role starts a new one from its skill, its `.AI` files and the copied
    * conversation. Side effect: writes files. Test: test/team-app.test.ts
    */
-  forkSession(project: unknown, session: unknown): void {
+  forkSession(viewer: Viewer, project: unknown, session: unknown): void {
     if (session === PROJECT_CHAT) throw new Error("The project chat cannot be forked.");
     const from = this.store.sessionDir(String(project), String(session));
     const found = this.store.projects().find((p) => p.id === String(project))!;
@@ -650,60 +679,73 @@ export class TeamApp {
     if (chat.length) this.store.write(join(to, "conversation.yaml"), chat);
     const name = found.titles[String(session)] || String(session).replace("session-", "Feature ");
     this.store.renameSession(String(project), fork, `${name} (fork)`);
-    this.openSession(project, fork);
+    this.openSession(viewer, project, fork);
   }
 
   /**
-   * Your message to the open session: a command when it starts with "/", an answer when a
-   * command asks, else a message to the roles. Side effect: starts runs. Checked by: pnpm smoke:team.
+   * A viewer's message: a command when it starts with "/", an answer when a command asks, else a
+   * message to the roles. `at` is the chat it was written in; the viewer goes there when it is not
+   * the one it has open, so a message never lands in a chat its writer did not see.
+   * Side effect: starts runs. Test: test/team-viewers.test.ts
    */
-  async send(text: unknown, thread?: unknown): Promise<void> {
+  async send(viewer: Viewer, text: unknown, thread?: unknown, at?: ChatPlace): Promise<void> {
     if (typeof text !== "string") return;
+    if (at) {
+      if (at.project !== viewer.opened?.project || at.session !== viewer.opened?.session) this.openSession(viewer, at.project, at.session);
+      this.talk(viewer, at.direct);
+    }
+    const { name } = viewer;
     const message = text.slice(0, 20_000).trim();
     const decision = /^\/decide\s+(\d+)\s+([\s\S]+)$/.exec(message);
-    if (decision) return this.current().decide(Number(decision[1]), decision[2].trim());
+    if (decision) return this.current(viewer).decide(Number(decision[1]), decision[2].trim());
     const discussion = /^\/discuss(?:\s+([\s\S]*))?$/.exec(message);
     if (discussion) {
-      const running = this.runner().view();
+      const running = this.runner(viewer).view();
       if (running && running.status !== "done" && running.status !== "stopped") {
-        return this.current().notice(`/${running.name} is not finished. Stop or close it, then /discuss.`);
+        return this.current(viewer).notice(`/${running.name} is not finished. Stop or close it, then /discuss.`);
       }
-      return this.current().discuss(discussion[1] ?? "");
+      return this.current(viewer).discuss(discussion[1] ?? "", name);
     }
     // Your own `/compact` is the CLI's command, not the app's: it goes to the role as typed.
     if (/^\/compact(\s|$)/.test(message)) {
-      const engine = this.current();
+      const engine = this.current(viewer);
       // Not waited for: the message box is free while the CLI works.
-      return void engine.typedCompact(message).catch((error) => engine.notice(`${message} failed: ${error instanceof Error ? error.message : String(error)}`));
+      return void engine.typedCompact(message, viewer.direct, name).catch((error) => engine.notice(`${message} failed: ${error instanceof Error ? error.message : String(error)}`));
     }
     const command = /^\/([a-z0-9-]+)(?:\s+([\s\S]*))?$/.exec(message);
-    if (command) this.current().endTalk();
-    if (command) return this.runner().start(command[1], command[2]?.trim() ?? "");
+    if (command) {
+      // Its steps show in the open chat.
+      this.talk(viewer);
+      return this.runner(viewer).start(command[1], command[2]?.trim() ?? "", name);
+    }
     const under = Number.isInteger(thread) ? (thread as number) : undefined;
     // A reply in a thread is for the roles there, not for a command that asks.
-    if (under !== undefined || !this.runner().message(message)) this.current().send(message, under);
+    // Nor is what you tell one role in private.
+    if (under === undefined && !viewer.direct && this.runner(viewer).message(message, name)) return;
+    this.talk(viewer, this.current(viewer).send(message, under, viewer.direct, name));
+    this.changed();
   }
 
   /** Your reaction on a message of the open chat. Side effect: writes the chat. */
-  react(entry: unknown, emoji: unknown): void {
-    if (Number.isInteger(entry)) this.current().react(entry as number, String(emoji));
+  react(viewer: Viewer, entry: unknown, emoji: unknown): void {
+    if (Number.isInteger(entry)) this.current(viewer).react(entry as number, String(emoji));
   }
 
   /** The open project's folder. */
-  private openDirectory(): string {
-    const found = this.store.projects().find((p) => p.id === this.opened?.project);
+  private openDirectory(viewer: Viewer): string {
+    const found = this.store.projects().find((p) => p.id === viewer.opened?.project);
     if (!found) throw new Error("No session is open");
     return found.directory;
   }
 
   /** Every markdown document of the open project. Side effect: reads files. */
-  docs(): DocFile[] {
-    return projectDocs(this.openDirectory());
+  docs(viewer: Viewer): DocFile[] {
+    return projectDocs(this.openDirectory(viewer));
   }
 
   /** One of them. Side effect: reads the file. */
-  readDoc(path: unknown): string {
-    return readDocument(this.openDirectory(), String(path));
+  readDoc(viewer: Viewer, path: unknown): string {
+    return readDocument(this.openDirectory(viewer), String(path));
   }
 
   /** The threads of this feature's chat and the project's that roles replied in, for their private chats. */
@@ -726,9 +768,12 @@ export class TeamApp {
   }
 
   /** A button of the status bar or the roles panel. Checked by: pnpm smoke:team. */
-  act(action: unknown, role?: unknown): void | Promise<void> {
-    const engine = this.current();
-    if (action === "talk") return engine.talk(typeof role === "string" ? role : undefined);
+  act(viewer: Viewer, action: unknown, role?: unknown): void | Promise<void> {
+    const engine = this.current(viewer);
+    if (action === "talk") {
+      this.talk(viewer, typeof role === "string" ? role : undefined);
+      return this.changed();
+    }
     if (action === "compact-all") return engine.compactAll();
     if (action === "refresh-skill") {
       if (typeof role !== "string") throw new Error("Which role?");
@@ -749,8 +794,8 @@ export class TeamApp {
   }
 
   /** Saves a role's model list. Side effect: writes config.yaml. Checked by: pnpm smoke:team. */
-  setModels(role: unknown, models: unknown): Promise<void> {
-    return this.current().changeModels(String(role), models);
+  setModels(viewer: Viewer, role: unknown, models: unknown): Promise<void> {
+    return this.current(viewer).changeModels(String(role), models);
   }
 
   /** Uses another skills folder. Side effect: writes settings and role files. Checked by: pnpm smoke:team. */

@@ -116,12 +116,10 @@ describe("the feature's chat", () => {
 
   it("keeps a private chat from the other roles", async () => {
     const h = harness(onlyDev);
-    h.engine.talk("dev");
-    h.engine.send("a secret plan");
+    h.engine.send("a secret plan", undefined, "dev");
     await h.engine.settled();
     expect(h.calls.map((c) => c.role)).toEqual(["dev"]);
     expect(h.chat().every((e) => e.dm === "dev")).toBe(true);
-    h.engine.talk();
     h.calls.length = 0;
     h.engine.send("hello all");
     await h.engine.settled();
