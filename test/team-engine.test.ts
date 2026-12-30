@@ -169,12 +169,11 @@ describe("sessions and prompts", () => {
 
   it("keeps each role's private chat private, with its own saved session", async () => {
     const h = harness((spec) => ({ reply: "fine", sessionId: `session-${spec.role}` }));
-    h.engine.talk("dev");
-    h.engine.send("the conversation so far");
+    expect(h.engine.send("the conversation so far", undefined, "dev")).toBe("dev");
     await h.engine.settled();
-    h.engine.send("@qa review it");
+    expect(h.engine.send("@qa review it", undefined, "dev")).toBe("qa");
     await h.engine.settled();
-    h.engine.send("@qa review again");
+    h.engine.send("@qa review again", undefined, "qa");
     await h.engine.settled();
     expect(h.roles()).toEqual(["dev", "qa", "qa"]);
     expect(h.calls[1].prompt).not.toContain("the conversation so far");
@@ -185,11 +184,10 @@ describe("sessions and prompts", () => {
 describe("user-selected models", () => {
   it("keeps the role session for same AI model changes and direct turns", async () => {
     const h = harness((spec,n) => ({reply: n === 2 ? "ready" : "ok", sessionId:"s1"}));
-    h.engine.talk("dev");
-    h.engine.send("first");
+    h.engine.send("first", undefined, "dev");
     await h.engine.settled();
     await h.engine.changeModels("dev", [{cli:"claude",model:"other",effort:"high"}]);
-    h.engine.send("second");
+    h.engine.send("second", undefined, "dev");
     await h.engine.settled();
     expect(h.calls[2]).toMatchObject({sessionId:"s1", choice:{model:"other",effort:"high"}});
     expect(h.roles()).toEqual(["dev","dev","dev"]);
@@ -487,9 +485,7 @@ describe("review findings on PR #10", () => {
     const h = harness(() => {
       if (first) {
         first = false;
-        engine.talk("qa");
-        engine.send("also check the login page");
-        engine.talk();
+        engine.send("also check the login page", undefined, "qa");
       }
       return say("my own reply");
     });
@@ -666,7 +662,6 @@ describe("interrupt and helpers (Issue #7)", () => {
     await h.engine.settled();
     expect(h.roles()).toEqual(["dev", "qa", "design"]);
     // qa still waits, in the thread of your first message.
-    expect(h.engine.view().direct).toBeUndefined();
     expect(h.engine.view()).toMatchObject({ asking: "qa", askingThread: 0 });
     h.engine.send("the first", 0);
     await h.engine.settled();
@@ -677,7 +672,6 @@ describe("interrupt and helpers (Issue #7)", () => {
     const h = harness((_spec,n) => ({reply:n === 1 ? "Which field?\nResult: waiting for user" : "done",sessionId:"same"}));
     h.engine.send("@qa plan");
     await h.engine.settled();
-    expect(h.engine.view().direct).toBeUndefined();
     h.engine.send("name", 0);
     await h.engine.settled();
     expect(h.calls[1]).toMatchObject({role:"qa",sessionId:"same"});

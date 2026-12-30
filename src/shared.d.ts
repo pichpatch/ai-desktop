@@ -238,8 +238,10 @@ interface TopicView {
 
 interface ChatEntry {
   at: string;
-  /** "you", "app" or a role. */
+  /** "you" (a person), "app" or a role. */
   from: string;
+  /** Which person, when they came in with a name. */
+  by?: string;
   text: string;
   kind: "message" | "notice";
   /** The roles it is for, besides its writer; a role is sent only what it wrote or is for. */
@@ -306,10 +308,13 @@ interface CommandView {
 }
 
 interface SessionView {
+  /** The role whose private chat this viewer shows. */
   direct?: string;
   /** The role that waits for your answer, if any, and the thread it asked in. */
   asking?: string;
   askingThread?: number;
+  /** The role whose private chat it asked in; with neither it asked in the open chat. */
+  askingDm?: string;
   chat: ChatEntry[];
   roles: RoleView[];
   /** The roles at work, each with how many of your messages wait to cut in. */
@@ -345,6 +350,13 @@ interface TeamView {
   open?: SessionView & { project: string; session: string; links?: ThreadLink[] };
 }
 
+/** The chat a message was written in: a feature's, or in it a role's private one. */
+interface ChatPlace {
+  project: string;
+  session: string;
+  direct?: string;
+}
+
 type TeamAction = "talk" | "stop" | "switch" | "continue" | "retry" | "try-again" | "compact" | "compact-all" | "new" | "interrupt" | "refresh-skill";
 
 interface TeamApi {
@@ -359,8 +371,8 @@ interface TeamApi {
   deleteSession(project: string, session: string): Promise<void>;
   /** A new feature with the same models, chat members and conversation; its roles start new AI sessions. */
   forkSession(project: string, session: string): Promise<void>;
-  /** `thread` replies under the message at that place in the chat. */
-  send(text: string, thread?: number): Promise<void>;
+  /** `thread` replies under the message at that place in the chat; `at` is the chat you wrote it in. */
+  send(text: string, thread?: number, at?: ChatPlace): Promise<void>;
   /** Puts your reaction on a message, or takes it off. */
   react(entry: number, emoji: string): Promise<void>;
   /** The markdown files of the open project. */

@@ -288,7 +288,7 @@ function chatEntry(entry: ChatEntry, index: number): HTMLElement {
     node.append(time, line);
     return node;
   }
-  const who = element("div", "who", entry.model ? `${entry.from} · ${entry.model}` : entry.from);
+  const who = element("div", "who", entry.model ? `${entry.from} · ${entry.model}` : (entry.by ?? entry.from));
   if (entry.api) who.append(element("span", "badge", " [api]"));
   who.append(time);
   const text = element("div", "text");
@@ -576,11 +576,15 @@ function drawBar(view: TeamView): void {
     // A command has the folder, or the same role of another feature is using it.
     parts.push(element("span", "", `${queued} waiting for this project folder`), act("Stop", "stop"));
   }
-  const target = command?.replyRole ?? view.open?.direct;
+  const { asking, askingThread: asked, askingDm, direct } = view.open ?? {};
+  // A question outside a thread is answered by the next message in the chat it was asked in.
+  const askedHere = asking && asked === undefined && askingDm === direct ? asking : undefined;
+  // A command takes its answer from the open chat only.
+  const replyRole = direct ? undefined : command?.replyRole;
+  const target = replyRole ?? askedHere ?? direct;
   message.placeholder = target
     ? "Reply to " + target
     : "Message every role, @role needs an answer, / for commands";
-  const asked = view.open?.askingThread;
   if (asked !== undefined && !view.open?.direct && (openedThread !== asked || byId("panel-thread").hidden)) {
     const answer = button("Reply", () => {
       openThread(asked);
@@ -589,7 +593,11 @@ function drawBar(view: TeamView): void {
     });
     parts.push(element("span", "", `${view.open!.asking} asked you in a thread`), answer);
   }
-  if (command?.replyRole) parts.push(element("span", "", "Reply to " + command.replyRole));
+  if (asking && asked === undefined && !askedHere) {
+    const where = askingDm ? `the private chat with ${askingDm}` : "the open chat";
+    parts.push(element("span", "", `${asking} asked you in ${where}`), button("Reply", () => void request(() => team.act("talk", askingDm))));
+  }
+  if (replyRole) parts.push(element("span", "", "Reply to " + replyRole));
   else if (view.open?.direct) parts.push(element("span", "", `Private conversation with ${view.open.direct}`), act("Show all roles", "talk"));
   barBox.replaceChildren(...parts);
   barBox.hidden = !parts.length;
@@ -954,14 +962,21 @@ projectForm.addEventListener("submit", (event) => {
   });
 });
 
+/** The chat on the screen: what you write goes there, whatever changed since it was drawn. */
+function chatPlace(): ChatPlace | undefined {
+  const open = teamView?.open;
+  return open && { project: open.project, session: open.session, direct: open.direct };
+}
+
 /** Sends the message box; it is kept when sending fails. */
 function sendMessage(): void {
   const text = message.value;
   // A tour only points: what is typed in its "Try it" steps is never sent.
   if (tutorialHooks.running()) return;
-  if (!teamView?.open || !text.trim()) return;
+  const at = chatPlace();
+  if (!at || !text.trim()) return;
   void request(async () => {
-    await team.send(text);
+    await team.send(text, undefined, at);
     message.value = "";
     drawSuggestions();
     chatBox.scrollTop = chatBox.scrollHeight;
@@ -972,9 +987,10 @@ function sendMessage(): void {
 function sendReply(): void {
   const text = threadBox.value;
   const root = openedThread;
+  const at = chatPlace();
   if (tutorialHooks.running() || root === undefined || !text.trim()) return;
   void request(async () => {
-    await team.send(text, root);
+    await team.send(text, root, at);
     threadBox.value = "";
     threadList.scrollTop = threadList.scrollHeight;
   });
