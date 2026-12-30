@@ -1,10 +1,10 @@
 ---
 title: Web access
-summary: The team in a browser: the server inside the app, its two doors, what a page may ask for, live changes and the Settings switch
+summary: The team in a browser: the server inside the app, its two doors, what a page may ask for, live changes, the phone layout and the Settings switch
 owner: dev
 feature: web
 updated: 2026-12-30
-code: src/main/web/server.ts, src/main/web/calls.ts, src/main/web/access.ts, src/main/web/switch.ts, src/renderer/web.ts, src/main/main.ts, src/main/team/ipc.ts
+code: src/main/web/server.ts, src/main/web/calls.ts, src/main/web/access.ts, src/main/web/switch.ts, src/renderer/web.ts, src/renderer/style.css, src/renderer/team.ts, src/main/main.ts, src/main/team/ipc.ts
 ---
 
 # Web access
@@ -44,6 +44,17 @@ There is no cookie of our own. A POST needs our own page's `Origin`.
 
 **Links** in a chat or document open in a new tab, so a hostile one cannot take the place of the chat.
 
+## Phone layout
+
+At most 860 px wide (`style.css`, and `narrow` in `renderer.ts`; keep the two the same) the page is one column with a bar above it: Projects, Roles, Thread. The app's window is at least 900 px, so it never gets there; `pnpm smoke:team` checks it.
+
+- **One panel at a time** slides over the chat (`setProjects`, `setRight`). Meanwhile the chat is `inert`, and a press beside the panel closes it (`coverChat`). Opening another chat puts the panels away; with no chat open, Projects shows. What is open here is not remembered for the wide layout.
+- **Fingers** (`hover: none`, `touch`): reactions and "Reply in thread" are always visible, and Enter starts a new line, so the button sends.
+- **In any browser** a feature has a ⋯ button with the right-click menu.
+- **A question in a thread** does not open the thread over what you are writing; the line above the message box says it.
+- **Documents**: the list or the document (`showDocList`).
+- **Keyboard**: Android makes the page smaller (`interactive-widget`); for an iPhone `web.ts` sets the height it can see (`--seen`). Not tried on a real phone.
+
 ## Before it goes online
 
 The code was reviewed on 2026-12-30 by a second reader and by attacks on a running copy; what was found is fixed and tested. Still to do, with the real tunnel:
@@ -73,7 +84,7 @@ Anyone who gets in as the owner can tell the agents what to do, and they work wi
 - `test/web-access.test.ts`: forged, changed, ended and foreign tokens; key changes.
 - `test/web-server.test.ts`: who is refused, every function outside the list, files, two pages, the switch.
 - `pnpm smoke:team`: the switch in the real app, the key, and that nothing answers after it is off.
-- The page in a browser: by hand.
+- The page in a browser: by hand, at 375 x 812, 812 x 375 and 1280 x 800: sending, answering, reacting, threads, private chat, Stop, a command, documents.
 
 ## Known gaps
 

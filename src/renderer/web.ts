@@ -111,6 +111,15 @@
     if (!document.hidden) void connect();
   });
 
+  // An iPhone's keyboard lies over the page instead of making it smaller: keep the message box above it.
+  const seen = window.visualViewport;
+  seen?.addEventListener("resize", () => {
+    // Zoomed in with two fingers is not a keyboard.
+    if (seen.scale > 1.01) return;
+    document.documentElement.style.setProperty("--seen", `${Math.round(seen.height)}px`);
+    window.scrollTo(0, 0);
+  });
+
   const there = (): Promise<never> => Promise.reject(new Error("Do this in AI Desktop on the computer."));
   const nothing = (): void => {};
 

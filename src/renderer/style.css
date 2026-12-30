@@ -82,6 +82,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; posit
 #view-team.thread-open { --right: 440px; }
 #view-team.no-right { --right: 0px; }
 #view-team > * { grid-row: 1; }
+#right-menu #menu-projects, #docs-list { display: none; }
 #panel-projects { grid-column: 1; }
 #center { grid-column: 2; }
 #view-team > aside.right { grid-column: 3; }
@@ -329,6 +330,7 @@ button.channel::before { content: "# "; color: var(--muted); }
 #docs-tree button { display: block; width: 100%; text-align: left; background: none; border-color: transparent; }
 #docs-tree button[aria-current="true"] { border-color: var(--green); }
 #docs-tree details details, #docs-tree details > button { margin-left: 10px; }
+#docs-tree details > button { width: calc(100% - 10px); }
 #docs-tree summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
 #docs-page { overflow: auto; padding: 16px; }
 .doc-head { margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
@@ -363,5 +365,84 @@ button.channel::before { content: "# "; color: var(--muted); }
 body.touring .reactions .reply { opacity: 1; }
 /* In a browser: what only the app's window can do is not shown, and a line says when the connection is lost. */
 .web #new-project, .web #project-form, .web #tab-settings, .web #tab-tutorial, .web #skills-error, .web #model-form, .web #docs-browse { display: none; }
-#web-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 40; padding: 8px 12px; background: #5a3d00; color: #fff; text-align: center; }
+/* Above the page, not over it: the buttons at the top stay in reach. */
+.web body { grid-template-rows: auto minmax(0, 1fr); height: var(--seen, 100dvh); }
+.web #view-team { grid-row: 2; }
+#web-bar { grid-row: 1; padding: 8px 12px; background: #5a3d00; color: #fff; text-align: center; }
 #web-bar[hidden] { display: none; }
+.feature { display: flex; gap: 4px; }
+.feature .channel { flex: 1; min-width: 0; }
+.sessions .feature .more { flex: none; width: auto; }
+
+/* Fingers cannot hover: what appears under the pointer is always there. */
+@media (hover: none) {
+  .reactions .add-reaction, .reactions .reply { opacity: 1; }
+}
+
+/*
+ * A phone or a narrow browser: the chat alone, a bar above it, and one panel at a time that slides
+ * over it. The app's window is wider than this at its smallest. renderer.ts has the same width.
+ */
+@media (max-width: 860px) {
+  #view-team, #view-team.no-projects, #view-team.no-right, #view-team.thread-open {
+    position: relative; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); transition: none;
+  }
+  #right-menu { grid-area: 1 / 1; flex-direction: row; padding: 4px 8px; border-left: 0; border-bottom: 1px solid var(--line); z-index: 4; }
+  #right-menu button { flex-direction: row; justify-content: center; gap: 6px; flex: 1; font-size: 15px; }
+  #right-menu span { font-size: 17px; }
+  #right-menu #menu-projects { display: flex; }
+  #center, #view-team.no-projects #center { grid-area: 2 / 1; padding-left: 0; }
+  #center { transition: opacity 200ms ease; }
+  #center[inert] { opacity: 0.35; }
+  .edge.left, .resizer { display: none; }
+
+  #view-team > #panel-projects, #view-team > aside.right {
+    grid-area: 2 / 1; position: relative; z-index: 3; width: min(88%, 340px); min-width: 0;
+    visibility: visible; transition: transform 200ms ease, visibility 200ms;
+  }
+  #view-team > #panel-projects { justify-self: start; }
+  #view-team > aside.right { justify-self: end; }
+  #view-team > #panel-thread { width: 100%; border-left: 0; }
+  /* Away, it is not seen, not reachable and not read out. */
+  #view-team.no-projects > #panel-projects { transform: translateX(-100%); visibility: hidden; }
+  #view-team.no-right > aside.right { transform: translateX(100%); visibility: hidden; }
+  #panel-projects { overflow: auto; }
+
+  /* Large enough for a finger. */
+  button { min-height: 40px; }
+  .reactions button, .thread-count, .thread-link, .doc-link, .block-head button { min-height: 32px; }
+  .thread-count { margin-left: 0; }
+  .more { min-width: 44px; }
+  .panel-toggle { min-width: 44px; }
+  /* An iPhone zooms into a field with smaller letters. */
+  input, textarea, select { font-size: 16px; }
+  #composer, #thread-form { padding: 8px; }
+  #composer textarea, #thread-form textarea { field-sizing: content; min-height: 44px; max-height: 30dvh; resize: none; min-width: 0; }
+
+  #channel-about { display: none; }
+  #chat { padding: 10px; }
+  #thread-messages .entry.in-thread { margin-left: 8px; }
+  #steps { max-height: 35dvh; overflow: auto; }
+  /* One line for each working role; its models are in the Roles panel. */
+  #bar { max-height: 30dvh; overflow: auto; padding: 6px 10px; gap: 4px 8px; }
+  #bar .run > span:first-child { flex: 1 1 120px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #bar .run .models { display: none; }
+  /* A wide table scrolls; its words are not cut. */
+  .md th, .md td { overflow-wrap: break-word; }
+  /* The detail of one AI is as wide as the panel. */
+  #usage { position: relative; }
+  .usage-item { position: static; }
+  .usage-panel { left: 12px; right: 12px; width: auto; max-width: none; }
+
+  #page-docs .subnav { flex-wrap: wrap; }
+  #docs-search { order: 1; flex: 1 1 100%; max-width: none; }
+  #docs-reload { margin-left: auto; }
+  #docs-list:not([hidden]) { display: block; }
+  #docs-body { grid-template-columns: minmax(0, 1fr); }
+  #docs-tree { border-right: 0; }
+  #docs-body.reading #docs-tree, #docs-body:not(.reading) #docs-page { display: none; }
+  #docs-page { padding: 12px; }
+}
+@media (max-width: 860px) and (prefers-reduced-motion: reduce) {
+  #center, #view-team > #panel-projects, #view-team > aside.right { transition: none; }
+}

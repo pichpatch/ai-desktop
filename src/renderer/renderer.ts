@@ -20,6 +20,10 @@ function byId<T extends HTMLElement>(id: string): T {
 
 /** In a browser, not the app's window: what only the window can do is not shown. The server refuses it too. */
 const onWeb = document.documentElement.classList.contains("web");
+/** A phone or a narrow browser: one column, and one panel at a time slides over it. The app's window is never this narrow; style.css has the same width. */
+const narrow = matchMedia("(max-width: 860px)");
+/** Fingers only: nothing to hover with, and no Shift+Enter. */
+const touch = matchMedia("(hover: none)");
 
 const list = byId<HTMLUListElement>("clis");
 const refresh = byId<HTMLButtonElement>("refresh");

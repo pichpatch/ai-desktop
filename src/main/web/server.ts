@@ -311,7 +311,7 @@ function pageFiles(folder: string): Map<string, { type: string; body: Buffer | s
   // The window's page forbids every connection. Here the header above decides, and web.js comes
   // first: it gives the page the functions the window gets from its preload script.
   const page = String(files.get("/index.html")!.body)
-    .replace(/<meta\s+http-equiv="Content-Security-Policy"[^>]*>/, '<meta name="viewport" content="width=device-width, initial-scale=1" />\n    <link rel="icon" href="data:," />')
+    .replace(/<meta\s+http-equiv="Content-Security-Policy"[^>]*>/, '<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />\n    <link rel="icon" href="data:," />')
     .replace("<script ", '<script src="web.js"></script>\n    <script ');
   files.set("/index.html", { type: TYPES[".html"], body: page });
   files.set("/", files.get("/index.html")!);

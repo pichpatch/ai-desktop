@@ -502,6 +502,13 @@ async function main() {
   await until("!document.getElementById('view-clis').hidden && document.getElementById('view-settings').hidden && document.getElementById('terminal').getBoundingClientRect().width > 200", "CLIs opens in the centre");
   await sleep(200);
   await shot("team-clis-centre.png");
+  // The phone layout is for a browser: the window keeps its columns, at its smallest size too.
+  const wideSize = window.getSize();
+  window.setSize(...window.getMinimumSize());
+  await sleep(300);
+  if (!(await page("!narrow.matches && getComputedStyle(document.getElementById('menu-projects')).display === 'none' && document.getElementById('center').getBoundingClientRect().left > 200 && !document.getElementById('center').inert"))) failed.push("the window never shows the phone layout");
+  window.setSize(...wideSize);
+  await sleep(300);
   // Web access: off at first; on, the page answers on this computer and the browser is given its key.
   await click("tab-general");
   await page("document.querySelector('#settings-menu button[data-page=web]').click(); true");
