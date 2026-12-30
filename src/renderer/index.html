@@ -110,6 +110,12 @@
           <p id="web-state" role="status"></p>
           <div class="line"><button id="web-switch" type="button">Turn on</button><button id="web-open" type="button" hidden>Open in browser</button></div>
           <p id="web-problem" class="warning" role="alert"></p>
+          <h2>This computer</h2>
+          <p class="small">The team can be reached only while this computer is awake and AI Desktop is open.</p>
+          <label class="tick"><input id="computer-awake" type="checkbox" /> Keep this computer awake while AI Desktop is open</label>
+          <p class="small">The screen can still turn off. A laptop still sleeps when you close its lid.</p>
+          <label class="tick" id="computer-sign-in-line"><input id="computer-sign-in" type="checkbox" /> Open AI Desktop when I sign in to this computer</label>
+          <p id="computer-problem" class="warning" role="alert"></p>
         </section>
         <section id="settings-roles" hidden>
           <h1>Roles</h1>

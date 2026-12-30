@@ -134,6 +134,7 @@ Project ids are slugs of the name; `skills`, `commands`, `accounts`, `roles`, `p
 | --- | --- |
 | `src/main/main.ts` | App start, the one window, sender checks, CLI status and terminal requests |
 | `src/main/page.ts` | Is a frame our own page; which links may open in the browser |
+| `src/main/computer.ts` | Staying awake, and opening at sign-in ([web.md](web.md#this-computer)) |
 | `src/main/clis.ts` | The four CLIs: status command, sign-in action, site |
 | `src/main/env.ts` | `PATH` from a login shell, finding binaries, the child environment |
 | `src/main/status.ts` | Runs a CLI's status command and reads login state |

@@ -138,6 +138,8 @@
     web: there,
     setWeb: there,
     openWeb: there,
+    computer: there,
+    setComputer: there,
   };
   const team: TeamApi = {
     view: () => call("view"),

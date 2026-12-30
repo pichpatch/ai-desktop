@@ -1,10 +1,10 @@
 ---
 title: Web access
-summary: The team in a browser: the server inside the app, its two doors, what a page may ask for, live changes, the phone layout and the Settings switch
+summary: The team in a browser: the server inside the app, its two doors, what a page may ask for, live changes, the phone layout, the Settings switch, staying awake and opening at sign-in
 owner: dev
 feature: web
 updated: 2026-12-30
-code: src/main/web/server.ts, src/main/web/calls.ts, src/main/web/access.ts, src/main/web/switch.ts, src/renderer/web.ts, src/renderer/style.css, src/renderer/team.ts, src/main/main.ts, src/main/team/ipc.ts
+code: src/main/web/server.ts, src/main/web/calls.ts, src/main/web/access.ts, src/main/web/switch.ts, src/main/computer.ts, src/renderer/web.ts, src/renderer/style.css, src/renderer/team.ts, src/main/main.ts, src/main/team/ipc.ts
 ---
 
 # Web access
@@ -17,6 +17,7 @@ Why, and what comes next: [../plan-server.md](../plan-server.md). Off until **Se
 - `src/main/web/server.ts:WebServer`: HTTP on `127.0.0.1` only; checks every request, gives the page's files, runs calls, sends changes. No Electron import.
 - `src/main/web/calls.ts:OWNER_CALLS`: the only functions a page may ask for.
 - `src/main/web/access.ts:Access`: checks Cloudflare Access's signed token.
+- `src/main/computer.ts:Computer`: keeps the computer awake, and opens the app at sign-in. No Electron import; `main.ts:thisComputer` gives it the real system.
 - `src/renderer/web.ts`: loaded in a browser only; offers `window.team` and `window.desktop` over HTTP in place of the preload script.
 
 ## How it works
@@ -55,6 +56,18 @@ At most 860 px wide (`style.css`, and `narrow` in `renderer.ts`; keep the two th
 - **Documents**: the list or the document (`showDocList`).
 - **Keyboard**: Android makes the page smaller (`interactive-widget`); for an iPhone `web.ts` sets the height it can see (`--seen`). Not tried on a real phone.
 
+## This computer
+
+Two boxes on the same Settings page, both off at first and only in the app's window:
+
+- **Keep this computer awake** holds Electron's `prevent-app-suspension` while the app is open, also on battery. The screen may turn off, and closing a laptop's lid still puts it to sleep.
+- **Open AI Desktop when I sign in.** Windows: its own list; the box also shows it as off when you switched it off in Task Manager. macOS: a file, `~/Library/LaunchAgents/com.pichpatch.ai-desktop.plist`, because Electron can register only an installed app there and not one run with `pnpm start`; switching it off in System Settings does not show here. Not offered on Linux.
+- The entry names the program. When that has moved (an update of Electron does that), the next start by hand writes it again.
+- It starts the build that is there: after `git pull`, build again.
+- **One copy.** A second start shows the window that is open and ends, on macOS too (`main.ts:only`). So quit the app before `pnpm start` shows a new build.
+
+After a restart nobody has signed in yet, so the app is not open and the team cannot be reached until somebody signs in at the computer.
+
 ## Before it goes online
 
 The code was reviewed on 2026-12-30 by a second reader and by attacks on a running copy; what was found is fixed and tested. Still to do, with the real tunnel:
@@ -77,6 +90,8 @@ Anyone who gets in as the owner can tell the agents what to do, and they work wi
 | `host` | The web address, for example `ai.example.com` |
 | `access` | `domain` (`team.cloudflareaccess.com`), `audience` (the application's AUD tag), `owner` (email). Incomplete: the web address stays closed and Settings says so |
 
+`~/.ai-desktop/computer.yaml`, mode 0600: `awake` and `signIn`, what you chose under **This computer**.
+
 `host` and `access` have no form yet: going online comes after the security review (plan, phase 1 step 4).
 
 ## Tests
@@ -84,6 +99,7 @@ Anyone who gets in as the owner can tell the agents what to do, and they work wi
 - `test/web-access.test.ts`: forged, changed, ended and foreign tokens; key changes.
 - `test/web-server.test.ts`: who is refused, every function outside the list, files, two pages, the switch.
 - `pnpm smoke:team`: the switch in the real app, the key, and that nothing answers after it is off.
+- `test/computer.test.ts`: both boxes with a stand-in system, the macOS file, a program that moved. `pnpm smoke:team` presses them; it changes nothing on your computer. macOS itself: not tried yet.
 - The page in a browser: by hand, at 375 x 812, 812 x 375 and 1280 x 800: sending, answering, reacting, threads, private chat, Stop, a command, documents.
 
 ## Known gaps

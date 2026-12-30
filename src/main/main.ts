@@ -1,8 +1,9 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, safeStorage, session, shell } from "electron";
 import type { IpcMainEvent, IpcMainInvokeEvent } from "electron";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { findCli } from "./clis";
+import { Computer } from "./computer";
 import { OpencodeUsage } from "./opencode-usage";
 import { isOwnPage, webAddress } from "./page";
 import { allStatuses } from "./status";
@@ -77,6 +78,28 @@ function createWindow(): void {
   void window.loadFile(PAGE);
 }
 
+/** The two settings of this computer, on the real system. Checked by: pnpm smoke:team. */
+function thisComputer(folder: string): Computer {
+  const program = { path: process.execPath, args: app.isPackaged ? [] : [app.getAppPath()] };
+  return new Computer(folder, {
+    platform: process.platform,
+    home: app.getPath("home"),
+    program,
+    stayAwake: () => {
+      // The screen may still turn off.
+      const hold = powerSaveBlocker.start("prevent-app-suspension");
+      return () => void powerSaveBlocker.stop(hold);
+    },
+    signIn: {
+      get: () => {
+        const { openAtLogin, executableWillLaunchAtLogin } = app.getLoginItemSettings(program);
+        return { listed: openAtLogin, allowed: executableWillLaunchAtLogin };
+      },
+      set: (on) => app.setLoginItemSettings({ ...program, openAtLogin: on, enabled: on }),
+    },
+  });
+}
+
 /** Connects the window's requests to the main process. Checked by: pnpm smoke. */
 function register(): void {
   const changed = () => {
@@ -119,6 +142,16 @@ function register(): void {
     check(event);
     if (browser.link) await shell.openExternal(browser.link);
   });
+  const computer = thisComputer(home);
+  computer.resume();
+  ipcMain.handle("computer", (event) => {
+    check(event);
+    return computer.view();
+  });
+  ipcMain.handle("computer-set", (event, name, on) => {
+    check(event);
+    return computer.set(name, on === true);
+  });
   ipcMain.handle("open-site", (event, id) => {
     check(event);
     return shell.openExternal(findCli(id).site);
@@ -154,10 +187,13 @@ function register(): void {
   });
 }
 
-// macOS keeps one copy of an app open by itself. A second one would write the same files.
-const only = process.platform === "darwin" || app.requestSingleInstanceLock();
+// A second copy would write the same files. macOS keeps one copy of an installed app, but not of one
+// that opened at sign-in and is started again with pnpm start. The smoke runs have a folder of their own.
+const only = (process.platform === "darwin" && !!process.env.AI_DESKTOP_HOME) || app.requestSingleInstanceLock();
 if (!only) app.quit();
 app.on("second-instance", () => {
+  if (!window && app.isReady()) createWindow();
+  if (process.platform === "darwin") app.focus({ steal: true });
   if (window?.isMinimized()) window.restore();
   window?.focus();
 });

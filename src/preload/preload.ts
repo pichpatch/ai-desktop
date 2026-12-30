@@ -19,6 +19,8 @@ const api: DesktopApi = {
   web: () => ipcRenderer.invoke("web"),
   setWeb: (on) => ipcRenderer.invoke("web-set", on),
   openWeb: () => ipcRenderer.invoke("web-open"),
+  computer: () => ipcRenderer.invoke("computer"),
+  setComputer: (name, on) => ipcRenderer.invoke("computer-set", name, on),
 };
 
 const team: TeamApi = {
