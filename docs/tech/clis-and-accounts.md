@@ -93,7 +93,7 @@ A key given to a run is replaced by `[key]` in every JSON string and in text sti
 
 ### Primary agent and fallbacks
 
-A role has 1 to 4 agents (`MAX_MODELS`). `validChoice` accepts only `claude`, `codex`, `agy`, and `opencode` with `opencode-go/` or `anthropic/` models. An agy name that ends in an effort, as `agy models` lists them, is saved as the model and that effort: agy refuses such a name with another `--effort`.
+A role has 1 to 4 agents (`MAX_MODELS`). `validChoice` accepts only `claude`, `codex`, `agy`, and `opencode` with `opencode-go/`, `anthropic/` or `openai/` models. An agy name that ends in an effort, as `agy models` lists them, is saved as the model and that effort: agy refuses such a name with another `--effort`.
 
 ```mermaid
 flowchart TD

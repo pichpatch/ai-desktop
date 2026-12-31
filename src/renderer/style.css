@@ -62,6 +62,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; posit
 .edge[hidden] { display: none; }
 /* The centre makes room for an edge button, so it never covers text. */
 #view-team.no-projects #center { padding-left: 26px; }
+#view-team.no-right #center { padding-right: 26px; }
 #center { transition: padding 200ms ease; }
 #panel-roles header h1 { margin-right: auto; }
 .panel-toggle[aria-pressed="false"] { color: var(--muted); }
@@ -77,20 +78,22 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; posit
 #tab-settings { font-weight: 600; padding: 7px 12px; }
 #tab-settings[aria-pressed="true"] { background: #414958; }
 /* A side panel keeps its width and slides out of the window as its column closes. */
-#view-team { --left: var(--projects, 230px); --right: 290px; grid-template-columns: var(--left) minmax(0, 1fr) var(--right) 64px; overflow: hidden; transition: grid-template-columns 200ms ease; }
+#view-team { --left: var(--projects, 230px); --right: 290px; --menu-right: 64px; grid-template-columns: var(--left) minmax(0, 1fr) var(--right) var(--menu-right); overflow: hidden; transition: grid-template-columns 200ms ease; }
 #view-team.no-projects { --left: 0px; }
 #view-team.thread-open { --right: 440px; }
-#view-team.no-right { --right: 0px; }
+#view-team.no-right { --right: 0px; --menu-right: 0px; }
 #view-team > * { grid-row: 1; }
 #right-menu #menu-projects, #docs-list { display: none; }
 #panel-projects { grid-column: 1; }
 #center { grid-column: 2; }
 #view-team > aside.right { grid-column: 3; }
-#right-menu { grid-column: 4; display: flex; flex-direction: column; gap: 6px; padding: 8px 4px; border-left: 1px solid var(--line); background: var(--panel); }
+#right-menu { grid-column: 4; box-sizing: border-box; width: 64px; transition: visibility 200ms; display: flex; flex-direction: column; gap: 6px; padding: 8px 4px; border-left: 1px solid var(--line); background: var(--panel); }
 #right-menu button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; font-size: 13px; border-color: transparent; background: none; }
 #right-menu button[aria-expanded="true"] { background: #414958; }
 #right-menu button:disabled { opacity: 0.4; cursor: default; }
 #right-menu span { font-size: 20px; }
+/* With its panel away the menu goes too: only the faint edge button is left. */
+#view-team.no-right > #right-menu { visibility: hidden; }
 #panel-projects { width: var(--projects, 230px); justify-self: end; }
 #panel-roles { width: 290px; justify-self: start; }
 #panel-thread { width: 440px; justify-self: start; display: flex; flex-direction: column; min-height: 0; }
@@ -390,14 +393,14 @@ body.touring .reactions .reply { opacity: 1; }
   #view-team, #view-team.no-projects, #view-team.no-right, #view-team.thread-open {
     position: relative; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); transition: none;
   }
-  #right-menu { grid-area: 1 / 1; flex-direction: row; padding: 4px 8px; border-left: 0; border-bottom: 1px solid var(--line); z-index: 4; }
+  #right-menu, #view-team.no-right > #right-menu { grid-area: 1 / 1; width: auto; visibility: visible; flex-direction: row; padding: 4px 8px; border-left: 0; border-bottom: 1px solid var(--line); z-index: 4; }
   #right-menu button { flex-direction: row; justify-content: center; gap: 6px; flex: 1; font-size: 15px; }
   #right-menu span { font-size: 17px; }
   #right-menu #menu-projects { display: flex; }
-  #center, #view-team.no-projects #center { grid-area: 2 / 1; padding-left: 0; }
+  #center, #view-team.no-projects #center, #view-team.no-right #center { grid-area: 2 / 1; padding-left: 0; padding-right: 0; }
   #center { transition: opacity 200ms ease; }
   #center[inert] { opacity: 0.35; }
-  .edge.left, .resizer { display: none; }
+  .edge, .resizer { display: none; }
 
   #view-team > #panel-projects, #view-team > aside.right {
     grid-area: 2 / 1; position: relative; z-index: 3; width: min(88%, 340px); min-width: 0;

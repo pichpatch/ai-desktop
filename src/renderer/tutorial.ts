@@ -53,10 +53,10 @@ function hold(nodes: (Element | null)[]): void {
  * and its list stay usable, so everything around them is held instead of the whole view.
  */
 function holdWindow(step: TourStep): void {
-  if (!step.try) return hold([byId("view-team"), byId("show-projects")]);
+  if (!step.try) return hold([byId("view-team"), byId("show-projects"), byId("show-right")]);
   const chat = byId("page-chat");
   hold([
-    ...["panel-projects", "panel-roles", "panel-thread", "right-menu", "show-projects"].map((id) => byId(id)),
+    ...["panel-projects", "panel-roles", "panel-thread", "right-menu", "show-projects", "show-right"].map((id) => byId(id)),
     ...[...byId("center").children].filter((node) => node !== chat),
     ...[...chat.children].filter((node) => node.id !== "composer" && node !== commandList),
     ...byId("composer").querySelectorAll("button"),

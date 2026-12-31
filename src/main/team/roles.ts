@@ -75,10 +75,10 @@ export function defaultModels(role: string): ModelChoice[] {
 export function validChoice(value: unknown): ModelChoice | undefined {
   const { cli, account } = (value ?? {}) as Partial<ModelChoice>;
   let { model, effort } = (value ?? {}) as Partial<ModelChoice>;
-  // Models come from five places only: claude, codex, agy, and OpenCode's `opencode-go/` and `anthropic/`.
+  // Models come from six places only: claude, codex, agy, and OpenCode's `opencode-go/`, `anthropic/` and `openai/`.
   if (cli !== "claude" && cli !== "codex" && cli !== "opencode" && cli !== "agy") return undefined;
   if (typeof model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/:-]{0,99}$/.test(model)) return undefined;
-  if (cli === "opencode" && !/^(opencode-go|anthropic)\//.test(model)) return undefined;
+  if (cli === "opencode" && !/^(opencode-go|anthropic|openai)\//.test(model)) return undefined;
   if (typeof effort !== "string" || !/^[a-z]{0,10}$/.test(effort)) return undefined;
   // `agy models` lists a name per effort, and agy refuses such a name with another `--effort`.
   const level = cli === "agy" ? /^(.+)-(low|medium|high|xhigh|max)$/.exec(model) : null;
@@ -121,11 +121,11 @@ export function choiceLabel(choice: ModelChoice): string {
 /**
  * The model's context window in tokens, for the percent the app shows. Claude says its window with
  * each reply and that is used; until then, and for the others, it is assumed: Claude 5 models and
- * `[1m]` names 1M (also through OpenCode), older Claude 200k, Codex 272k, OpenCode's own 128k.
+ * `[1m]` names 1M (also through OpenCode), older Claude 200k, Codex 272k (also OpenAI's through OpenCode), OpenCode's own 128k.
  * Test: test/team-sessions.test.ts
  */
 export function contextWindow(choice: ModelChoice): number {
   const claude = choice.cli === "claude" || (choice.cli === "opencode" && choice.model.startsWith("anthropic/"));
   if (claude) return /\[1m\]|claude-(fable|opus|sonnet|haiku)-5/.test(choice.model) ? 1_000_000 : 200_000;
-  return choice.cli === "codex" ? 272_000 : 128_000;
+  return choice.cli === "codex" || choice.model.startsWith("openai/") ? 272_000 : 128_000;
 }

@@ -259,6 +259,8 @@ async function main() {
   await until(`${drawn("panel-thread")} && !(${drawn("panel-roles")}) && !!document.querySelector('#thread-messages .entry')`, "Thread replaces Roles and shows a thread");
   await page("document.getElementById('toggle-thread').click()");
   await until("['panel-roles', 'panel-thread'].every((id) => document.getElementById(id).inert) && document.getElementById('view-team').classList.contains('no-right')", "closing hides both");
+  await page("document.getElementById('show-right').click()");
+  await until(`${drawn("panel-thread")} && !document.getElementById('panel-thread').inert`, "the edge button brings back the thread that was closed");
   await page("document.getElementById('menu-roles').click()");
   // The project's own chat and its documents.
   writeFileSync(join(project, "README.md"), "---\ntitle: Demo guide\nsummary: Where to start\n---\n# Demo\nSee [the plan](docs/plan.md).\n");
@@ -295,6 +297,8 @@ async function main() {
   await until("document.querySelector('#models li').innerText.startsWith('Primary: ') && document.querySelector('#models li').innerText.includes('in use')", "the first agent is the primary, in use");
   await page("{ const e = document.getElementById('model-cli'); e.value = 'opencode-claude'; e.dispatchEvent(new Event('change')); } true");
   await until("[...document.querySelectorAll('#model-names option')].map(o => o.value).join() === 'anthropic/claude-fable-5-2,anthropic/claude-sonnet-5-5,anthropic/claude-opus-5-6,anthropic/claude-haiku-5-5'", "opencode claude lists the four Claude models");
+  await page("{ const e = document.getElementById('model-cli'); e.value = 'opencode-openai'; e.dispatchEvent(new Event('change')); } true");
+  await until("[...document.querySelectorAll('#model-names option')].map(o => o.value).join() === 'openai/gpt-6.3-astra,openai/gpt-6.2-sol,openai/gpt-6-luna'", "opencode openai lists the three OpenAI models");
   await page("{ const e = document.getElementById('model-cli'); e.value = 'opencode-go'; e.dispatchEvent(new Event('change')); } true");
   await until("document.querySelectorAll('#model-names option').length === 5", "opencode-go lists its five models");
   await page("document.getElementById('model-name').value = 'glm-5.3-flash'; document.getElementById('model-form').requestSubmit()");
@@ -494,11 +498,13 @@ async function main() {
   await sleep(300);
   await click("toggle-roles");
   await until(`${edge("panel-roles", "left")} >= ${edge("right-menu", "left")} && document.getElementById('menu-roles').getAttribute('aria-expanded') === 'false'`, "the roles panel hides");
-  if (!(await page("['show-projects'].every((id) => { const e = document.getElementById(id); return !e.hidden && getComputedStyle(e).opacity < 1 && e.getBoundingClientRect().width > 0; })"))) failed.push("a faint edge button brings the projects back");
+  if (!(await page("['show-projects', 'show-right'].every((id) => { const e = document.getElementById(id); return !e.hidden && getComputedStyle(e).opacity < 1 && e.getBoundingClientRect().width > 0; })"))) failed.push("a faint edge button is left for each panel");
+  if (!(await page("getComputedStyle(document.getElementById('right-menu')).visibility === 'hidden' && document.getElementById('center').getBoundingClientRect().right === window.innerWidth"))) failed.push("with the right panel closed its menu is gone and the centre has the room");
   await shot("team-panels-hidden.png");
   await click("show-projects");
-  await click("menu-roles");
+  await click("show-right");
   await until(`${edge("panel-projects", "left")} === 0 && Math.round(${edge("panel-roles", "right")}) === Math.round(${edge("right-menu", "left")}) && !document.getElementById('panel-roles').inert`, "both panels come back");
+  if (!(await page("document.getElementById('show-right').hidden && getComputedStyle(document.getElementById('right-menu')).visibility === 'visible'"))) failed.push("the edge button goes and the right menu is back");
   if (!(await page("getComputedStyle(document.getElementById('view-team')).transitionDuration === '0.2s'"))) failed.push("the slide takes 200ms");
   // One button in the top bar: Settings opens in the centre, between the two panels, and closes again.
   await click("tab-settings");
