@@ -12,6 +12,7 @@
   </head>
   <body>
     <button id="show-projects" type="button" class="edge left" aria-controls="panel-projects" title="Show projects" aria-label="Show projects" hidden>›</button>
+    <button id="show-right" type="button" class="edge right" aria-controls="panel-roles panel-thread" title="Show the right panel" aria-label="Show the right panel" hidden>‹</button>
     <div id="view-team" class="view">
       <aside id="panel-projects">
         <header><h1>Projects</h1><button id="new-project" type="button" data-tutorial-target="new-project">New</button><button id="toggle-projects" type="button" class="panel-toggle" aria-controls="panel-projects" title="Hide projects" aria-label="Hide projects">‹</button></header>
@@ -158,6 +159,7 @@
                 <option value="codex">codex</option>
                 <option value="opencode-go">opencode-go</option>
                 <option value="opencode-claude">opencode claude</option>
+                <option value="opencode-openai">opencode openai</option>
                 <option value="agy">agy</option>
               </select>
               <input id="defaults-name" list="defaults-names" placeholder="model" aria-label="Default model" required />
@@ -332,6 +334,7 @@
               <option value="codex">codex</option>
               <option value="opencode-go">opencode-go</option>
               <option value="opencode-claude">opencode claude</option>
+              <option value="opencode-openai">opencode openai</option>
               <option value="agy">agy</option>
             </select>
             <input id="model-name" list="model-names" placeholder="model" aria-label="Model" required />

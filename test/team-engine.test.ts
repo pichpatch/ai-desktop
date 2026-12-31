@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { contextWindow, modelList } from "../src/main/team/roles";
 import { parse, stringify } from "yaml";
 import type { RunSpec, Update } from "../src/main/team/adapters";
 import { createLock, Availability, Engine, type Deps } from "../src/main/team/engine";
@@ -262,13 +263,15 @@ describe("user-selected models", () => {
     expect(h.calls.map(c => c.choice.model)).toEqual(["b"]);
   });
 
-  it("keeps a primary and at most three fallbacks, each once, from the five sources only", () => {
+  it("keeps a primary and at most three fallbacks, each once, from the six sources only", () => {
     const h = harness(() => say("done"));
     const five = ["a","b","c","d","e"].map(model => ({cli:"claude",model,effort:""}));
     expect(() => h.engine.setModels("dev", five)).toThrow("at most 3 fallbacks");
-    h.engine.setModels("dev", [five[0], five[0], {cli:"agy",model:"gemini-4-hydrogen-low",effort:"medium"}, {cli:"opencode",model:"openai/gpt-6",effort:""}, {cli:"gemini",model:"g",effort:""},
-      {cli:"opencode",model:"opencode-go/hy4-flash",effort:""}, {cli:"opencode",model:"anthropic/claude-haiku-5-5",effort:""}]);
-    expect(h.engine.models("dev").map(m => m.model)).toEqual(["a","gemini-4-hydrogen","opencode-go/hy4-flash","anthropic/claude-haiku-5-5"]);
+    h.engine.setModels("dev", [five[0], five[0], {cli:"agy",model:"gemini-4-hydrogen-low",effort:"medium"}, {cli:"opencode",model:"google/gemini-4",effort:""}, {cli:"gemini",model:"g",effort:""},
+      {cli:"opencode",model:"opencode-go/hy4-flash",effort:""}, {cli:"opencode",model:"openai/gpt-6.2-sol",effort:""}]);
+    expect(h.engine.models("dev").map(m => m.model)).toEqual(["a","gemini-4-hydrogen","opencode-go/hy4-flash","openai/gpt-6.2-sol"]);
+    expect(modelList([{cli:"opencode",model:"anthropic/claude-haiku-5-5",effort:""}])).toHaveLength(1);
+    expect(contextWindow({cli:"opencode",model:"openai/gpt-6.2-sol",effort:""})).toBe(272_000);
     // agy refuses a name that ends in one effort with another `--effort`: the one in the name counts.
     expect(h.engine.models("dev")[1].effort).toBe("low");
   });

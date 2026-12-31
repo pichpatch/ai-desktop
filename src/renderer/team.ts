@@ -5,20 +5,22 @@ declare const team: TeamApi;
 // Every function here is checked by `pnpm smoke:team` or by hand.
 
 const CLAUDE_NAMES = ["claude-fable-5-2", "claude-sonnet-5-5", "claude-opus-5-6", "claude-haiku-5-5"];
+const GPT_NAMES = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"];
 
 /**
- * The five places a model comes from, as the AI select names them. `prefix` is what every model
+ * The six places a model comes from, as the AI select names them. `prefix` is what every model
  * name of an OpenCode source starts with; the main process refuses any other (validChoice).
  */
 const SOURCES: Record<string, { cli: AgentCli; prefix: string; names: string[] }> = {
   claude: { cli: "claude", prefix: "", names: CLAUDE_NAMES },
-  codex: { cli: "codex", prefix: "", names: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"] },
+  codex: { cli: "codex", prefix: "", names: GPT_NAMES },
   "opencode-go": {
     cli: "opencode",
     prefix: "opencode-go/",
     names: ["deepseek-v4.1-flash", "hy4-flash", "minimax-m3.1-flash", "mimo-v2.6-flash", "glm-5.3-flash"].map((name) => `opencode-go/${name}`),
   },
   "opencode-claude": { cli: "opencode", prefix: "anthropic/", names: CLAUDE_NAMES.map((name) => `anthropic/${name}`) },
+  "opencode-openai": { cli: "opencode", prefix: "openai/", names: GPT_NAMES.map((name) => `openai/${name}`) },
   // The other models of your plan are asked for when agy is chosen (suggestModels).
   agy: { cli: "agy", prefix: "", names: ["gemini-4-hydrogen", "gemini-helium"] },
 };
@@ -1183,6 +1185,8 @@ byId("view-team").addEventListener("click", (event) => {
 function setRight(panel: "roles" | "thread" | undefined): void {
   const view = byId("view-team");
   view.classList.toggle("no-right", !panel);
+  // The button that brings it back is there only while the panel is away.
+  byId("show-right").hidden = !!panel;
   if (panel) view.classList.toggle("thread-open", panel === "thread");
   for (const name of ["roles", "thread"] as const) {
     if (panel) byId(`panel-${name}`).hidden = name !== panel;
@@ -1210,6 +1214,8 @@ narrow.addEventListener("change", placePanels);
 byId("toggle-roles").addEventListener("click", () => showRoles(false));
 byId("menu-roles").addEventListener("click", () => showRoles(byId("menu-roles").getAttribute("aria-expanded") !== "true"));
 byId("toggle-thread").addEventListener("click", () => setRight(undefined));
+// The panel that was closed comes back.
+byId("show-right").addEventListener("click", () => (byId("view-team").classList.contains("thread-open") ? setRight("thread") : showRoles()));
 byId("menu-thread").addEventListener("click", () => setRight(byId("menu-thread").getAttribute("aria-expanded") === "true" ? undefined : "thread"));
 clearThread();
 

@@ -94,7 +94,7 @@ flowchart LR
 - Only an installed skill can be edited, given a replace list or applied; the AI must be one of `TARGETS` -> `Catalog.apply`.
 - A custom role name: `/^[a-z][a-z-]{0,29}$/` and not a taken name -> `roles.ts:customName`.
 - A built-in role keeps its name; Skill is required; Skill + Documents at most 60,000 characters -> `store.ts:Store.saveRole`.
-- A model passed to a CLI cannot start with `-`; OpenCode only `opencode-go/` or `anthropic/`; a bad account id becomes `invalid` -> `roles.ts:validChoice`.
+- A model passed to a CLI cannot start with `-`; OpenCode only `opencode-go/`, `anthropic/` or `openai/`; a bad account id becomes `invalid` -> `roles.ts:validChoice`.
 - At most 8 sub-agents; name `/^[a-z][a-z0-9-]{0,29}$/`, unique; `when` at most 300 and instructions at most 4,000 characters -> `sub-agents.ts:subAgentList`.
 - Codex sub-agent TOML strings are JSON-escaped -> `sub-agents.ts:codexAgentFile`.
 - Skill index: only plugin install paths that resolve inside `~/.claude/plugins`, user scope, not disabled; no line with control characters; `my-*`, `_shared`, `workflows`, `launcher` (the PM of a plain CLI session) and command skills left out -> `skill-index.ts:plugins`, `skill-index.ts:skillsIn`.
